@@ -2870,11 +2870,11 @@ jobject BuildPlatformParams(JNIEnv* env, jobject surface, bool is_headless) {
   SetIntField(env, params, "screenHeight", platform_display.height);
   SetIntField(env, params, "densityDpi", 160);
   SetIntField(env, params, "viewportWidthMm",
-              mocktail::runtime::PixelsToMillimetersAt160Dpi(
-                  platform_window.width));
+              mocktail::runtime::PixelsToMillimetersAtDesktopDpi(
+                  platform_display.width));
   SetIntField(env, params, "viewportHeightMm",
-              mocktail::runtime::PixelsToMillimetersAt160Dpi(
-                  platform_window.height));
+              mocktail::runtime::PixelsToMillimetersAtDesktopDpi(
+                  platform_display.height));
   const mocktail::window::WindowViewportSnapshot viewport =
       mocktail::window::GetWindowViewportSnapshot();
   SetFloatField(env, params, "dpiScale", viewport.dpi_scale);

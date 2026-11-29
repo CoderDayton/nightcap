@@ -32,11 +32,12 @@ TEST(DisplaySizeTest, FallsBackWhenAValueDoesNotFitAJavaInt) {
   ExpectSize(ParseDisplaySize("99999999999999999999x1440"), 1920, 1080);
 }
 
-TEST(DisplaySizeTest, ConvertsPixelsToMillimetersAt160Dpi) {
-  EXPECT_EQ(PixelsToMillimetersAt160Dpi(1280), 203);
-  EXPECT_EQ(PixelsToMillimetersAt160Dpi(720), 114);
-  EXPECT_EQ(PixelsToMillimetersAt160Dpi(3440), 546);
-  EXPECT_EQ(PixelsToMillimetersAt160Dpi(0), 0);
+TEST(DisplaySizeTest, ConvertsPixelsToMillimetersAtDesktopDpi) {
+  EXPECT_EQ(PixelsToMillimetersAtDesktopDpi(1920), 508);
+  EXPECT_EQ(PixelsToMillimetersAtDesktopDpi(1080), 285);
+  EXPECT_EQ(PixelsToMillimetersAtDesktopDpi(3440), 910);
+  EXPECT_EQ(PixelsToMillimetersAtDesktopDpi(1366), 361);
+  EXPECT_EQ(PixelsToMillimetersAtDesktopDpi(0), 0);
 }
 
 }  // namespace

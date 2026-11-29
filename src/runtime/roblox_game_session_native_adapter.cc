@@ -714,6 +714,7 @@ Status RobloxGameSessionNativeAdapter::CreatePlatformParamsLocked(
       env->GetFieldID(params_class, "assetFolderPath", "Ljava/lang/String;");
   jstring asset_path =
       env->NewStringUTF(surface_config_.asset_folder_path.c_str());
+  const DisplaySize viewport_mm = surface_config_.ViewportMillimeters();
   const bool populated =
       dpi_scale != nullptr && asset_folder != nullptr &&
       asset_path != nullptr &&
@@ -723,8 +724,8 @@ Status RobloxGameSessionNativeAdapter::CreatePlatformParamsLocked(
                   surface_config_.is_mouse_device ? JNI_TRUE : JNI_FALSE) &&
       set_boolean("isKeyboardDevice",
                   surface_config_.is_keyboard_device ? JNI_TRUE : JNI_FALSE) &&
-      set_int("viewportWidthMm", surface_config_.viewport_width_mm) &&
-      set_int("viewportHeightMm", surface_config_.viewport_height_mm);
+      set_int("viewportWidthMm", viewport_mm.width) &&
+      set_int("viewportHeightMm", viewport_mm.height);
   if (populated) {
     env->SetFloatField(object, dpi_scale,
                        surface.dpi_scale > 0.0f ? surface.dpi_scale

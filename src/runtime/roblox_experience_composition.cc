@@ -2008,9 +2008,9 @@ Status RobloxExperienceComposition::BuildLaunchObjects(
                              ? surface.dpi_scale
                              : surface_config_.dpi_scale) &&
         SetField<jint>(env, params_local, params_class, "viewportWidthMm", "I",
-                       surface_config_.viewport_width_mm) &&
+                       surface_config_.ViewportMillimeters().width) &&
         SetField<jint>(env, params_local, params_class, "viewportHeightMm", "I",
-                       surface_config_.viewport_height_mm) &&
+                       surface_config_.ViewportMillimeters().height) &&
         SetField<jboolean>(
             env, params_local, params_class, "isTouchDevice", "Z",
             surface_config_.is_touch_device ? JNI_TRUE : JNI_FALSE) &&
