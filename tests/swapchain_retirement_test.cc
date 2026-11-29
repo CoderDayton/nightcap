@@ -150,4 +150,60 @@ TEST(SwapchainRetirementTest, ReleasesWhenItsSurfaceOrDeviceGoes) {
   EXPECT_FALSE(retirement.Release());
 }
 
+const VkInstance kInstance = Fake<VkInstance>(0x40);
+
+// Roblox rebuilds its surface on the kept device. The held swapchain still
+// owns the window, so it keeps its surface and retires into the new one.
+TEST(SwapchainRetirementTest, KeepsAHeldSwapchainsSurfaceForTheNextSurface) {
+  SwapchainRetirement retirement;
+  retirement.Created(kFirst, kSurface, VK_NULL_HANDLE);
+  EXPECT_FALSE(retirement.Destroyed(kDevice, kFirst, nullptr));
+
+  EXPECT_FALSE(retirement.DeferSurfaceDestroy(kOtherSurface, kInstance, nullptr));
+  int user_data = 0;
+  {
+    VkAllocationCallbacks callbacks{};
+    callbacks.pUserData = &user_data;
+    EXPECT_TRUE(retirement.DeferSurfaceDestroy(kSurface, kInstance, &callbacks));
+  }
+
+  VkSwapchainKHR old_swapchain = VK_NULL_HANDLE;
+  const HeldSwapchain held =
+      retirement.TakeForCreate(kDevice, kOtherSurface, &old_swapchain);
+  EXPECT_EQ(old_swapchain, kFirst);
+  EXPECT_EQ(held.swapchain, kFirst);
+  EXPECT_TRUE(held.surface_destroy_deferred);
+  EXPECT_EQ(held.surface, kSurface);
+  EXPECT_EQ(held.instance, kInstance);
+  ASSERT_NE(held.SurfaceAllocator(), nullptr);
+  EXPECT_EQ(held.SurfaceAllocator()->pUserData, &user_data);
+  EXPECT_FALSE(retirement.Release());
+}
+
+TEST(SwapchainRetirementTest, AKeptSurfaceStillNeverRetiresIntoAnotherDevice) {
+  SwapchainRetirement retirement;
+  retirement.Created(kFirst, kSurface, VK_NULL_HANDLE);
+  EXPECT_FALSE(retirement.Destroyed(kDevice, kFirst, nullptr));
+  EXPECT_TRUE(retirement.DeferSurfaceDestroy(kSurface, kInstance, nullptr));
+
+  VkSwapchainKHR old_swapchain = VK_NULL_HANDLE;
+  const HeldSwapchain held =
+      retirement.TakeForCreate(kOtherDevice, kOtherSurface, &old_swapchain);
+  EXPECT_EQ(old_swapchain, VK_NULL_HANDLE);
+  EXPECT_EQ(held.swapchain, kFirst);
+  EXPECT_TRUE(held.surface_destroy_deferred);
+}
+
+TEST(SwapchainRetirementTest, ReleasingTheDeviceReturnsTheKeptSurface) {
+  SwapchainRetirement retirement;
+  retirement.Created(kFirst, kSurface, VK_NULL_HANDLE);
+  EXPECT_FALSE(retirement.Destroyed(kDevice, kFirst, nullptr));
+  EXPECT_TRUE(retirement.DeferSurfaceDestroy(kSurface, kInstance, nullptr));
+
+  const HeldSwapchain held = retirement.ReleaseIfDevice(kDevice);
+  EXPECT_EQ(held.swapchain, kFirst);
+  EXPECT_TRUE(held.surface_destroy_deferred);
+  EXPECT_EQ(held.SurfaceAllocator(), nullptr);
+}
+
 }  // namespace

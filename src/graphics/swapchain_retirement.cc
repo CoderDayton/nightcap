@@ -53,7 +53,8 @@ HeldSwapchain SwapchainRetirement::TakeForCreate(VkDevice device,
                                                  VkSurfaceKHR surface,
                                                  VkSwapchainKHR* old_swapchain) {
   std::lock_guard<std::mutex> lock(mutex_);
-  if (held_ && held_.device == device && held_.surface == surface &&
+  if (held_ && held_.device == device &&
+      (held_.surface == surface || held_.surface_destroy_deferred) &&
       old_swapchain != nullptr &&
       *old_swapchain == VK_NULL_HANDLE) {
     *old_swapchain = held_.swapchain;
@@ -61,10 +62,27 @@ HeldSwapchain SwapchainRetirement::TakeForCreate(VkDevice device,
   return std::exchange(held_, HeldSwapchain{});
 }
 
+bool SwapchainRetirement::DeferSurfaceDestroy(
+    VkSurfaceKHR surface, VkInstance instance,
+    const VkAllocationCallbacks* allocator) {
+  std::lock_guard<std::mutex> lock(mutex_);
+  if (!held_ || held_.surface != surface || held_.surface_destroy_deferred) {
+    return false;
+  }
+  held_.surface_destroy_deferred = true;
+  held_.instance = instance;
+  held_.has_surface_allocator = allocator != nullptr;
+  if (allocator != nullptr) {
+    held_.surface_allocator = *allocator;
+  }
+  return true;
+}
+
 HeldSwapchain SwapchainRetirement::ReleaseIfSurface(VkSurfaceKHR surface) {
   std::lock_guard<std::mutex> lock(mutex_);
-  return held_.surface == surface ? std::exchange(held_, HeldSwapchain{})
-                                  : HeldSwapchain{};
+  return held_.surface == surface && !held_.surface_destroy_deferred
+             ? std::exchange(held_, HeldSwapchain{})
+             : HeldSwapchain{};
 }
 
 HeldSwapchain SwapchainRetirement::ReleaseIfDevice(VkDevice device) {

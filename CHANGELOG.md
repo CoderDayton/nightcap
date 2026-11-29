@@ -22,7 +22,8 @@ Release notes on GitHub are taken from the matching section here.
   reported a 9-inch screen; it now reports the monitor's size at 96 dpi.
 - With Vulkan on NVIDIA, resizing the window no longer freezes for about 22 seconds each time on setups
   where the driver is slow to destroy the old swapchain. Nightcap now waits at most 100 ms for a destroy
-  and finishes slow ones in the background, so the first resize no longer freezes either.
+  and finishes slow ones in the background, so the first resize no longer freezes either. Quick resizes
+  and window rebuilds no longer wait for those background destroys.
 - On FreeBSD, Roblox downloads no longer fail with "error adding trust anchors" in a Fedora userspace.
 - On FreeBSD, sound plays through `/dev/dsp` without an `asound.conf`, once `alsa-plugins-oss` is installed
   in the Linux userspace. An existing `~/.asoundrc` or `/etc/asound.conf` is still used.

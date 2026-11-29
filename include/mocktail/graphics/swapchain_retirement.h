@@ -20,6 +20,15 @@ struct HeldSwapchain {
   const VkAllocationCallbacks* Allocator() const {
     return has_allocator ? &allocator : nullptr;
   }
+  // The game destroyed `surface` while this swapchain still owned the window;
+  // the host surface is destroyed after the swapchain.
+  bool surface_destroy_deferred = false;
+  VkInstance instance = VK_NULL_HANDLE;
+  bool has_surface_allocator = false;
+  VkAllocationCallbacks surface_allocator{};
+  const VkAllocationCallbacks* SurfaceAllocator() const {
+    return has_surface_allocator ? &surface_allocator : nullptr;
+  }
   explicit operator bool() const { return swapchain != VK_NULL_HANDLE; }
 };
 
@@ -27,6 +36,8 @@ struct HeldSwapchain {
 // X11 driver can block ~22 s in vkDestroySwapchainKHR. A swapchain the game
 // destroys while it still owns the window is held and passed as oldSwapchain
 // to the next create, so the window is free while the worker destroys it.
+// If the game also destroys its surface, it may retire into any new surface on
+// that device, since every surface maps to the one window.
 // Off until Enable(), so drivers that destroy promptly keep the old path.
 class SwapchainRetirement final {
  public:
@@ -43,6 +54,9 @@ class SwapchainRetirement final {
                           const VkAllocationCallbacks* allocator);
   HeldSwapchain TakeForCreate(VkDevice device, VkSurfaceKHR surface,
                               VkSwapchainKHR* old_swapchain);
+  // True when `surface` belongs to the held swapchain and must outlive it.
+  bool DeferSurfaceDestroy(VkSurfaceKHR surface, VkInstance instance,
+                           const VkAllocationCallbacks* allocator);
   HeldSwapchain ReleaseIfSurface(VkSurfaceKHR surface);
   HeldSwapchain ReleaseIfDevice(VkDevice device);
   HeldSwapchain Release();
