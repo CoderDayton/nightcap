@@ -12,6 +12,7 @@
 #include "mocktail/status.h"
 #include "runtime/game_session_coordinator.h"
 #include "runtime/roblox_app_lifecycle.h"
+#include "runtime/display_size.h"
 #include "runtime/roblox_capability_resolver.h"
 
 namespace mocktail {
@@ -108,15 +109,23 @@ struct RobloxGameSessionJniObjects {
 struct RobloxGameSurfaceJniConfig {
   std::string asset_folder_path = "rbx_bin/assets";
   float dpi_scale = 1.0f;
-  int32_t viewport_width_mm = 203;
-  int32_t viewport_height_mm = 114;
+  // 0 means the host display's size at desktop dpi.
+  int32_t viewport_width_mm = 0;
+  int32_t viewport_height_mm = 0;
   bool is_touch_device = false;
   bool is_mouse_device = true;
   bool is_keyboard_device = true;
 
   bool complete() const {
     return !asset_folder_path.empty() && dpi_scale > 0.0f &&
-           viewport_width_mm > 0 && viewport_height_mm > 0;
+           viewport_width_mm >= 0 && viewport_height_mm >= 0;
+  }
+
+  DisplaySize ViewportMillimeters() const {
+    if (viewport_width_mm > 0 && viewport_height_mm > 0) {
+      return {viewport_width_mm, viewport_height_mm};
+    }
+    return HostDisplayMillimeters();
   }
 };
 
