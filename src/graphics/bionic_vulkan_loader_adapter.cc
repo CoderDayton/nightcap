@@ -22,6 +22,7 @@
 #include "mocktail/graphics/android_vulkan_wsi_adapter.h"
 #include "mocktail/graphics/chrome_trace_writer.h"
 #include "mocktail/graphics/deferred_teardown.h"
+#include "mocktail/graphics/swapchain_retirement.h"
 #include "mocktail/graphics/vulkan_object_reuse.h"
 #include "mocktail/graphics/vulkan_driver_pin.h"
 #include "mocktail/graphics/present_mode_policy.h"
@@ -242,6 +243,11 @@ AdapterState& State() {
 mocktail::graphics::DeferredTeardown& Teardown() {
   static mocktail::graphics::DeferredTeardown teardown;
   return teardown;
+}
+
+mocktail::graphics::SwapchainRetirement& Retirement() {
+  static mocktail::graphics::SwapchainRetirement retirement;
+  return retirement;
 }
 
 void NoteSwapchainResult(VkResult result, const char* call) {
@@ -1694,6 +1700,31 @@ void DestroyStaleKeptDevice(VkDevice device, PFN_vkDestroyDevice host_destroy,
   });
 }
 
+void PostSwapchainDestroy(const mocktail::graphics::HeldSwapchain& held) {
+  if (!held) {
+    return;
+  }
+  const auto host_destroy = reinterpret_cast<PFN_vkDestroySwapchainKHR>(
+      HostDeviceProc(held.device, "vkDestroySwapchainKHR"));
+  if (host_destroy == nullptr) {
+    return;
+  }
+  void* const library =
+      HoldLibraryOf(reinterpret_cast<const void*>(host_destroy));
+  Teardown().Post([held, host_destroy, library] {
+    const std::uint64_t start_ns = MonotonicNanos();
+    host_destroy(held.device, held.swapchain, held.Allocator());
+    const std::uint64_t elapsed_ms = (MonotonicNanos() - start_ns) / 1000000;
+    if (elapsed_ms >= 100) {
+      std::fprintf(stderr,
+                   "  [vulkan] old swapchain destroyed in the background "
+                   "after %llu ms\n",
+                   static_cast<unsigned long long>(elapsed_ms));
+    }
+    ReleaseLibrary(library);
+  });
+}
+
 }  // namespace
 
 extern "C" {
@@ -1869,9 +1900,28 @@ VKAPI_ATTR VkResult VKAPI_CALL vkCreateAndroidSurfaceKHR(
 VKAPI_ATTR void VKAPI_CALL
 vkDestroySurfaceKHR(VkInstance instance, VkSurfaceKHR surface,
                     const VkAllocationCallbacks* allocator) {
-  if (EnsureInitialized()) {
-    State().android_wsi.DestroySurface(instance, surface, allocator);
+  if (!EnsureInitialized()) {
+    return;
   }
+  PostSwapchainDestroy(Retirement().ReleaseIfSurface(surface));
+  const auto host_destroy = reinterpret_cast<PFN_vkDestroySurfaceKHR>(
+      HostInstanceProc(instance, "vkDestroySurfaceKHR"));
+  if (host_destroy == nullptr || !Retirement().Enabled() ||
+      !Teardown().Busy()) {
+    State().android_wsi.DestroySurface(instance, surface, allocator);
+    return;
+  }
+  // Its swapchain is still being destroyed in the background.
+  const bool has_allocator = allocator != nullptr;
+  const VkAllocationCallbacks allocator_copy =
+      has_allocator ? *allocator : VkAllocationCallbacks{};
+  void* const library =
+      HoldLibraryOf(reinterpret_cast<const void*>(host_destroy));
+  Teardown().Post([instance, surface, has_allocator, allocator_copy,
+                   host_destroy, library] {
+    host_destroy(instance, surface, has_allocator ? &allocator_copy : nullptr);
+    ReleaseLibrary(library);
+  });
 }
 
 VKAPI_ATTR VkResult VKAPI_CALL vkEnumerateInstanceExtensionProperties(
@@ -2298,6 +2348,7 @@ VKAPI_ATTR void VKAPI_CALL
 vkDestroyDevice(VkDevice device, const VkAllocationCallbacks* allocator) {
   const auto host_destroy = reinterpret_cast<PFN_vkDestroyDevice>(
       HostDeviceProc(device, "vkDestroyDevice"));
+  PostSwapchainDestroy(Retirement().ReleaseIfDevice(device));
   State().text_overlay.DestroyDevice(device);
   if (State().etc2.EncoderBuilding(device)) {
     std::fprintf(stderr,
@@ -2324,6 +2375,12 @@ vkDestroyDevice(VkDevice device, const VkAllocationCallbacks* allocator) {
     } else {
       State().etc2.DropParkedGpuDecoder(device);
       if (host_destroy != nullptr) {
+        if (Retirement().Enabled() && Teardown().Busy()) {
+          std::fprintf(stderr,
+                       "  [vulkan] waiting for background destroys before "
+                       "destroying the device\n");
+          Teardown().Drain();  // Its swapchains may still be on the worker.
+        }
         host_destroy(device, allocator);
       }
     }
@@ -2372,10 +2429,12 @@ VKAPI_ATTR void VKAPI_CALL vkGetDeviceQueue2(
 VKAPI_ATTR VkResult VKAPI_CALL vkCreateSwapchainKHR(
     VkDevice device, const VkSwapchainCreateInfoKHR* create_info,
     const VkAllocationCallbacks* allocator, VkSwapchainKHR* swapchain) {
+  VulkanCallObservation observation("vkCreateSwapchainKHR");
   const auto host_create = reinterpret_cast<PFN_vkCreateSwapchainKHR>(
       HostDeviceProc(device, "vkCreateSwapchainKHR"));
   if (host_create == nullptr || create_info == nullptr ||
       swapchain == nullptr) {
+    observation.SetResult(VK_ERROR_INITIALIZATION_FAILED);
     return VK_ERROR_INITIALIZATION_FAILED;
   }
   VkSwapchainCreateInfoKHR host_info = *create_info;
@@ -2434,6 +2493,7 @@ VKAPI_ATTR VkResult VKAPI_CALL vkCreateSwapchainKHR(
     if (explicit_mode && !mode_selected) {
       std::fprintf(stderr, "  [vulkan] cannot resolve present_mode=%s for surface\n",
                    mocktail::graphics::PresentModePolicyName(present_policy));
+      observation.SetResult(VK_ERROR_INITIALIZATION_FAILED);
       return VK_ERROR_INITIALIZATION_FAILED;
     }
     VkSurfaceCapabilitiesKHR capabilities{};
@@ -2459,15 +2519,45 @@ VKAPI_ATTR VkResult VKAPI_CALL vkCreateSwapchainKHR(
       }
     }
   }
+  const mocktail::graphics::HeldSwapchain held =
+      Retirement().TakeForCreate(device, create_info->surface,
+                                 &host_info.oldSwapchain);
+  const bool retires_held = held && host_info.oldSwapchain == held.swapchain;
+  if (!retires_held) {
+    PostSwapchainDestroy(held);
+  }
+  bool first_attempt = true;
   const VkResult result =
       mocktail::graphics::CreateSwapchainWithPresentModeFallback(
           host_info, create_info->presentMode,
           [&](const VkSwapchainCreateInfoKHR& attempt) {
-            return host_create(device, &attempt, allocator, swapchain);
+            VkSwapchainCreateInfoKHR info = attempt;
+            if (!first_attempt) {
+              info.oldSwapchain = VK_NULL_HANDLE;  // Retired by the failure.
+            }
+            first_attempt = false;
+            VkResult created = host_create(device, &info, allocator, swapchain);
+            if (created == VK_ERROR_NATIVE_WINDOW_IN_USE_KHR &&
+                Retirement().Enabled() && Teardown().Busy()) {
+              std::fprintf(stderr,
+                           "  [vulkan] waiting for the old swapchain's "
+                           "background destroy to free the window\n");
+              Teardown().Drain();
+              info.oldSwapchain = VK_NULL_HANDLE;
+              created = host_create(device, &info, allocator, swapchain);
+            }
+            return created;
           });
+  if (retires_held) {
+    PostSwapchainDestroy(held);  // Retired even when the create failed.
+  }
+  observation.SetResult(result);
   if (result != VK_SUCCESS) {
+    Retirement().Retired(create_info->oldSwapchain);
     return result;
   }
+  Retirement().Created(*swapchain, create_info->surface,
+                       create_info->oldSwapchain);
   const auto host_get_images = reinterpret_cast<PFN_vkGetSwapchainImagesKHR>(
       HostDeviceProc(device, "vkGetSwapchainImagesKHR"));
   std::uint32_t image_count = 0;
@@ -2491,11 +2581,30 @@ VKAPI_ATTR VkResult VKAPI_CALL vkCreateSwapchainKHR(
 VKAPI_ATTR void VKAPI_CALL
 vkDestroySwapchainKHR(VkDevice device, VkSwapchainKHR swapchain,
                       const VkAllocationCallbacks* allocator) {
+  if (swapchain == VK_NULL_HANDLE) {
+    return;
+  }
+  State().text_overlay.DestroySwapchain(device, swapchain);
+  if (Retirement().Enabled()) {
+    PostSwapchainDestroy(Retirement().Destroyed(device, swapchain, allocator));
+    return;
+  }
+  Retirement().Forget(swapchain);
   const auto host_destroy = reinterpret_cast<PFN_vkDestroySwapchainKHR>(
       HostDeviceProc(device, "vkDestroySwapchainKHR"));
-  State().text_overlay.DestroySwapchain(device, swapchain);
-  if (host_destroy != nullptr) {
-    host_destroy(device, swapchain, allocator);
+  if (host_destroy == nullptr) {
+    return;
+  }
+  const std::uint64_t start_ns = MonotonicNanos();
+  host_destroy(device, swapchain, allocator);
+  const std::uint64_t elapsed_ms = (MonotonicNanos() - start_ns) / 1000000;
+  // A healthy driver takes a few ms; the slow NVIDIA case takes ~22 s.
+  if (elapsed_ms >= 1000) {
+    Retirement().Enable();
+    std::fprintf(stderr,
+                 "  [vulkan] vkDestroySwapchainKHR took %llu ms; destroying "
+                 "old swapchains in the background from now on\n",
+                 static_cast<unsigned long long>(elapsed_ms));
   }
 }
 
