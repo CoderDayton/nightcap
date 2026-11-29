@@ -20,7 +20,7 @@
 // check the getter's own code. Only relocated or build-varying fields (stack
 // slots, frame sizes, PC-relative offsets, the call target) are masked.
 // Verified on x86_64 2.734.917, 2.736.1408 and 2.738.1397, and on arm64-v8a
-// 2.738.1397 and 2.740.931.
+// 2.738.1397, 2.740.931 and 2.748.1527.
 
 namespace mocktail::compat {
 

@@ -102,6 +102,18 @@
         "vtable_layout_version": 2
       },
       "reason": "Derived from 2.746.1266 and verified with two isolated Vulkan canaries and real game sessions; exact Build-ID native allocator, constructor replay, fullscreen, and FMOD output-device profile."
+    },
+    {
+      "version_name": "2.748.1527",
+      "version_code": 22294,
+      "abi": "arm64-v8a",
+      "elf_build_id": "c9b85f90f6882869f1f855110f89d3bcc33d6a48",
+      "status": "supported",
+      "default_allowed": true,
+      "allow_legacy_binary_patches": false,
+      "allow_host_abi_bridges": true,
+      "allow_host_constructor_replay": true,
+      "reason": "Exact ARM64 Build-ID native allocator and pre-JNI registry profile matched against 2.742.1059 arm64-v8a; index 7 is an added constructor, so the process-load checkpoint moved to 8. Activation still requires the selected graphics backend's readiness canary."
     }
   ]
 }
