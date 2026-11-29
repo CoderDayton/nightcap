@@ -128,15 +128,14 @@ stdenv.mkDerivation (finalAttrs: {
     done
   '';
 
-  fixupPhase = ''
-    install -Dm644 ${finalAttrs.src}/LICENSE "$out/share/licenses/${finalAttrs.pname}/LICENSE"
-  '';
-
   meta = with lib; {
     description = "Android x86-64 Roblox compatibility runtime for Linux";
-    homepage = "https://github.com/komaruworld/mocktail";
+    homepage = "https://github.com/CoderDayton/nightcap";
     license = licenses.asl20;
-    platforms = platforms.unix;
+    platforms = [
+      "x86_64-linux"
+      "aarch64-linux"
+    ];
     mainProgram = "mocktail";
   };
 })
