@@ -24,6 +24,27 @@
     },
     {
       "package": "com.roblox.client",
+      "version_name": "2.748.1527",
+      "version_code": 22294,
+      "abi": "arm64-v8a",
+      "elf_build_id": "c9b85f90f6882869f1f855110f89d3bcc33d6a48",
+      "archives": [
+        {
+          "filename": "base.apk",
+          "url": "https://github.com/Roblox-DeployHistory-Updates/android-runner/releases/download/22294/com.roblox.client-22294.apk",
+          "sha256": "2badef75db6f27724ed2c667fa5d5a4ab91c40fa425826bb00c5bfbd41de4f17",
+          "size": 105833792
+        },
+        {
+          "filename": "split_config.arm64_v8a.apk",
+          "url": "https://github.com/Roblox-DeployHistory-Updates/android-runner/releases/download/22294/com.roblox.client-config.arm64_v8a-22294.apk",
+          "sha256": "7b2f0668936e50bee563e8bd6a0ff7858771c3467227647bc9d510203a4cf074",
+          "size": 50050034
+        }
+      ]
+    },
+    {
+      "package": "com.roblox.client",
       "version_name": "2.746.1266",
       "version_code": 20836,
       "abi": "x86_64",
