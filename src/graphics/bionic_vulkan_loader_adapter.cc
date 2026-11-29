@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cstddef>
 #include <cstdio>
 #include <cstdlib>
@@ -2590,21 +2591,23 @@ vkDestroySwapchainKHR(VkDevice device, VkSwapchainKHR swapchain,
     return;
   }
   Retirement().Forget(swapchain);
-  const auto host_destroy = reinterpret_cast<PFN_vkDestroySwapchainKHR>(
-      HostDeviceProc(device, "vkDestroySwapchainKHR"));
-  if (host_destroy == nullptr) {
-    return;
+  mocktail::graphics::HeldSwapchain held;
+  held.device = device;
+  held.swapchain = swapchain;
+  held.has_allocator = allocator != nullptr;
+  if (held.has_allocator) {
+    held.allocator = *allocator;
   }
-  const std::uint64_t start_ns = MonotonicNanos();
-  host_destroy(device, swapchain, allocator);
-  const std::uint64_t elapsed_ms = (MonotonicNanos() - start_ns) / 1000000;
-  // A healthy driver takes a few ms; the slow NVIDIA case takes ~22 s.
-  if (elapsed_ms >= 1000) {
+  PostSwapchainDestroy(held);
+  // A healthy driver finishes in a few ms; the slow NVIDIA case takes ~22 s.
+  constexpr std::chrono::milliseconds kInlineBudget{100};
+  if (!Teardown().WaitIdleFor(kInlineBudget)) {
     Retirement().Enable();
     std::fprintf(stderr,
-                 "  [vulkan] vkDestroySwapchainKHR took %llu ms; destroying "
-                 "old swapchains in the background from now on\n",
-                 static_cast<unsigned long long>(elapsed_ms));
+                 "  [vulkan] vkDestroySwapchainKHR still running after %lld "
+                 "ms; destroying old swapchains in the background from now "
+                 "on\n",
+                 static_cast<long long>(kInlineBudget.count()));
   }
 }
 

@@ -72,6 +72,34 @@ TEST(DeferredTeardownTest, IdleWithoutWork) {
   DeferredTeardown teardown;
   EXPECT_FALSE(teardown.Busy());
   teardown.Drain();
+  EXPECT_TRUE(teardown.WaitIdleFor(std::chrono::milliseconds(0)));
+}
+
+TEST(DeferredTeardownTest, WaitIdleForGivesUpOnSlowWork) {
+  DeferredTeardown teardown;
+  std::promise<void> release;
+  std::shared_future<void> released = release.get_future().share();
+  teardown.Post([released] { released.wait(); });
+
+  const auto started = std::chrono::steady_clock::now();
+  EXPECT_FALSE(teardown.WaitIdleFor(std::chrono::milliseconds(50)));
+  const auto waited = std::chrono::steady_clock::now() - started;
+  EXPECT_GE(waited, std::chrono::milliseconds(50));
+  EXPECT_LT(waited, std::chrono::milliseconds(1000));
+
+  release.set_value();
+  EXPECT_TRUE(teardown.WaitIdleFor(std::chrono::seconds(5)));
+}
+
+TEST(DeferredTeardownTest, WaitIdleForReturnsOnceQuickWorkFinishes) {
+  DeferredTeardown teardown;
+  std::atomic<bool> finished{false};
+  teardown.Post([&finished] {
+    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    finished = true;
+  });
+  EXPECT_TRUE(teardown.WaitIdleFor(std::chrono::seconds(5)));
+  EXPECT_TRUE(finished);
 }
 
 }

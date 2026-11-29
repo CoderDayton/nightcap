@@ -36,6 +36,12 @@ void DeferredTeardown::Drain() {
   idle_.wait(lock, [this] { return !running_ && queue_.empty(); });
 }
 
+bool DeferredTeardown::WaitIdleFor(std::chrono::milliseconds timeout) {
+  std::unique_lock<std::mutex> lock(mutex_);
+  return idle_.wait_for(lock, timeout,
+                        [this] { return !running_ && queue_.empty(); });
+}
+
 void DeferredTeardown::Run() {
   std::unique_lock<std::mutex> lock(mutex_);
   for (;;) {

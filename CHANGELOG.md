@@ -19,8 +19,8 @@ Release notes on GitHub are taken from the matching section here.
 - Games that size their UI by screen size, such as Racket Rivals, no longer show a tiny phone layout. Nightcap
   reported a 9-inch screen; it now reports the monitor's size at 96 dpi.
 - With Vulkan on NVIDIA, resizing the window no longer freezes for about 22 seconds each time on setups
-  where the driver is slow to destroy the old swapchain. After the first slow destroy, Nightcap destroys
-  old swapchains in the background.
+  where the driver is slow to destroy the old swapchain. Nightcap now waits at most 100 ms for a destroy
+  and finishes slow ones in the background, so the first resize no longer freezes either.
 - On FreeBSD, Roblox downloads no longer fail with "error adding trust anchors" in a Fedora userspace.
 - On FreeBSD, sound plays through `/dev/dsp` without an `asound.conf`, once `alsa-plugins-oss` is installed
   in the Linux userspace. An existing `~/.asoundrc` or `/etc/asound.conf` is still used.

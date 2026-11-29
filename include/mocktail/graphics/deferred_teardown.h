@@ -1,6 +1,7 @@
 #ifndef MOCKTAIL_GRAPHICS_DEFERRED_TEARDOWN_H_
 #define MOCKTAIL_GRAPHICS_DEFERRED_TEARDOWN_H_
 
+#include <chrono>
 #include <condition_variable>
 #include <deque>
 #include <functional>
@@ -20,6 +21,8 @@ class DeferredTeardown final {
   void Post(std::function<void()> work);
   bool Busy();
   void Drain();
+  // False if work is still queued or running after `timeout`.
+  bool WaitIdleFor(std::chrono::milliseconds timeout);
 
  private:
   void Run();
