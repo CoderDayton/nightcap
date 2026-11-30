@@ -72,7 +72,7 @@
     "Vulkan-Headers": {
       "mode": "git-submodule",
       "url": "https://github.com/KhronosGroup/Vulkan-Headers.git",
-      "commit": "8d6039a455a7ecc7d2a592ff97f62db4e59b70bf"
+      "commit": "d277a0a3cda9c682708c93279f0c72cd6b0ae3f3"
     }
   }
 }

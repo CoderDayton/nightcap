@@ -13,6 +13,8 @@ Release notes on GitHub are taken from the matching section here.
   `HttpTraceError` line, so a refused action such as blocking a player says why. Each text is logged once.
 - `scripts/auto_update_roblox.sh` downloads its fallback Roblox version from APKPure like every other
   download, instead of a pinned Uptodown copy.
+- The Nix package is named `nightcap`, builds on aarch64 and uses current nixpkgs. Vulkan-Headers moved to
+  1.4.369.
 
 ### Fixed
 

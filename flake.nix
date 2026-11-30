@@ -14,7 +14,7 @@
       ];
       systems = [
         "x86_64-linux"
-        # "aarch64-linux"
+        "aarch64-linux"
         # "aarch64-darwin"
         # "x86_64-darwin"
       ];
@@ -51,10 +51,10 @@
 
             desktopItems = [
               (pkgs.makeDesktopItem {
-                name = "Mocktail";
+                name = "Nightcap";
                 exec = "mocktail";
-                icon = "mocktail";
-                desktopName = "Mocktail";
+                icon = "io.github.CoderDayton.nightcap";
+                desktopName = "Nightcap";
                 comment = "Experimental Roblox compatibility runtime for Linux and FreeBSD";
                 categories = [ "Game" ];
               })
