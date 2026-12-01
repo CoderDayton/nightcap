@@ -28,6 +28,9 @@ Release notes on GitHub are taken from the matching section here.
   where the driver is slow to destroy the old swapchain. Nightcap now waits at most 100 ms for a destroy
   and finishes slow ones in the background, so the first resize no longer freezes either. Quick resizes
   and window rebuilds no longer wait for those background destroys.
+- With Vulkan, joining a game no longer freezes for about 44 seconds on laptops where NVIDIA's driver is
+  slow to replace a swapchain (seen with PRIME on X11). Nightcap now gives Roblox its existing swapchain
+  back when it rebuilds one that has not changed, so the driver never replaces it.
 - With Vulkan, Nightcap no longer lands on the slow software renderer (lavapipe) when it cannot pin a GPU
   driver. If no hardware Vulkan device exists at all, it starts with the OpenGL backend instead of
   showing a blank window; `VK_DRIVER_FILES` forces Vulkan.
