@@ -68,6 +68,41 @@ TEST(RobloxNativeTextBoxInfoReaderTest, CopiesEveryTypedField) {
   EXPECT_EQ(result.info.return_key_type, 7);
   EXPECT_TRUE(result.info.manual_focus_release);
   EXPECT_FALSE(result.info.text_wrapped);
+  EXPECT_FLOAT_EQ(result.info.padding_left, 0.0F);
+  EXPECT_FLOAT_EQ(result.info.padding_top, 0.0F);
+  EXPECT_FLOAT_EQ(result.info.padding_right, 0.0F);
+  EXPECT_FLOAT_EQ(result.info.padding_bottom, 0.0F);
+  g_query_result = nullptr;
+}
+
+TEST(RobloxNativeTextBoxInfoReaderTest, CopiesPaddedConstructorFields) {
+  jnivm::VM vm;
+  JNIEnv* env = vm.GetJNIEnv();
+  jclass native_gl_class =
+      env->FindClass("com/roblox/engine/jni/NativeGLInterface");
+  jclass info_class =
+      env->FindClass("com/roblox/engine/jni/model/NativeTextBoxInfo");
+  jmethodID constructor =
+      env->GetMethodID(info_class, "<init>", "(FFFFFZIIIIIIZZZFFFF)V");
+  g_query_result = env->NewObject(
+      info_class, constructor, 10.5, 20.25, 360.0, 42.0, 18.0, JNI_TRUE, 1, 2,
+      0x123456, 4, 6, 7, JNI_TRUE, JNI_FALSE, JNI_TRUE, 14.0, 3.0, 8.0, 5.0);
+  g_query_calls = 0;
+  RobloxNativeTextBoxInfoQueryResult result;
+
+  const Status status = QueryRobloxNativeTextBoxInfo(env, native_gl_class,
+                                                     &QueryFixture, &result);
+
+  ASSERT_TRUE(status.ok()) << status.message();
+  ASSERT_TRUE(result.available);
+  EXPECT_FLOAT_EQ(result.info.x, 10.5F);
+  EXPECT_FLOAT_EQ(result.info.y, 20.25F);
+  EXPECT_FLOAT_EQ(result.info.width, 360.0F);
+  EXPECT_FLOAT_EQ(result.info.height, 42.0F);
+  EXPECT_FLOAT_EQ(result.info.padding_left, 14.0F);
+  EXPECT_FLOAT_EQ(result.info.padding_top, 3.0F);
+  EXPECT_FLOAT_EQ(result.info.padding_right, 8.0F);
+  EXPECT_FLOAT_EQ(result.info.padding_bottom, 5.0F);
   g_query_result = nullptr;
 }
 

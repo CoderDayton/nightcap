@@ -179,6 +179,10 @@ struct RobloxTextBoxInfo {
   int return_key_type = 0;
   bool manual_focus_release = false;
   bool text_wrapped = false;
+  float padding_left = 0.0f;
+  float padding_top = 0.0f;
+  float padding_right = 0.0f;
+  float padding_bottom = 0.0f;
 };
 
 struct RobloxTextInputShowRequest {

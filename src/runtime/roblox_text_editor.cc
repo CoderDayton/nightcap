@@ -301,6 +301,10 @@ Status RobloxTextEditor::UpdateFocusProperties(
   session_.text_input_type = properties.text_input_type;
   session_.return_key_type = properties.return_key_type;
   session_.text_wrapped = properties.text_wrapped;
+  session_.padding_left = properties.padding_left;
+  session_.padding_top = properties.padding_top;
+  session_.padding_right = properties.padding_right;
+  session_.padding_bottom = properties.padding_bottom;
   PublishDisplayLocked(RobloxTextDisplayEvent::kUpdate);
   return Status::Ok();
 }
@@ -755,6 +759,10 @@ void RobloxTextEditor::PublishDisplayLocked(RobloxTextDisplayEvent event) {
   update.font = session_.font;
   update.text_input_type = session_.text_input_type;
   update.text_wrapped = session_.text_wrapped;
+  update.padding_left = session_.padding_left;
+  update.padding_top = session_.padding_top;
+  update.padding_right = session_.padding_right;
+  update.padding_bottom = session_.padding_bottom;
   if (event != RobloxTextDisplayEvent::kHide) {
     update.utf8 = text_.data();
     update.utf8_size = text_.size();

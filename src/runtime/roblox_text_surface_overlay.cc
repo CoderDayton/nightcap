@@ -534,12 +534,17 @@ Status RobloxTextSurfaceOverlay::RasterizeLocked() {
       static_cast<std::size_t>(width * height * 4), 0);
   const int frame_width = static_cast<int>(width);
   const int frame_height = static_cast<int>(height);
-  // Use Roblox's text bounds directly. Extra padding shifts the native text
-  // origin, scrolls long lines too early and clips compact chat fields.
-  const int clip_left = 0;
-  const int clip_right = frame_width;
-  const int clip_top = 0;
-  const int clip_bottom = frame_height;
+  // Apply only the UIPadding Roblox reports in NativeTextBoxInfo; when unset
+  // (0), use Roblox's text bounds directly. Clamp so padding can never invert
+  // or collapse the drawable clip box.
+  const int clip_left =
+      std::clamp(presentation.padding_left, 0, std::max(0, frame_width - 1));
+  const int clip_right = std::clamp(frame_width - presentation.padding_right,
+                                    clip_left + 1, frame_width);
+  const int clip_top =
+      std::clamp(presentation.padding_top, 0, std::max(0, frame_height - 1));
+  const int clip_bottom = std::clamp(frame_height - presentation.padding_bottom,
+                                     clip_top + 1, frame_height);
   const int available_width = std::max(1, clip_right - clip_left);
   const bool wrapped_layout =
       presentation.multiline || presentation.text_wrapped;
@@ -633,7 +638,8 @@ Status RobloxTextSurfaceOverlay::RasterizeLocked() {
     }
     int text_y = clip_top;
     if (presentation.y_alignment == 1) {
-      text_y = std::max(clip_top, (frame_height - text_height) / 2);
+      text_y = std::max(
+          clip_top, clip_top + ((clip_bottom - clip_top) - text_height) / 2);
     } else if (presentation.y_alignment == 2) {
       text_y = std::max(clip_top, clip_bottom - text_height);
     }

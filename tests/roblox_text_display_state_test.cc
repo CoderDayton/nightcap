@@ -37,6 +37,8 @@ RobloxTextDisplayUpdate Show(uint64_t generation, const std::string& text,
 struct AlphaBounds {
   int minimum_x = std::numeric_limits<int>::max();
   int maximum_x = -1;
+  int minimum_y = std::numeric_limits<int>::max();
+  int maximum_y = -1;
 
   bool valid() const { return maximum_x >= minimum_x; }
 };
@@ -51,6 +53,8 @@ AlphaBounds FindAlphaBounds(const MocktailTextOverlayFrameInfo& frame,
       if (alpha < rgba.size() && rgba[alpha] != 0) {
         bounds.minimum_x = std::min(bounds.minimum_x, static_cast<int>(x));
         bounds.maximum_x = std::max(bounds.maximum_x, static_cast<int>(x));
+        bounds.minimum_y = std::min(bounds.minimum_y, static_cast<int>(y));
+        bounds.maximum_y = std::max(bounds.maximum_y, static_cast<int>(y));
       }
     }
   }
@@ -715,6 +719,46 @@ TEST(RobloxTextDisplayStateTest, ReopensFontsAfterPointSizeChange) {
   const int large = text_width(28.0F, RobloxTextDisplayEvent::kUpdate);
 
   EXPECT_GT(large, small);
+  EXPECT_TRUE(overlay.Shutdown().ok());
+}
+
+TEST(RobloxTextDisplayStateTest, AppliesUiPaddingInsideTextBounds) {
+  RobloxTextSurfaceOverlay overlay;
+  ASSERT_TRUE(overlay.Initialize({800, 600}).ok());
+  RobloxTextDisplaySink sink = overlay.sink();
+  const std::string text = "hi";
+  const auto render = [&](int32_t padding_left, int32_t padding_top,
+                          int32_t padding_right, int32_t padding_bottom,
+                          RobloxTextDisplayEvent event) {
+    RobloxTextDisplayUpdate update = Show(1, text, 2);
+    update.event = event;
+    update.font_size = 18.0F;
+    update.area_width = 240;
+    update.area_height = 48;
+    update.y_alignment = 0;
+    update.padding_left = padding_left;
+    update.padding_top = padding_top;
+    update.padding_right = padding_right;
+    update.padding_bottom = padding_bottom;
+    sink.update(sink.context, update);
+    MocktailTextOverlayFrameInfo frame;
+    EXPECT_TRUE(overlay.QueryFrame(&frame));
+    std::vector<std::uint8_t> rgba(frame.rgba_bytes);
+    EXPECT_TRUE(overlay.CopyFrame(frame.revision, rgba.data(), rgba.size()));
+    return FindAlphaBounds(frame, rgba);
+  };
+
+  const AlphaBounds plain = render(0, 0, 0, 0, RobloxTextDisplayEvent::kShow);
+  const AlphaBounds padded =
+      render(24, 10, 12, 6, RobloxTextDisplayEvent::kUpdate);
+  const AlphaBounds clamped =
+      render(500, 500, 500, 500, RobloxTextDisplayEvent::kUpdate);
+
+  ASSERT_TRUE(plain.valid());
+  ASSERT_TRUE(padded.valid());
+  EXPECT_GE(padded.minimum_x, plain.minimum_x + 20);
+  EXPECT_GE(padded.minimum_y, plain.minimum_y + 8);
+  EXPECT_TRUE(clamped.valid());
   EXPECT_TRUE(overlay.Shutdown().ok());
 }
 

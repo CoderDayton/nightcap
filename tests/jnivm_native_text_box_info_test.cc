@@ -10,6 +10,7 @@ namespace {
 constexpr char kInfoClass[] =
     "com/roblox/engine/jni/model/NativeTextBoxInfo";
 constexpr char kInfoConstructor[] = "(FFFFFZIIIIIIZZZ)V";
+constexpr char kPaddedInfoConstructor[] = "(FFFFFZIIIIIIZZZFFFF)V";
 
 struct ShowProbe {
   int calls = 0;
@@ -156,6 +157,96 @@ TEST(JniVmNativeTextBoxInfoTest, ShowKeyboardSnapshotsNonzeroGeometry) {
   EXPECT_FLOAT_EQ(probe->request.info.height, 44.0F);
   EXPECT_EQ(probe->request.info.text_input_type, 6);
   EXPECT_TRUE(probe->request.info.manual_focus_release);
+}
+
+TEST(JniVmNativeTextBoxInfoTest, PaddedConstructorsAndCopyPreserveGeometry) {
+  VM vm;
+  JNIEnv* env = vm.GetJNIEnv();
+  jclass cls = env->FindClass(kInfoClass);
+  ASSERT_NE(cls, nullptr);
+  jmethodID constructor =
+      env->GetMethodID(cls, "<init>", kPaddedInfoConstructor);
+  ASSERT_NE(constructor, nullptr);
+
+  auto expect_padding = [&](jobject info) {
+    ExpectGeometry(env, cls, info);
+    EXPECT_FLOAT_EQ(
+        env->GetFloatField(info, Field(env, cls, "paddingLeft", "F")), 12.0F);
+    EXPECT_FLOAT_EQ(
+        env->GetFloatField(info, Field(env, cls, "paddingTop", "F")), 4.0F);
+    EXPECT_FLOAT_EQ(
+        env->GetFloatField(info, Field(env, cls, "paddingRight", "F")), 16.0F);
+    EXPECT_FLOAT_EQ(
+        env->GetFloatField(info, Field(env, cls, "paddingBottom", "F")), 6.0F);
+  };
+
+  jobject direct = env->NewObject(
+      cls, constructor, 11.5, 22.5, 333.0, 44.0, 18.0, JNI_TRUE, 1, 2, 0x123456,
+      4, 6, 7, JNI_TRUE, JNI_FALSE, JNI_TRUE, 12.0, 4.0, 16.0, 6.0);
+  ASSERT_NE(direct, nullptr);
+  expect_padding(direct);
+
+  jvalue args[19]{};
+  FillArguments(args);
+  args[15].f = 12.0F;
+  args[16].f = 4.0F;
+  args[17].f = 16.0F;
+  args[18].f = 6.0F;
+  jobject array = env->NewObjectA(cls, constructor, args);
+  ASSERT_NE(array, nullptr);
+  expect_padding(array);
+
+  jmethodID copy_constructor = env->GetMethodID(
+      cls, "<init>",
+      "(Lcom/roblox/engine/jni/model/NativeTextBoxInfo;)V");
+  jobject copied = env->NewObject(cls, copy_constructor, array);
+  ASSERT_NE(copied, nullptr);
+  expect_padding(copied);
+
+  // A future overload that appends another trailing argument still populates
+  // the known geometry and padding fields instead of leaving them zero.
+  jmethodID extended =
+      env->GetMethodID(cls, "<init>", "(FFFFFZIIIIIIZZZFFFFZ)V");
+  jobject future = env->NewObject(
+      cls, extended, 11.5, 22.5, 333.0, 44.0, 18.0, JNI_TRUE, 1, 2, 0x123456, 4,
+      6, 7, JNI_TRUE, JNI_FALSE, JNI_TRUE, 12.0, 4.0, 16.0, 6.0, JNI_TRUE);
+  ASSERT_NE(future, nullptr);
+  expect_padding(future);
+}
+
+TEST(JniVmNativeTextBoxInfoTest, ShowKeyboardSnapshotsPaddedGeometry) {
+  VM vm;
+  JNIEnv* env = vm.GetJNIEnv();
+  auto probe = std::make_shared<ShowProbe>();
+  vm.SetRobloxTextInputCallbacks(probe, ShowCallbacks());
+
+  jclass info_class = env->FindClass(kInfoClass);
+  jmethodID constructor =
+      env->GetMethodID(info_class, "<init>", kPaddedInfoConstructor);
+  jobject info = env->NewObject(
+      info_class, constructor, 11.5, 22.5, 333.0, 44.0, 18.0, JNI_TRUE, 1, 2,
+      0x123456, 4, 6, 7, JNI_TRUE, JNI_FALSE, JNI_TRUE, 12.0, 4.0, 16.0, 6.0);
+  const jbyte text_bytes[] = {'h', 'i'};
+  jbyteArray text = env->NewByteArray(2);
+  env->SetByteArrayRegion(text, 0, 2, text_bytes);
+
+  jclass interface_class = env->FindClass(
+      "com/roblox/engine/jni/NativeGLJavaInterface");
+  jmethodID show = env->GetStaticMethodID(
+      interface_class, "showKeyboard",
+      "(JZ[BLcom/roblox/engine/jni/model/NativeTextBoxInfo;)V");
+  env->CallStaticVoidMethod(interface_class, show, static_cast<jlong>(101),
+                            JNI_TRUE, text, info);
+
+  ASSERT_EQ(probe->calls, 1);
+  EXPECT_FLOAT_EQ(probe->request.info.x, 11.5F);
+  EXPECT_FLOAT_EQ(probe->request.info.y, 22.5F);
+  EXPECT_FLOAT_EQ(probe->request.info.width, 333.0F);
+  EXPECT_FLOAT_EQ(probe->request.info.height, 44.0F);
+  EXPECT_FLOAT_EQ(probe->request.info.padding_left, 12.0F);
+  EXPECT_FLOAT_EQ(probe->request.info.padding_top, 4.0F);
+  EXPECT_FLOAT_EQ(probe->request.info.padding_right, 16.0F);
+  EXPECT_FLOAT_EQ(probe->request.info.padding_bottom, 6.0F);
 }
 
 }  // namespace
