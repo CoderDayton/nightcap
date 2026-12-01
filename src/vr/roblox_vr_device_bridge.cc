@@ -360,12 +360,17 @@ void InstallIsVrAppBuildHook(std::uintptr_t image_base) {
           RelativeTarget(seg_begin + idx - 11, rdx_rva - 7);
       const std::uintptr_t fn_rva =
           RelativeTarget(seg_begin + idx - 4, rdx_rva);
-      if (!IsWritableDataImageRange(image_base, desc_rva, 0x98) ||
-          !IsExecutableImageRange(image_base, fn_rva, 3)) {
+      if (!IsExecutableImageRange(image_base, fn_rva, 3)) {
         continue;
       }
       const std::uintptr_t expected_fn = image_base + fn_rva;
-      for (std::size_t slot_off : {std::size_t{0x80}, std::size_t{0x88}}) {
+      // Roblox grew the descriptor by 0x20 bytes in 2.746 (+0xa8).
+      for (std::size_t slot_off :
+           {std::size_t{0x80}, std::size_t{0x88}, std::size_t{0xa8}}) {
+        if (!IsWritableDataImageRange(image_base, desc_rva,
+                                      slot_off + sizeof(std::uintptr_t))) {
+          continue;
+        }
         auto* slot =
             reinterpret_cast<std::uintptr_t*>(image_base + desc_rva + slot_off);
         if (*slot == expected_fn) {
@@ -504,7 +509,7 @@ void InstallSetMotorHook(std::uintptr_t image_base) {
   }
   if (reader.abi == internal::MotorIntensityAbi::kNone ||
       !IsExecutableImageRange(image_base, reader.rva, 1) || descriptor == 0 ||
-      !IsWritableDataImageRange(image_base, descriptor, 0x98)) {
+      !IsWritableDataImageRange(image_base, descriptor, 0xb8)) {
     Log("  [vr-device] SetMotor hand haptics unavailable: reader=+0x%" PRIxPTR
         " descriptor=+0x%" PRIxPTR "\n",
         reader.rva, descriptor);
@@ -592,7 +597,27 @@ constexpr VrBuildContract kContracts[] = {
      0x6ed0660,
      0x6ed07c0,
      0x6ed0a60,
-     "20836 (2.746.1266)"},
+     "20836 (2.746.1266)",
+     0xd0},
+    // 2.748 moved the eye initializer to vtable+0xe8 and dropped
+    // SupportGenericHapticsOnVR and FixRegisterMotors.
+    {"00ce2627eafafafe6257fdf5a544879fa2da7424",
+     {0x6dac0f0, 0x51c44f0, 0x51c48d2, 0x51c48c2, 0x51c48f4, 0x7061fd8,
+      0x1b0},
+     0x6abfea0,
+     0x4cfccec,
+     0x21d9b14,
+     0x3a0,
+     0x7061ab0,
+     0x1b293a0,
+     0x100,
+     0x128,
+     0,
+     0x7061920,
+     0,
+     0,
+     "22294 (2.748.1527)",
+     0xe8},
 };
 
 const VrBuildContract* FindVrBuildContract(std::string_view build_id) {
@@ -768,13 +793,14 @@ bool HasExpectedVrEyeInitializerContract(
 
 bool HasExpectedVrDebugDeviceVtable(
     const std::uintptr_t *vtable, std::uintptr_t image_base,
-    const compat::VrDebugDeviceBridgeProfile &profile) {
+    const compat::VrDebugDeviceBridgeProfile &profile,
+    std::size_t eye_initializer_slot) {
   return vtable != nullptr && image_base != 0 &&
          vtable[kStateGetterVtableSlot / sizeof(std::uintptr_t)] ==
              image_base + profile.state_getter_rva &&
          vtable[kEyeGetterVtableSlot / sizeof(std::uintptr_t)] ==
              image_base + profile.eye_getter_rva &&
-         vtable[kEyeInitializerVtableSlot / sizeof(std::uintptr_t)] ==
+         vtable[eye_initializer_slot / sizeof(std::uintptr_t)] ==
              image_base + profile.eye_initializer_rva;
 }
 
@@ -1286,8 +1312,9 @@ Status RobloxVrDeviceBridge::Activate(std::uintptr_t image_base) {
   if (!IsValidElfImage(image_base)) {
     return InvalidArgument("libroblox image base is not a valid ELF64 image");
   }
+  const std::size_t eye_initializer_slot = contract_->eye_initializer_vtable_slot;
   const std::uintptr_t largest_rva = std::max(
-      {profile_.vtable_rva + kEyeInitializerVtableSlot + sizeof(std::uintptr_t),
+      {profile_.vtable_rva + eye_initializer_slot + sizeof(std::uintptr_t),
        profile_.constructor_rva + kConstructorContractSize,
        profile_.state_getter_rva + kStateGetterContractSize,
        profile_.eye_getter_rva + kEyeGetterContractSize,
@@ -1306,7 +1333,7 @@ Status RobloxVrDeviceBridge::Activate(std::uintptr_t image_base) {
   }
 
   const std::uintptr_t vtable_rva_size =
-      kEyeInitializerVtableSlot + sizeof(std::uintptr_t);
+      eye_initializer_slot + sizeof(std::uintptr_t);
   if (!IsRelroImageRange(image_base, profile_.vtable_rva, vtable_rva_size)) {
     return FailedPrecondition(
         "DebugDeviceVR vtable is not inside the verified RELRO range");
@@ -1334,7 +1361,8 @@ Status RobloxVrDeviceBridge::Activate(std::uintptr_t image_base) {
 
   const auto *vtable = reinterpret_cast<const std::uintptr_t *>(
       image_base + profile_.vtable_rva);
-  if (!internal::HasExpectedVrDebugDeviceVtable(vtable, image_base, profile_)) {
+  if (!internal::HasExpectedVrDebugDeviceVtable(vtable, image_base, profile_,
+                                                eye_initializer_slot)) {
     return FailedPrecondition(
         "DebugDeviceVR vtable does not match the Build-ID profile");
   }
@@ -1385,7 +1413,7 @@ Status RobloxVrDeviceBridge::Activate(std::uintptr_t image_base) {
 
   std::uintptr_t *first_slot = vtable_ + 3;
   std::uintptr_t *last_slot_exclusive =
-      vtable_ + kEyeInitializerVtableSlot / 8 + 1;
+      vtable_ + eye_initializer_slot / 8 + 1;
   if (!SetVtableRangeWritable(first_slot, last_slot_exclusive, true)) {
     vtable_ = nullptr;
     return Status::Error(StatusCode::kPlatformError,
@@ -1515,9 +1543,12 @@ bool RobloxVrDeviceBridge::RestoreVtableLocked() {
   if (vtable_ == nullptr) {
     return false;
   }
+  const std::size_t eye_initializer_slot =
+      contract_ != nullptr ? contract_->eye_initializer_vtable_slot
+                           : kEyeInitializerVtableSlot;
   std::uintptr_t *first_slot = vtable_ + 3;
   std::uintptr_t *last_slot_exclusive =
-      vtable_ + kEyeInitializerVtableSlot / 8 + 1;
+      vtable_ + eye_initializer_slot / 8 + 1;
   if (!SetVtableRangeWritable(first_slot, last_slot_exclusive, true)) {
     return false;
   }

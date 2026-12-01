@@ -668,7 +668,7 @@ WEAKEST_SCORE_LEAD = {
 
 
 # Builds with VR answers; each pair solves the second build's VR bridge.
-VR_PAIRS = (("3222", "20836"),)
+VR_PAIRS = (("3222", "20836"), ("20836", "22294"))
 
 
 @unittest.skipUnless(DERIVER.capstone is not None, "Python capstone is unavailable")

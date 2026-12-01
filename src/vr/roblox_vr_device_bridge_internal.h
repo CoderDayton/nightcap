@@ -30,6 +30,9 @@ struct VrBuildContract {
   std::uintptr_t fix_register_motors_flag_rva;
   // Roblox version code and name, for messages that list supported builds.
   std::string_view version;
+  // DebugDeviceVR vtable slot holding the eye initializer (0xd0 through 2.746;
+  // 0xe8 in 2.748).
+  std::size_t eye_initializer_vtable_slot = 0xd0;
 };
 
 const VrBuildContract* FindVrBuildContract(std::string_view build_id);
@@ -194,7 +197,8 @@ bool HasExpectedVrEyeInitializerContract(
 // exact profile RVAs before any interposition.
 bool HasExpectedVrDebugDeviceVtable(
     const std::uintptr_t *vtable, std::uintptr_t image_base,
-    const compat::VrDebugDeviceBridgeProfile &profile);
+    const compat::VrDebugDeviceBridgeProfile &profile,
+    std::size_t eye_initializer_slot = kEyeInitializerVtableSlot);
 
 } // namespace mocktail::vr::internal
 

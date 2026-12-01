@@ -436,6 +436,19 @@ TEST(VrVtableContract, RequiresExactProfileRvas) {
   vtable[internal::kEyeInitializerVtableSlot / 8] += 16;
   EXPECT_FALSE(
       internal::HasExpectedVrDebugDeviceVtable(vtable.data(), base, profile));
+
+  // 2.748 moved the eye initializer from +0xd0 to +0xe8.
+  constexpr std::size_t kSlot22294 = 0xe8;
+  std::vector<std::uintptr_t> vtable_22294(kSlot22294 / 8 + 1);
+  vtable_22294[internal::kStateGetterVtableSlot / 8] =
+      base + profile.state_getter_rva;
+  vtable_22294[internal::kEyeGetterVtableSlot / 8] =
+      base + profile.eye_getter_rva;
+  vtable_22294[kSlot22294 / 8] = base + profile.eye_initializer_rva;
+  EXPECT_TRUE(internal::HasExpectedVrDebugDeviceVtable(
+      vtable_22294.data(), base, profile, kSlot22294));
+  EXPECT_FALSE(internal::HasExpectedVrDebugDeviceVtable(
+      vtable_22294.data(), base, profile, internal::kEyeInitializerVtableSlot));
 }
 
 TEST(VrBridgeLifecycle, InstallRejectsMissingMetadataAndWrongPermissions) {
@@ -892,7 +905,7 @@ namespace {
 
 TEST(VrSupportedBuilds, NamesEveryVerifiedBuild) {
   EXPECT_EQ(DescribeSupportedVrBuilds(),
-            "3222 (2.742.1059) and 20836 (2.746.1266)");
+            "3222 (2.742.1059), 20836 (2.746.1266) and 22294 (2.748.1527)");
 }
 
 TEST(VrSupportedBuilds, InstallNamesTheBuildAndTheSupportedOnes) {
@@ -1040,6 +1053,35 @@ TEST(VrSupportedBuilds, Build20836CarriesTheOffsetFindersValues) {
   EXPECT_EQ(contract->vr_haptics_flag_rva, 0x6ed0660u);
   EXPECT_EQ(contract->support_generic_haptics_flag_rva, 0x6ed07c0u);
   EXPECT_EQ(contract->fix_register_motors_flag_rva, 0x6ed0a60u);
+  EXPECT_EQ(contract->eye_initializer_vtable_slot, 0xd0u);
+}
+
+TEST(VrSupportedBuilds, Build22294CarriesTheOffsetFindersValues) {
+  // scripts/find_roblox_vr_offsets.py on the 2.748.1527 x86-64 libroblox.so.
+  const auto* contract = internal::FindVrBuildContract(
+      "00ce2627eafafafe6257fdf5a544879fa2da7424");
+  ASSERT_NE(contract, nullptr);
+  EXPECT_EQ(contract->device.vtable_rva, 0x6dac0f0u);
+  EXPECT_EQ(contract->device.constructor_rva, 0x51c44f0u);
+  EXPECT_EQ(contract->device.state_getter_rva, 0x51c48d2u);
+  EXPECT_EQ(contract->device.eye_getter_rva, 0x51c48c2u);
+  EXPECT_EQ(contract->device.eye_initializer_rva, 0x51c48f4u);
+  EXPECT_EQ(contract->device.emulator_flag_storage_rva, 0x7061fd8u);
+  EXPECT_EQ(contract->device.device_create_framebuffer_vtable_offset, 0x1b0u);
+  EXPECT_EQ(contract->state_memcpy_rva, 0x6abfea0u);
+  EXPECT_EQ(contract->pointer_frame_rva, 0x4cfccecu);
+  EXPECT_EQ(contract->workspace_getter_rva, 0x21d9b14u);
+  EXPECT_EQ(contract->camera_vtable_offset, 0x3a0u);
+  EXPECT_EQ(contract->hand_pitch_storage_rva, 0x7061ab0u);
+  EXPECT_EQ(contract->haptic_sink_rva, 0x1b293a0u);
+  EXPECT_EQ(contract->pointer_hand_selector_offset, 0x100u);
+  EXPECT_EQ(contract->camera_head_scale_offset, 0x128u);
+  // 2.748 dropped SupportGenericHapticsOnVR and FixRegisterMotors too.
+  EXPECT_EQ(contract->keep_haptics_flag_rva, 0u);
+  EXPECT_EQ(contract->vr_haptics_flag_rva, 0x7061920u);
+  EXPECT_EQ(contract->support_generic_haptics_flag_rva, 0u);
+  EXPECT_EQ(contract->fix_register_motors_flag_rva, 0u);
+  EXPECT_EQ(contract->eye_initializer_vtable_slot, 0xe8u);
 }
 
 TEST(VrSupportedBuilds, EveryBuildCarriesAllHapticFlags) {
@@ -1049,7 +1091,9 @@ TEST(VrSupportedBuilds, EveryBuildCarriesAllHapticFlags) {
                                    0x763fef8, 0x74cf1e0, 0x74cf458, 0x74cfa10},
         // 2.746 dropped KeepHapticsOnMobileWhenGamepadConnected.
         {"1f8b6cc6597d6ae49104d32f0a30c79d029f400d", 0, 0x6ed0660, 0x6ed07c0,
-         0x6ed0a60}}) {
+         0x6ed0a60},
+        // 2.748 also dropped SupportGenericHapticsOnVR and FixRegisterMotors.
+        {"00ce2627eafafafe6257fdf5a544879fa2da7424", 0, 0x7061920, 0, 0}}) {
     const auto* contract = internal::FindVrBuildContract(id);
     ASSERT_NE(contract, nullptr) << id;
     EXPECT_EQ(contract->keep_haptics_flag_rva, keep) << id;
@@ -1069,7 +1113,8 @@ TEST(VrSupportedBuilds, ContractsMatchTheRealLibraries) {
   for (const auto& [code_name, id] :
        {std::pair<const char*, const char*>{
             "3222", "a67a91ef96c700c0730acd36a250c2f93cfafbc1"},
-        {"20836", "1f8b6cc6597d6ae49104d32f0a30c79d029f400d"}}) {
+        {"20836", "1f8b6cc6597d6ae49104d32f0a30c79d029f400d"},
+        {"22294", "00ce2627eafafafe6257fdf5a544879fa2da7424"}}) {
     const std::string path =
         std::string(root) + "/" + code_name + "-" + id + "/libroblox.so";
     std::ifstream file(path, std::ios::binary);
@@ -1328,7 +1373,9 @@ TEST(VrSetMotorHook, FindsTheReaderAndDescriptorInTheRealLibraries) {
        {Expected{"3222", "a67a91ef96c700c0730acd36a250c2f93cfafbc1", 0x61cd6f2,
                  internal::MotorIntensityAbi::kSharedTuple, 0x759ac70},
         Expected{"20836", "1f8b6cc6597d6ae49104d32f0a30c79d029f400d", 0x5d6cadc,
-                 internal::MotorIntensityAbi::kSharedTuple, 0x71949c0}}) {
+                 internal::MotorIntensityAbi::kSharedTuple, 0x71949c0},
+        Expected{"22294", "00ce2627eafafafe6257fdf5a544879fa2da7424", 0x5ecfe14,
+                 internal::MotorIntensityAbi::kSharedTuple, 0x732a238}}) {
     const std::string path = std::string(root) + "/" + expected.code_name +
                              "-" + expected.id + "/libroblox.so";
     std::ifstream file(path, std::ios::binary);

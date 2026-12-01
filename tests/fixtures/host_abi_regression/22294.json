@@ -110,5 +110,26 @@
   },
   "schema_version": 1,
   "version_code": 22294,
-  "version_name": "2.748.1527"
+  "version_name": "2.748.1527",
+  "vr_device_bridge": {
+    "camera_head_scale_offset": "0x128",
+    "camera_vtable_offset": "0x3a0",
+    "constructor_rva": "0x51c44f0",
+    "device_create_framebuffer_vtable_offset": "0x1b0",
+    "emulator_flag_storage_rva": "0x7061fd8",
+    "eye_getter_rva": "0x51c48c2",
+    "eye_initializer_rva": "0x51c48f4",
+    "fix_register_motors_flag_rva": "0x0",
+    "hand_pitch_storage_rva": "0x7061ab0",
+    "haptic_sink_rva": "0x1b293a0",
+    "keep_haptics_flag_rva": "0x0",
+    "pointer_frame_rva": "0x4cfccec",
+    "pointer_hand_selector_offset": "0x100",
+    "state_getter_rva": "0x51c48d2",
+    "state_memcpy_rva": "0x6abfea0",
+    "support_generic_haptics_flag_rva": "0x0",
+    "vr_haptics_flag_rva": "0x7061920",
+    "vtable_rva": "0x6dac0f0",
+    "workspace_getter_rva": "0x21d9b14"
+  }
 }

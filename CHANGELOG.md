@@ -5,6 +5,10 @@ Release notes on GitHub are taken from the matching section here.
 
 ## [Unreleased]
 
+### Added
+
+- VR works on Roblox 2.748.1527 (build 22294).
+
 ### Changed
 
 - On ARM64, Nightcap runs Roblox 2.748.1527, the same version as x86-64, and new installs start on it.
