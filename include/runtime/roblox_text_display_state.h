@@ -71,6 +71,10 @@ struct RobloxTextOverlayPresentation {
   int32_t font = 0;
   int32_t text_input_type = 0;
   bool text_wrapped = false;
+  int32_t padding_left = 0;
+  int32_t padding_top = 0;
+  int32_t padding_right = 0;
+  int32_t padding_bottom = 0;
   std::string display_utf8;
   std::size_t caret_utf8_byte = 0;
   std::size_t selection_begin_utf8_byte = 0;

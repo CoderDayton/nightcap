@@ -18,6 +18,8 @@ Release notes on GitHub are taken from the matching section here.
 
 ### Fixed
 
+- Text typed into Roblox's search bar and other TextBoxes is no longer invisible when Roblox enables
+  `UseUIPaddingInNativeInputs4` (the 19-argument `NativeTextBoxInfo` constructor with UI padding).
 - Blocking and unblocking players works when Nightcap has no saved `RBXEventTrackerV2` cookie. Roblox refused
   those requests with "BrowserTrackerID is missing or invalid"; Nightcap now sends its browser tracker.
 - Games that size their UI by screen size, such as Racket Rivals, no longer show a tiny phone layout. Nightcap
