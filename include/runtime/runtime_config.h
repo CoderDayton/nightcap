@@ -143,6 +143,10 @@ class RuntimeConfig {
   const std::string& graphics_backend_name() const {
     return graphics_backend_name_;
   }
+  void UseGraphicsBackend(std::string name) {
+    graphics_backend_ = ParseGraphicsBackend(name);
+    graphics_backend_name_ = std::move(name);
+  }
   const WindowConfig& window() const { return window_; }
   const std::string& theme_mode() const { return theme_mode_; }
   bool theme_mode_valid() const {

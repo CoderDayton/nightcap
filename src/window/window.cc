@@ -676,10 +676,12 @@ bool ConfigureGraphicsBackendBeforeSDL() {
   SDL_SetHint(SDL_HINT_VIDEO_FORCE_EGL, "1");
 
   if (ShouldUseAngleVulkanBackend() || ShouldUseNativeVulkanBackend()) {
+    setenv("DISABLE_LAYER_MESA_ANTI_LAG", "1", 0);
+  }
+  if (ShouldUseAngleVulkanBackend()) {
     // Mesa's implicit device selector can crash in the Android Vulkan path;
     // its supported opt-out is NODEVICE_SELECT=1.
     setenv("NODEVICE_SELECT", "1", 0);
-    setenv("DISABLE_LAYER_MESA_ANTI_LAG", "1", 0);
   }
 
   const VideoDriverChoice video_driver_choice =
@@ -1221,17 +1223,25 @@ bool Init(int width, int height, const char* title) {
     }
     const char* active_video_driver = SDL_GetCurrentVideoDriver();
     if (DirectVulkanWindowRequiresInitialSync(
-            active_video_driver != nullptr ? active_video_driver : "") &&
-        !SDL_SyncWindow(g_state.sdl_window)) {
-      fprintf(stderr,
-              "  [window] SDL_SyncWindow timed out waiting for the initial "
-              "Wayland configure\n");
-      SDL_DestroyWindow(g_state.sdl_window);
-      g_state.sdl_window = nullptr;
-      SDL_Quit();
-      g_state.direct_vulkan = false;
-      g_state.initialised = false;
-      return false;
+            active_video_driver != nullptr ? active_video_driver : "")) {
+      // A busy compositor or a workspace rule (Sway, Hyprland) can delay the
+      // first configure past one sync; a late configure still reaches the
+      // surface lifecycle, so keep going rather than abort the launch.
+      constexpr int kInitialSyncAttempts = 3;
+      bool synced = false;
+      for (int attempt = 0; attempt < kInitialSyncAttempts && !synced;
+           ++attempt) {
+        synced = SDL_SyncWindow(g_state.sdl_window);
+        if (!synced) {
+          SDL_PumpEvents();
+        }
+      }
+      if (!synced) {
+        fprintf(stderr,
+                "  [window] SDL_SyncWindow timed out %d times waiting for the "
+                "initial Wayland configure; continuing\n",
+                kInitialSyncAttempts);
+      }
     }
     int pixel_width = 0;
     int pixel_height = 0;

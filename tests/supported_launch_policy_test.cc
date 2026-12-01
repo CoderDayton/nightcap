@@ -161,6 +161,33 @@ TEST(SupportedLaunchPolicyTest, PreservesCandidateManifestOverPackagedDefault) {
   ExpectPackagedManifestProbe(true);
 }
 
+HostVulkanDevices HardwareVulkan() { return HostVulkanDevices::kHardware; }
+HostVulkanDevices NoVulkan() { return HostVulkanDevices::kNone; }
+HostVulkanDevices SoftwareVulkan() {
+  return HostVulkanDevices::kSoftwareOnly;
+}
+std::vector<HostGpu> NoGpus() { return {}; }
+std::vector<HostGpu> UnpinnedIntelGpu() { return {{0x8086, "i915"}}; }
+
+bool ClearGraphicsEnvironment() {
+  for (const char* name : {
+           "MOCKTAIL_GRAPHICS_BACKEND",
+           "MOCKTAIL_PRELOAD_VULKAN_SHIM",
+           "MOCKTAIL_DISABLE_AUTO_ANGLE_FALLBACK",
+           "MOCKTAIL_SOFTWARE_WINDOW_FALLBACK",
+           "MOCKTAIL_REQUIRE_REAL_GRAPHICS",
+           "MOCKTAIL_CLIENT_SETTINGS_OVERRIDES_JSON",
+           "ANV_SYS_MEM_LIMIT",
+           "MESA_VK_ENABLE_SUBMIT_THREAD",
+           "NODEVICE_SELECT",
+           "VK_DRIVER_FILES",
+           "VK_ICD_FILENAMES",
+       }) {
+    if (unsetenv(name) != 0) return false;
+  }
+  return true;
+}
+
 int RunGraphicsPolicyProbe(const char* backend) {
   for (const char* name : {
            "MOCKTAIL_GRAPHICS_BACKEND",
@@ -179,9 +206,12 @@ int RunGraphicsPolicyProbe(const char* backend) {
     return 21;
   }
   const ProcessEnvironment environment;
-  const RuntimeConfig config = RuntimeConfig::FromEnvironment(environment);
+  RuntimeConfig config = RuntimeConfig::FromEnvironment(environment);
   std::string error;
-  if (!ApplyGraphicsLaunchPolicy(config, &error)) return 22;
+  if (!ApplyGraphicsLaunchPolicy(&config, &error, HardwareVulkan,
+                                 UnpinnedIntelGpu)) {
+    return 22;
+  }
 
   const bool open_gl = backend != nullptr && std::string(backend) == "opengl";
   const char* resolved = getenv("MOCKTAIL_GRAPHICS_BACKEND");
@@ -283,7 +313,8 @@ TEST(GraphicsLaunchPolicyTest, KeepsMesaPresentDefaultsUnlessModeIsExplicit) {
       if (std::string(test.mode) == "auto") {
         unsetenv("MESA_VK_WSI_PRESENT_MODE");
       }
-      if (!ApplyGraphicsLaunchPolicy(RuntimeConfig::FromEnvironment(environment)))
+      RuntimeConfig config = RuntimeConfig::FromEnvironment(environment);
+      if (!ApplyGraphicsLaunchPolicy(&config, nullptr, HardwareVulkan))
         std::_Exit(40);
       const char* actual = getenv("MESA_VK_WSI_PRESENT_MODE");
       if (test.expected == nullptr ? actual != nullptr
@@ -292,6 +323,90 @@ TEST(GraphicsLaunchPolicyTest, KeepsMesaPresentDefaultsUnlessModeIsExplicit) {
         std::_Exit(41);
     }
     std::_Exit(0);
+  }
+  int status = 0;
+  ASSERT_EQ(waitpid(child, &status, 0), child);
+  ASSERT_TRUE(WIFEXITED(status));
+  EXPECT_EQ(WEXITSTATUS(status), 0);
+}
+
+int RunVulkanFallbackProbe(HostVulkanProbe probe) {
+  if (!ClearGraphicsEnvironment() ||
+      setenv("MOCKTAIL_GRAPHICS_BACKEND", "direct-vulkan", 1) != 0) {
+    return 30;
+  }
+  const ProcessEnvironment environment;
+  RuntimeConfig config = RuntimeConfig::FromEnvironment(environment);
+  if (!ApplyGraphicsLaunchPolicy(&config, nullptr, probe, NoGpus)) return 31;
+  const char* backend = getenv("MOCKTAIL_GRAPHICS_BACKEND");
+  const char* preload = getenv("MOCKTAIL_PRELOAD_VULKAN_SHIM");
+  const bool vulkan = probe == HardwareVulkan;
+  if (backend == nullptr || preload == nullptr ||
+      std::string(backend) != (vulkan ? "direct-vulkan" : "opengl") ||
+      std::string(preload) != (vulkan ? "1" : "0") ||
+      config.graphics_backend_name() != backend) {
+    return 32;
+  }
+  if (vulkan) {
+    // Unpinned, so Mesa's device selector stays off, and no Intel GPU.
+    const char* no_select = getenv("NODEVICE_SELECT");
+    return no_select != nullptr && std::string(no_select) == "1" &&
+                   getenv("ANV_SYS_MEM_LIMIT") == nullptr &&
+                   getenv("MESA_VK_ENABLE_SUBMIT_THREAD") == nullptr
+               ? 0
+               : 33;
+  }
+  return getenv("MOCKTAIL_CLIENT_SETTINGS_OVERRIDES_JSON") == nullptr &&
+                 getenv("MOCKTAIL_DISABLE_AUTO_ANGLE_FALLBACK") != nullptr
+             ? 0
+             : 34;
+}
+
+void ExpectVulkanFallbackProbe(HostVulkanProbe probe) {
+  const pid_t child = fork();
+  ASSERT_GE(child, 0);
+  if (child == 0) {
+    std::_Exit(RunVulkanFallbackProbe(probe));
+  }
+  int status = 0;
+  ASSERT_EQ(waitpid(child, &status, 0), child);
+  ASSERT_TRUE(WIFEXITED(status));
+  EXPECT_EQ(WEXITSTATUS(status), 0);
+}
+
+TEST(GraphicsLaunchPolicyTest, FallsBackToOpenGlWithoutAVulkanDevice) {
+  ExpectVulkanFallbackProbe(NoVulkan);
+}
+
+TEST(GraphicsLaunchPolicyTest, FallsBackToOpenGlOnSoftwareVulkanOnly) {
+  ExpectVulkanFallbackProbe(SoftwareVulkan);
+}
+
+TEST(GraphicsLaunchPolicyTest, KeepsVulkanWhenTheProbeFindsAGpu) {
+  ExpectVulkanFallbackProbe(HardwareVulkan);
+}
+
+TEST(GraphicsLaunchPolicyTest, UserPinnedDriversAreNotFiltered) {
+  const pid_t child = fork();
+  ASSERT_GE(child, 0);
+  if (child == 0) {
+    if (!ClearGraphicsEnvironment() ||
+        unsetenv("VK_LOADER_DRIVERS_DISABLE") != 0 ||
+        setenv("MOCKTAIL_GRAPHICS_BACKEND", "direct-vulkan", 1) != 0 ||
+        setenv("VK_DRIVER_FILES", "/usr/share/vulkan/icd.d/lvp_icd.json", 1) !=
+            0) {
+      std::_Exit(50);
+    }
+    const ProcessEnvironment environment;
+    RuntimeConfig config = RuntimeConfig::FromEnvironment(environment);
+    // NoVulkan would switch to OpenGL if the probe ran; a pinned list skips it.
+    if (!ApplyGraphicsLaunchPolicy(&config, nullptr, NoVulkan, NoGpus)) {
+      std::_Exit(51);
+    }
+    std::_Exit(getenv("VK_LOADER_DRIVERS_DISABLE") == nullptr &&
+                       config.graphics_backend_name() == "direct-vulkan"
+                   ? 0
+                   : 52);
   }
   int status = 0;
   ASSERT_EQ(waitpid(child, &status, 0), child);

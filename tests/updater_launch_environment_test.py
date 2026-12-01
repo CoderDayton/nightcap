@@ -38,6 +38,9 @@ def main():
                 "MOCKTAIL_TEST_UPDATE_EXIT": "7",
                 "MOCKTAIL_DISABLE_FAILURE_DIALOG": "1",
                 "MOCKTAIL_DISABLE_SUPPORT_BUNDLE": "1",
+                # A pinned driver list skips the Vulkan device probe, which
+                # would switch a GPU-less CI runner to OpenGL.
+                "VK_DRIVER_FILES": str(case / "pinned_icd.json"),
             })
             completed = subprocess.run(
                 [binary, "--headless", *arguments], env=environment, cwd=case,
