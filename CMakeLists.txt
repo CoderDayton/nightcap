@@ -367,6 +367,7 @@ if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND
 endif()
 target_link_libraries(mocktail_runtime PUBLIC Threads::Threads)
 target_link_libraries(mocktail_runtime PRIVATE
+  Vulkan::Headers
   OpenSSL::Crypto
   CURL::libcurl
   nlohmann_json::nlohmann_json

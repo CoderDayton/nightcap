@@ -4,6 +4,9 @@
 #include <SDL3/SDL_scancode.h>
 #include <gtest/gtest.h>
 
+#include <chrono>
+#include <functional>
+#include <future>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -77,6 +80,9 @@ class ClipboardProbe final : public platform::TextClipboard {
  public:
   Status ReadText(std::string* text) override {
     ++read_calls;
+    if (on_read) {
+      on_read();
+    }
     if (fail_read) {
       return Status::Error(StatusCode::kPlatformError,
                            "injected clipboard read failure");
@@ -101,6 +107,7 @@ class ClipboardProbe final : public platform::TextClipboard {
   int write_calls = 0;
   bool fail_read = false;
   bool fail_write = false;
+  std::function<void()> on_read;
 };
 
 Status Record(Probe* probe, Call call) {
@@ -471,6 +478,80 @@ TEST(RobloxTextEditorTest, CtrlVReplacesSelectionWithUtf8ClipboardText) {
   const auto key_up = editor.HandleKey(Key(SDL_SCANCODE_V, false));
   EXPECT_TRUE(key_up.handled);
   EXPECT_FALSE(key_up.dispatched);
+}
+
+// A hung Wayland clipboard owner can hold SDL_GetClipboardText for seconds;
+// the engine thread must still reach the editor meanwhile.
+TEST(RobloxTextEditorTest, ClipboardReadDoesNotHoldTheEditorLock) {
+  Probe probe;
+  ClipboardProbe clipboard;
+  clipboard.read_text = "pasted";
+  RobloxTextEditor editor(Sink(&probe), {}, &clipboard);
+  ASSERT_TRUE(editor.BeginFocusSession(Session(42, 7, "")).ok());
+  bool engine_reached_editor = false;
+  std::promise<void> reached;
+  std::thread engine;
+  clipboard.on_read = [&] {
+    std::future<void> done = reached.get_future();
+    engine = std::thread([&editor, &reached] {
+      (void)editor.Snapshot();
+      reached.set_value();
+    });
+    engine_reached_editor =
+        done.wait_for(std::chrono::seconds(2)) == std::future_status::ready;
+  };
+
+  const auto paste = editor.HandleKey(Shortcut(SDL_SCANCODE_V));
+  if (engine.joinable()) {
+    engine.join();
+  }
+  EXPECT_TRUE(engine_reached_editor);
+  ASSERT_TRUE(paste.status.ok());
+  EXPECT_TRUE(paste.dispatched);
+  EXPECT_EQ(clipboard.read_calls, 1);
+  ASSERT_FALSE(probe.calls.empty());
+  EXPECT_EQ(probe.calls.back().text, "pasted");
+}
+
+TEST(RobloxTextEditorTest, PasteOutsideAFocusedTextBoxSkipsTheClipboard) {
+  Probe probe;
+  ClipboardProbe clipboard;
+  RobloxTextEditor editor(Sink(&probe), {}, &clipboard);
+  EXPECT_FALSE(editor.HandleKey(Shortcut(SDL_SCANCODE_V)).handled);
+  EXPECT_EQ(clipboard.read_calls, 0);
+}
+
+// Focus can move to another TextBox while the clipboard read is in flight.
+TEST(RobloxTextEditorTest, PasteIsDroppedWhenFocusMovesDuringTheClipboardRead) {
+  Probe probe;
+  ClipboardProbe clipboard;
+  clipboard.read_text = "pasted";
+  RobloxTextEditor editor(Sink(&probe), {}, &clipboard);
+  ASSERT_TRUE(editor.BeginFocusSession(Session(42, 7, "")).ok());
+  clipboard.on_read = [&] {
+    ASSERT_TRUE(editor.EndFocusSession(42, 7, false).ok());
+    ASSERT_TRUE(editor.BeginFocusSession(Session(43, 8, "other")).ok());
+  };
+
+  const auto paste = editor.HandleKey(Shortcut(SDL_SCANCODE_V));
+  EXPECT_TRUE(paste.handled);
+  EXPECT_FALSE(paste.dispatched);
+  EXPECT_EQ(clipboard.read_calls, 1);
+  for (const auto& call : probe.calls) {
+    EXPECT_EQ(call.text.find("pasted"), std::string::npos);
+  }
+}
+
+TEST(RobloxTextEditorTest, PasteDuringCompositionSkipsTheClipboard) {
+  Probe probe;
+  ClipboardProbe clipboard;
+  clipboard.read_text = "pasted";
+  RobloxTextEditor editor(Sink(&probe), {}, &clipboard);
+  ASSERT_TRUE(editor.BeginFocusSession(Session(42, 7, "")).ok());
+  ASSERT_TRUE(editor.HandleTextEditing({"候補", 2, 0}).status.ok());
+
+  EXPECT_TRUE(editor.HandleKey(Shortcut(SDL_SCANCODE_V)).handled);
+  EXPECT_EQ(clipboard.read_calls, 0);
 }
 
 TEST(RobloxTextEditorTest,

@@ -2,7 +2,15 @@
 
 #include "runtime/frame_rate_policy.h"
 
+#include <dlfcn.h>
+#include <fcntl.h>
+#include <signal.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
 #include <algorithm>
+#include <cerrno>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -11,9 +19,12 @@
 #include <string>
 #include <string_view>
 #include <system_error>
-#include <unistd.h>
+#include <thread>
 #include <utility>
 #include <vector>
+
+#define VK_NO_PROTOTYPES
+#include <vulkan/vulkan_core.h>
 
 namespace mocktail {
 namespace runtime {
@@ -34,15 +45,16 @@ constexpr const char* kIcdDirectories[] = {
 constexpr char kNativeArchitecture[] = "aarch64";
 
 constexpr const char* kForeignArchitectures[] = {
-    "i686",  "i586", "i486",  "i386",    "x86_64",  "x86.",
-    "amd64", "armhf", "armv7", "ppc64", "riscv64", "s390x",
+    "i686",  "i586",  "i486",  "i386",    "x86_64", "x86.",  "amd64",
+    "armhf", "armv7", "ppc64", "riscv64", "s390x",  "icd32",
 };
 #else
 constexpr char kNativeArchitecture[] = "x86_64";
 
+// icd32: AMDVLK's 32-bit manifest (amd_icd32.json).
 constexpr const char* kForeignArchitectures[] = {
-    "i686", "i586", "i486", "i386",   "x86.",   "aarch64",
-    "arm64", "armhf", "armv7", "ppc64", "riscv64", "s390x",
+    "i686",  "i586",  "i486",  "i386",    "x86.",  "aarch64", "arm64",
+    "armhf", "armv7", "ppc64", "riscv64", "s390x", "icd32",
 };
 #endif
 
@@ -109,6 +121,8 @@ bool ParsePciVendor(const std::string& raw, unsigned int* vendor) {
   return true;
 }
 
+}  // namespace
+
 std::vector<HostGpu> DetectHostGpus() {
   std::vector<HostGpu> gpus;
   for (int index = 0; index < 16; ++index) {
@@ -131,6 +145,8 @@ std::vector<HostGpu> DetectHostGpus() {
   return gpus;
 }
 
+namespace {
+
 const char* VendorName(unsigned int vendor) {
   switch (vendor) {
     case kPciVendorAmd:
@@ -145,25 +161,32 @@ const char* VendorName(unsigned int vendor) {
 }
 
 // ICD manifest names that can drive `gpu`, best first. Empty when the bound
-// kernel driver has no Vulkan driver at all.
+// kernel driver has no Vulkan driver at all (radeon, vfio-pci, pci-stub).
+// An unknown kernel driver (no sysfs link in a sandbox) matches by vendor.
 std::vector<const char*> VulkanIcdsFor(const HostGpu& gpu) {
+  const std::string& driver = gpu.kernel_driver;
   switch (gpu.vendor) {
     case kPciVendorNvidia:
-      if (gpu.kernel_driver == "nvidia") {
+      if (driver == "nvidia") {
         return {"nvidia_icd"};
       }
-      if (gpu.kernel_driver == "nouveau") {
+      if (driver == "nouveau") {
         return {"nouveau_icd"};
       }
-      return {"nvidia_icd", "nouveau_icd"};
-    case kPciVendorAmd:
-      // RADV needs the amdgpu kernel driver.
-      if (gpu.kernel_driver == "radeon") {
-        return {};
+      if (driver.empty()) {
+        return {"nvidia_icd", "nouveau_icd"};
       }
-      return {"radeon_icd"};
+      return {};
+    case kPciVendorAmd:
+      if (driver == "amdgpu" || driver.empty()) {
+        return {"radeon_icd", "amd_icd", "amd_pro_icd"};
+      }
+      return {};
     case kPciVendorIntel:
-      return {"intel_icd", "intel_hasvk_icd"};
+      if (driver == "i915" || driver == "xe" || driver.empty()) {
+        return {"intel_icd", "intel_hasvk_icd"};
+      }
+      return {};
     default:
       return {};
   }
@@ -201,46 +224,204 @@ const char* AnvSysMemLimitPercent() {
   return "50";
 }
 
+bool EnvSet(const char* name) {
+  const char* value = std::getenv(name);
+  return value != nullptr && value[0] != '\0';
+}
+
+struct VulkanIcdPolicy {
+  unsigned int vendor = 0;  // Vendor of the pinned ICD; 0 when none pinned.
+  bool user_pinned = false;
+};
+
 bool ApplyVulkanIcdPolicy(const std::vector<HostGpu>& gpus,
-                          std::string* error) {
-  // Drop software/emulation ICDs even when the user already pinned a driver
-  // list. Old loaders ignore this variable.
-  if (!SetDefault("VK_LOADER_DRIVERS_DISABLE",
-                  "lvp_icd:dzn_icd:virtio_icd", error)) {
-    return false;
-  }
-  const char* existing_files = std::getenv("VK_DRIVER_FILES");
-  const char* existing_icds = std::getenv("VK_ICD_FILENAMES");
-  if ((existing_files != nullptr && existing_files[0] != '\0') ||
-      (existing_icds != nullptr && existing_icds[0] != '\0')) {
+                          VulkanIcdPolicy* policy, std::string* error) {
+  // A user-pinned driver list is used as given, lavapipe included.
+  if (EnvSet("VK_DRIVER_FILES") || EnvSet("VK_ICD_FILENAMES")) {
+    policy->user_pinned = true;
     return true;
   }
-  std::vector<std::filesystem::path> directories;
-  for (const char* directory : kIcdDirectories) {
-    directories.emplace_back(directory);
+  // The loader matches comma-separated globs against the manifest file name;
+  // old loaders ignore this variable.
+  if (!SetDefault("VK_LOADER_DRIVERS_DISABLE", "*lvp_icd*,*dzn_icd*",
+                  error)) {
+    return false;
   }
   const bool prefer_discrete = !EnvIsOff("DRI_PRIME") &&
                                !EnvIsOff("__NV_PRIME_RENDER_OFFLOAD");
-  const VulkanIcdSelection selection =
-      SelectHostVulkanIcd(gpus, directories, prefer_discrete);
+  const VulkanIcdSelection selection = SelectHostVulkanIcd(
+      gpus,
+      VulkanIcdDirectories(std::getenv("XDG_DATA_HOME"),
+                           std::getenv("XDG_DATA_DIRS"), std::getenv("HOME")),
+      prefer_discrete);
   for (const std::string& reason : selection.skipped) {
     std::fprintf(stderr, "  [runtime] vulkan: %s\n", reason.c_str());
   }
   if (selection.manifest.empty()) {
-    if (!selection.skipped.empty()) {
-      std::fprintf(stderr,
-                   "  [runtime] vulkan: no GPU here can run Vulkan; set "
-                   "graphics.backend: opengl in the config\n");
-    }
     return true;
   }
   std::fprintf(stderr, "  [runtime] vulkan ICD=%s\n",
                selection.manifest.c_str());
+  policy->vendor = selection.vendor;
   return SetDefault("VK_DRIVER_FILES", selection.manifest, error) &&
          SetDefault("VK_ICD_FILENAMES", selection.manifest, error);
 }
 
+constexpr int kProbeHardware = 10;
+constexpr int kProbeSoftwareOnly = 11;
+constexpr int kProbeNone = 12;
+
+// Runs in the forked child. Never destroys the instance: the child exits
+// straight away, and some drivers crash on teardown.
+int ProbeHostVulkanDevicesInChild() {
+  void* loader = dlopen("libvulkan.so.1", RTLD_NOW | RTLD_LOCAL);
+  if (loader == nullptr) {
+    return kProbeNone;
+  }
+  const auto get_instance_proc = reinterpret_cast<PFN_vkGetInstanceProcAddr>(
+      dlsym(loader, "vkGetInstanceProcAddr"));
+  if (get_instance_proc == nullptr) {
+    return kProbeNone;
+  }
+  const auto create_instance = reinterpret_cast<PFN_vkCreateInstance>(
+      get_instance_proc(nullptr, "vkCreateInstance"));
+  VkApplicationInfo application{};
+  application.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO;
+  application.apiVersion = VK_API_VERSION_1_0;
+  VkInstanceCreateInfo create_info{};
+  create_info.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;
+  create_info.pApplicationInfo = &application;
+  VkInstance instance = VK_NULL_HANDLE;
+  if (create_instance == nullptr ||
+      create_instance(&create_info, nullptr, &instance) != VK_SUCCESS) {
+    return kProbeNone;
+  }
+  const auto enumerate = reinterpret_cast<PFN_vkEnumeratePhysicalDevices>(
+      get_instance_proc(instance, "vkEnumeratePhysicalDevices"));
+  const auto properties = reinterpret_cast<PFN_vkGetPhysicalDeviceProperties>(
+      get_instance_proc(instance, "vkGetPhysicalDeviceProperties"));
+  uint32_t count = 0;
+  if (enumerate == nullptr || properties == nullptr ||
+      enumerate(instance, &count, nullptr) < VK_SUCCESS || count == 0) {
+    return kProbeNone;
+  }
+  std::vector<VkPhysicalDevice> devices(count);
+  if (enumerate(instance, &count, devices.data()) < VK_SUCCESS) {
+    return kProbeNone;
+  }
+  for (uint32_t index = 0; index < count; ++index) {
+    VkPhysicalDeviceProperties device{};
+    properties(devices[index], &device);
+    if (device.deviceType != VK_PHYSICAL_DEVICE_TYPE_CPU) {
+      return kProbeHardware;
+    }
+  }
+  return kProbeSoftwareOnly;
+}
+
+const char* HostVulkanDevicesName(HostVulkanDevices devices) {
+  switch (devices) {
+    case HostVulkanDevices::kHardware:
+      return "hardware";
+    case HostVulkanDevices::kSoftwareOnly:
+      return "software only";
+    case HostVulkanDevices::kNone:
+      return "none";
+    case HostVulkanDevices::kUnknown:
+      break;
+  }
+  return "unknown";
+}
+
 }  // namespace
+
+std::vector<std::filesystem::path> VulkanIcdDirectories(
+    const char* xdg_data_home, const char* xdg_data_dirs, const char* home) {
+  std::vector<std::filesystem::path> directories;
+  const auto add = [&directories](const std::filesystem::path& data_dir) {
+    if (!data_dir.is_absolute()) {
+      return;
+    }
+    std::filesystem::path directory = data_dir / "vulkan/icd.d";
+    if (std::find(directories.begin(), directories.end(), directory) ==
+        directories.end()) {
+      directories.push_back(std::move(directory));
+    }
+  };
+  for (const char* directory : kIcdDirectories) {
+    directories.emplace_back(directory);
+  }
+  if (xdg_data_home != nullptr && xdg_data_home[0] != '\0') {
+    add(xdg_data_home);
+  } else if (home != nullptr && home[0] != '\0') {
+    add(std::filesystem::path(home) / ".local/share");
+  }
+  std::string_view data_dirs =
+      xdg_data_dirs != nullptr && xdg_data_dirs[0] != '\0'
+          ? xdg_data_dirs
+          : "/usr/local/share:/usr/share";
+  while (!data_dirs.empty()) {
+    const std::size_t colon = data_dirs.find(':');
+    add(std::filesystem::path(data_dirs.substr(0, colon)));
+    if (colon == std::string_view::npos) {
+      break;
+    }
+    data_dirs.remove_prefix(colon + 1);
+  }
+  add("/run/opengl-driver/share");
+  return directories;
+}
+
+HostVulkanDevices ProbeHostVulkanDevices() {
+  std::fflush(nullptr);
+  const pid_t child = fork();
+  if (child < 0) {
+    return HostVulkanDevices::kUnknown;
+  }
+  if (child == 0) {
+    // Keep driver chatter out of the session log.
+    const int null_fd = open("/dev/null", O_WRONLY | O_CLOEXEC);
+    if (null_fd >= 0) {
+      dup2(null_fd, STDOUT_FILENO);
+      dup2(null_fd, STDERR_FILENO);
+    }
+    _exit(ProbeHostVulkanDevicesInChild());
+  }
+  constexpr auto kTimeout = std::chrono::seconds(5);
+  const auto deadline = std::chrono::steady_clock::now() + kTimeout;
+  int status = 0;
+  pid_t waited = 0;
+  for (;;) {
+    waited = waitpid(child, &status, WNOHANG);
+    if (waited < 0 && errno == EINTR) {
+      continue;
+    }
+    if (waited != 0 || std::chrono::steady_clock::now() >= deadline) {
+      break;
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+  }
+  if (waited <= 0) {
+    // Timed out, or waitpid failed: never leave a hung probe behind.
+    kill(child, SIGKILL);
+    while (waitpid(child, &status, 0) < 0 && errno == EINTR) {
+    }
+    return HostVulkanDevices::kUnknown;
+  }
+  if (!WIFEXITED(status)) {
+    return HostVulkanDevices::kUnknown;
+  }
+  switch (WEXITSTATUS(status)) {
+    case kProbeHardware:
+      return HostVulkanDevices::kHardware;
+    case kProbeSoftwareOnly:
+      return HostVulkanDevices::kSoftwareOnly;
+    case kProbeNone:
+      return HostVulkanDevices::kNone;
+    default:
+      return HostVulkanDevices::kUnknown;
+  }
+}
 
 VulkanIcdSelection SelectHostVulkanIcd(
     const std::vector<HostGpu>& gpus,
@@ -253,16 +434,29 @@ VulkanIcdSelection SelectHostVulkanIcd(
   VulkanIcdSelection selection;
   for (const unsigned int vendor :
        prefer_discrete ? kDiscreteFirst : kIntegratedFirst) {
+    // ANV and hasvk each claim only their own Intel generations.
+    const bool pin_every_driver = vendor == kPciVendorIntel;
     for (const HostGpu& gpu : gpus) {
       if (gpu.vendor != vendor) {
         continue;
       }
       const std::vector<const char*> icds = VulkanIcdsFor(gpu);
       for (const char* icd : icds) {
-        selection.manifest = SelectVulkanIcdManifest(directories, icd);
-        if (!selection.manifest.empty()) {
-          return selection;
+        const std::string manifest = SelectVulkanIcdManifest(directories, icd);
+        if (manifest.empty()) {
+          continue;
         }
+        if (!selection.manifest.empty()) {
+          selection.manifest += ':';
+        }
+        selection.manifest += manifest;
+        if (!pin_every_driver) {
+          break;
+        }
+      }
+      if (!selection.manifest.empty()) {
+        selection.vendor = vendor;
+        return selection;
       }
       selection.skipped.push_back(SkipReason(gpu, icds));
     }
@@ -312,8 +506,10 @@ std::string SelectVulkanIcdManifest(
   return {};
 }
 
-bool ApplyGraphicsLaunchPolicy(const RuntimeConfig& config,
-                               std::string* error) {
+bool ApplyGraphicsLaunchPolicy(RuntimeConfig* runtime_config,
+                               std::string* error, HostVulkanProbe probe,
+                               HostGpuDetector detect_gpus) {
+  const RuntimeConfig& config = *runtime_config;
   if (!RuntimeConfig::IsValidPresentMode(config.present_mode())) {
     if (error != nullptr) *error = "cannot apply an invalid present mode";
     return false;
@@ -346,23 +542,55 @@ bool ApplyGraphicsLaunchPolicy(const RuntimeConfig& config,
     return false;
   }
 
-  if (direct_vulkan) {
-    const std::vector<HostGpu> gpus = DetectHostGpus();
-    if (!SetDefault("MOCKTAIL_CLIENT_SETTINGS_OVERRIDES_JSON",
-                    kVulkanClientSettingsOverrides, error) ||
-        !SetDefault("ANV_SYS_MEM_LIMIT", AnvSysMemLimitPercent(), error) ||
-        (config.present_mode() == "auto" &&
-         !SetDefault("MESA_VK_WSI_PRESENT_MODE",
-                     UnthrottledPresentation(config) ? "immediate" : "mailbox",
-                     error)) ||
-        // Move GEM_EXECBUFFER2 off the application thread onto Mesa's submit
-        // worker so the render thread is not stuck in i915 ioctl.
-        !SetDefault("MESA_VK_ENABLE_SUBMIT_THREAD", "1", error) ||
-        !ApplyVulkanIcdPolicy(gpus, error)) {
-      return false;
+  if (!direct_vulkan) {
+    return true;
+  }
+  const std::vector<HostGpu> gpus = detect_gpus();
+  VulkanIcdPolicy icd;
+  if (!ApplyVulkanIcdPolicy(gpus, &icd, error)) {
+    return false;
+  }
+  if (icd.vendor == 0 && !icd.user_pinned && probe != nullptr) {
+    const auto probe_started = std::chrono::steady_clock::now();
+    const HostVulkanDevices devices = probe();
+    const long long probe_ms =
+        std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::steady_clock::now() - probe_started)
+            .count();
+    std::fprintf(stderr, "  [runtime] vulkan devices=%s (probe %lld ms)\n",
+                 HostVulkanDevicesName(devices), probe_ms);
+    if (devices == HostVulkanDevices::kNone ||
+        devices == HostVulkanDevices::kSoftwareOnly) {
+      std::fprintf(stderr,
+                   "  [runtime] vulkan: no hardware Vulkan device; using the "
+                   "OpenGL backend (set VK_DRIVER_FILES to force Vulkan)\n");
+      runtime_config->UseGraphicsBackend("opengl");
+      return ApplyGraphicsLaunchPolicy(runtime_config, error, nullptr,
+                                       detect_gpus);
     }
   }
-  return true;
+  const bool intel =
+      icd.vendor == kPciVendorIntel ||
+      (icd.vendor == 0 &&
+       std::any_of(gpus.begin(), gpus.end(), [](const HostGpu& gpu) {
+         return gpu.vendor == kPciVendorIntel;
+       }));
+  // Mesa's device-select layer is what honours DRI_PRIME and orders an
+  // iGPU+dGPU pair on one Mesa ICD; keep it for a pinned AMD or Intel ICD.
+  const bool mesa_pinned =
+      icd.vendor == kPciVendorAmd || icd.vendor == kPciVendorIntel;
+  return SetDefault("MOCKTAIL_CLIENT_SETTINGS_OVERRIDES_JSON",
+                    kVulkanClientSettingsOverrides, error) &&
+         (!intel ||
+          SetDefault("ANV_SYS_MEM_LIMIT", AnvSysMemLimitPercent(), error)) &&
+         (config.present_mode() != "auto" ||
+          SetDefault("MESA_VK_WSI_PRESENT_MODE",
+                     UnthrottledPresentation(config) ? "immediate" : "mailbox",
+                     error)) &&
+         // Move GEM_EXECBUFFER2 off the application thread onto Mesa's submit
+         // worker so the render thread is not stuck in i915 ioctl.
+         (!intel || SetDefault("MESA_VK_ENABLE_SUBMIT_THREAD", "1", error)) &&
+         (mesa_pinned || SetDefault("NODEVICE_SELECT", "1", error));
 }
 
 }  // namespace runtime

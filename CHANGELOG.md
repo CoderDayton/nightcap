@@ -28,6 +28,18 @@ Release notes on GitHub are taken from the matching section here.
   where the driver is slow to destroy the old swapchain. Nightcap now waits at most 100 ms for a destroy
   and finishes slow ones in the background, so the first resize no longer freezes either. Quick resizes
   and window rebuilds no longer wait for those background destroys.
+- With Vulkan, Nightcap no longer lands on the slow software renderer (lavapipe) when it cannot pin a GPU
+  driver. If no hardware Vulkan device exists at all, it starts with the OpenGL backend instead of
+  showing a blank window; `VK_DRIVER_FILES` forces Vulkan.
+- Older Intel GPUs (Haswell, Broadwell) get a Vulkan device when both ANV and hasvk are installed.
+  Nightcap also finds GPU drivers on NixOS and in Flatpak, accepts AMDVLK, and skips a GPU passed
+  through to a VM.
+- On AMD and Intel, `DRI_PRIME` and Mesa's GPU choice on laptops with two GPUs work again, and
+  Intel-only Mesa settings are no longer applied to AMD.
+- Pasting into a Roblox TextBox no longer stalls the game while the program that owns the clipboard is
+  slow to answer.
+- On a busy Wayland compositor, or with a Sway or Hyprland window rule, Nightcap no longer quits when the
+  window takes longer than usual to appear.
 - On FreeBSD, Roblox downloads no longer fail with "error adding trust anchors" in a Fedora userspace.
 - On FreeBSD, sound plays through `/dev/dsp` without an `asound.conf`, once `alsa-plugins-oss` is installed
   in the Linux userspace. An existing `~/.asoundrc` or `/etc/asound.conf` is still used.
