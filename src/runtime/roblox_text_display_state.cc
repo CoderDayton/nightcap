@@ -125,6 +125,10 @@ RobloxTextOverlayPresentation::RobloxTextOverlayPresentation(
       font(other.font),
       text_input_type(other.text_input_type),
       text_wrapped(other.text_wrapped),
+      padding_left(other.padding_left),
+      padding_top(other.padding_top),
+      padding_right(other.padding_right),
+      padding_bottom(other.padding_bottom),
       display_utf8(other.display_utf8),
       caret_utf8_byte(other.caret_utf8_byte),
       selection_begin_utf8_byte(other.selection_begin_utf8_byte),
@@ -149,6 +153,10 @@ RobloxTextOverlayPresentation& RobloxTextOverlayPresentation::operator=(
   font = other.font;
   text_input_type = other.text_input_type;
   text_wrapped = other.text_wrapped;
+  padding_left = other.padding_left;
+  padding_top = other.padding_top;
+  padding_right = other.padding_right;
+  padding_bottom = other.padding_bottom;
   display_utf8 = other.display_utf8;
   caret_utf8_byte = other.caret_utf8_byte;
   selection_begin_utf8_byte = other.selection_begin_utf8_byte;
@@ -170,6 +178,10 @@ void RobloxTextOverlayPresentation::ClearSensitive() {
   font = 0;
   text_input_type = 0;
   text_wrapped = false;
+  padding_left = 0;
+  padding_top = 0;
+  padding_right = 0;
+  padding_bottom = 0;
   caret_utf8_byte = 0;
   selection_begin_utf8_byte = 0;
   selection_end_utf8_byte = 0;
@@ -236,6 +248,10 @@ Status BuildRobloxTextOverlayPresentation(
   candidate.font = update.font;
   candidate.text_input_type = update.text_input_type;
   candidate.text_wrapped = update.text_wrapped;
+  candidate.padding_left = std::max(0, update.padding_left);
+  candidate.padding_top = std::max(0, update.padding_top);
+  candidate.padding_right = std::max(0, update.padding_right);
+  candidate.padding_bottom = std::max(0, update.padding_bottom);
 
   std::size_t codepoints_before_cursor = 0;
   const std::size_t caret_source_byte = Utf8ByteForUtf16Cursor(

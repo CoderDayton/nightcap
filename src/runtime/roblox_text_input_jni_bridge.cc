@@ -61,7 +61,11 @@ bool SameTextBoxInfo(const jnivm::RobloxTextBoxInfo& left,
          left.text_input_type == right.text_input_type &&
          left.return_key_type == right.return_key_type &&
          left.manual_focus_release == right.manual_focus_release &&
-         left.text_wrapped == right.text_wrapped;
+         left.text_wrapped == right.text_wrapped &&
+         left.padding_left == right.padding_left &&
+         left.padding_top == right.padding_top &&
+         left.padding_right == right.padding_right &&
+         left.padding_bottom == right.padding_bottom;
 }
 
 void PreserveGeometry(const jnivm::RobloxTextBoxInfo& source,
@@ -73,6 +77,10 @@ void PreserveGeometry(const jnivm::RobloxTextBoxInfo& source,
   destination->y = source.y;
   destination->width = source.width;
   destination->height = source.height;
+  destination->padding_left = source.padding_left;
+  destination->padding_top = source.padding_top;
+  destination->padding_right = source.padding_right;
+  destination->padding_bottom = source.padding_bottom;
 }
 
 jnivm::RobloxTextBoxInfo ToTextBoxInfo(
@@ -92,6 +100,10 @@ jnivm::RobloxTextBoxInfo ToTextBoxInfo(
   info.return_key_type = snapshot.return_key_type;
   info.manual_focus_release = snapshot.manual_focus_release;
   info.text_wrapped = snapshot.text_wrapped;
+  info.padding_left = snapshot.padding_left;
+  info.padding_top = snapshot.padding_top;
+  info.padding_right = snapshot.padding_right;
+  info.padding_bottom = snapshot.padding_bottom;
   return info;
 }
 
@@ -112,6 +124,10 @@ RobloxTextFocusProperties ToFocusProperties(
   properties.text_input_type = info.text_input_type;
   properties.return_key_type = info.return_key_type;
   properties.text_wrapped = info.text_wrapped;
+  properties.padding_left = RoundedCoordinate(info.padding_left);
+  properties.padding_top = RoundedCoordinate(info.padding_top);
+  properties.padding_right = RoundedCoordinate(info.padding_right);
+  properties.padding_bottom = RoundedCoordinate(info.padding_bottom);
   return properties;
 }
 
@@ -657,6 +673,10 @@ struct RobloxTextInputJniBridge::State {
         session.text_input_type = command.info.text_input_type;
         session.return_key_type = command.info.return_key_type;
         session.text_wrapped = command.info.text_wrapped;
+        session.padding_left = RoundedCoordinate(command.info.padding_left);
+        session.padding_top = RoundedCoordinate(command.info.padding_top);
+        session.padding_right = RoundedCoordinate(command.info.padding_right);
+        session.padding_bottom = RoundedCoordinate(command.info.padding_bottom);
         status = backend->BeginTextFocusSession(std::move(session));
         const window::TextInputOptions options{command.info.text_input_type,
                                                command.info.multiline};
