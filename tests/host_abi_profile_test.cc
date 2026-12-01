@@ -40,6 +40,40 @@ TEST(HostAbiProfileTest, RetiredBuildsHaveNoProfile) {
 
 TEST(HostAbiProfileTest, CurrentPayloadHasDerivedBringupBoundaries) {
   const HostAbiProfile* profile =
+      FindHostAbiProfile("00ce2627eafafafe6257fdf5a544879fa2da7424");
+
+  ASSERT_NE(profile, nullptr);
+  ASSERT_EQ(profile->bridge_entry_count, 6U);
+  EXPECT_EQ(profile->bridge_entries[0].rva, 0x1ae98ceU);
+  EXPECT_EQ(profile->bridge_entries[2].kind, HostBridgeKind::kReallocate);
+  EXPECT_EQ(profile->bridge_entries[4].kind, HostBridgeKind::kAlignedAllocate);
+  EXPECT_EQ(profile->bridge_entries[5].rva, 0x1aeea13U);
+  EXPECT_EQ(profile->data_seeds.allocator_object_slot, 0x70f3838U);
+  EXPECT_EQ(profile->data_seeds.arena_table_slot_count, 0x400000U);
+  EXPECT_EQ(profile->native_allocator.allocate, 0x1ae94eaU);
+  EXPECT_EQ(profile->native_allocator.deallocate, 0x1aeea13U);
+  EXPECT_EQ(profile->init_array_offset, 0x6ff07c0U);
+  EXPECT_EQ(profile->init_array_count, 2355U);
+  EXPECT_TRUE(profile->HasValidConstructorRanges());
+  EXPECT_FALSE(profile->AllowsConstructor(2U));
+  EXPECT_TRUE(profile->AllowsConstructor(3U));
+  EXPECT_FALSE(profile->AllowsConstructor(4U));
+  EXPECT_TRUE(profile->AllowsConstructor(2354U));
+  EXPECT_FALSE(profile->AllowsConstructor(2355U));
+  EXPECT_TRUE(profile->HasValidNativeMimallocConstructorRanges());
+  EXPECT_EQ(profile->NativeMimallocConstructorRangeBegin(), 2U);
+  EXPECT_EQ(profile->NativeMimallocConstructorRangeEndExclusive(), 2355U);
+  EXPECT_TRUE(
+      profile->ShouldInitializeNativeMimallocThreadAfterConstructor(6U));
+  EXPECT_EQ(profile->native_pre_jni_bootstrap.registry_initializer,
+            0x1fab3fdU);
+  EXPECT_EQ(profile->native_pre_jni_bootstrap.registry_slot, 0x7739e48U);
+  EXPECT_EQ(profile->default_allocator_strategy,
+            HostAllocatorStrategy::kNativeMimalloc);
+}
+
+TEST(HostAbiProfileTest, Payload20836HasDerivedBringupBoundaries) {
+  const HostAbiProfile* profile =
       FindHostAbiProfile("1f8b6cc6597d6ae49104d32f0a30c79d029f400d");
 
   ASSERT_NE(profile, nullptr);
@@ -206,6 +240,29 @@ TEST(HostAbiProfileTest, Arm64UpdateInitializesThreadAtRelocatedProcessLoad) {
   EXPECT_FALSE(
       profile->AllowsNativeMimallocConstructor(profile->init_array_count));
   EXPECT_TRUE(profile->HasValidNativePreJniBootstrap());
+}
+
+TEST(HostAbiProfileTest, Arm64Roblox2748InitializesThreadAfterAddedConstructor) {
+  const auto* profile =
+      FindHostAbiProfile("c9b85f90f6882869f1f855110f89d3bcc33d6a48");
+  ASSERT_NE(profile, nullptr);
+  EXPECT_EQ(profile->init_array_offset, 0x66e6840u);
+  EXPECT_EQ(profile->init_array_count, 2353u);
+  EXPECT_EQ(profile->ResolveAllocatorStrategy(false, false),
+            HostAllocatorStrategy::kNativeMimalloc);
+  EXPECT_FALSE(profile->host_allocator_bridges_supported);
+  ASSERT_TRUE(profile->HasValidNativeMimallocConstructorRanges());
+  EXPECT_FALSE(profile->AllowsNativeMimallocConstructor(1));
+  // Index 7 is a constructor 2.748 added; process-load moved to 8.
+  for (std::size_t index = 2; index < profile->init_array_count; ++index) {
+    EXPECT_TRUE(profile->AllowsNativeMimallocConstructor(index)) << index;
+    EXPECT_EQ(
+        profile->ShouldInitializeNativeMimallocThreadAfterConstructor(index),
+        index == 8) << index;
+  }
+  EXPECT_TRUE(profile->native_allocator.IsValid());
+  EXPECT_TRUE(profile->HasValidNativePreJniBootstrap());
+  EXPECT_NE(profile->data_seeds.allocator_thread_initializer, 0u);
 }
 
 TEST(HostAbiProfileTest, UnknownBuildHasNoNativeOffsets) {

@@ -44,8 +44,8 @@ let
   vulkanHeadersSrc = fetchFromGitHub {
     owner = "KhronosGroup";
     repo = "Vulkan-Headers";
-    rev = "8d6039a455a7ecc7d2a592ff97f62db4e59b70bf";
-    hash = "sha256-+llJlEdzFcmqGBAdKHjYhkwBuH19ZngavmF1TQgejsI=";
+    rev = "d277a0a3cda9c682708c93279f0c72cd6b0ae3f3";
+    hash = "sha256-TovDv0Aj7HI5FtTFfGuLmjlMt79djZsuyKpGG2lsaoU=";
   };
 
   src = ../..;
@@ -60,7 +60,7 @@ let
     if match == null then throw "could not find VERSION in CMakeLists.txt" else builtins.elemAt match 0;
 in
 stdenv.mkDerivation (finalAttrs: {
-  pname = "mocktail";
+  pname = "nightcap";
   inherit version;
   inherit src;
 
@@ -128,15 +128,14 @@ stdenv.mkDerivation (finalAttrs: {
     done
   '';
 
-  fixupPhase = ''
-    install -Dm644 ${finalAttrs.src}/LICENSE "$out/share/licenses/${finalAttrs.pname}/LICENSE"
-  '';
-
   meta = with lib; {
     description = "Android x86-64 Roblox compatibility runtime for Linux";
-    homepage = "https://github.com/komaruworld/mocktail";
+    homepage = "https://github.com/CoderDayton/nightcap";
     license = licenses.asl20;
-    platforms = platforms.unix;
+    platforms = [
+      "x86_64-linux"
+      "aarch64-linux"
+    ];
     mainProgram = "mocktail";
   };
 })

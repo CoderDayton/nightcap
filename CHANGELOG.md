@@ -5,14 +5,95 @@ Release notes on GitHub are taken from the matching section here.
 
 ## [Unreleased]
 
+### Changed
+
+- On ARM64, Nightcap runs Roblox 2.748.1527, the same version as x86-64, and new installs start on it.
+  Before, ARM64 stayed on 2.742.
+- Session logs show the error text of failed Roblox web requests (4xx and 5xx) under Roblox's own
+  `HttpTraceError` line, so a refused action such as blocking a player says why. Each text is logged once.
+- `scripts/auto_update_roblox.sh` downloads its fallback Roblox version from APKPure like every other
+  download, instead of a pinned Uptodown copy.
+- The Nix package is named `nightcap`, builds on aarch64 and uses current nixpkgs. Vulkan-Headers moved to
+  1.4.369.
+
+### Fixed
+
+- Blocking and unblocking players works when Nightcap has no saved `RBXEventTrackerV2` cookie. Roblox refused
+  those requests with "BrowserTrackerID is missing or invalid"; Nightcap now sends its browser tracker.
+- Games that size their UI by screen size, such as Racket Rivals, no longer show a tiny phone layout. Nightcap
+  reported a 9-inch screen; it now reports the monitor's size at 96 dpi.
+- With Vulkan on NVIDIA, resizing the window no longer freezes for about 22 seconds each time on setups
+  where the driver is slow to destroy the old swapchain. Nightcap now waits at most 100 ms for a destroy
+  and finishes slow ones in the background, so the first resize no longer freezes either. Quick resizes
+  and window rebuilds no longer wait for those background destroys.
+- On FreeBSD, Roblox downloads no longer fail with "error adding trust anchors" in a Fedora userspace.
+- On FreeBSD, sound plays through `/dev/dsp` without an `asound.conf`, once `alsa-plugins-oss` is installed
+  in the Linux userspace. An existing `~/.asoundrc` or `/etc/asound.conf` is still used.
+- On FreeBSD, Nightcap warns when `/compat/linux/home/USER` is a separate folder, which splits its data and
+  breaks shader loading, and shows the `nullfs` mount that fixes it.
+- On FreeBSD, KDE on X11 keeps compositing while Nightcap runs. Nightcap no longer asks X11 to bypass the
+  compositor there; `SDL_VIDEO_X11_NET_WM_BYPASS_COMPOSITOR=1` turns the request back on.
+
+## [0.5.5] - 2026-11-27
+
+### Added
+
+- `MOCKTAIL_LAUNCH_PROGRAM` starts a program with the game and closes it when Nightcap closes, like
+  `MOCKTAIL_LAUNCH_PROGRAM="/path/to/app --flag"`.
+
+### Changed
+
+- The app icon has a bigger center hole, and the main window uses the same icon as Settings.
+- The error dialog now shows what went wrong, like the crash location or the fatal error from the log,
+  instead of only saying there was an internal error. The text can be selected and copied.
+
+### Fixed
+
+- The game no longer hangs with no picture or sound when the terminal it was started from stops reading its
+  output. Terminal output that falls behind is left out there; the session log still has all of it.
+- Leaving a game or joining another no longer freezes the screen for about 12 seconds on NVIDIA.
+  Nightcap keeps the game's Vulkan device and hands it back to the next game instead of destroying it.
+  The texture encoder is kept with it, so textures stay compressed right after a rejoin.
+- Moving, resizing or fullscreening the window no longer stutters the game on slow disks. Saving the
+  window position no longer waits for the disk.
+- Your mic no longer sounds choppy in voice chat. It sent audio in 20 to 40 ms bursts instead of every 10 ms.
+- The game no longer freezes when the sound device stops taking audio, for example after a PipeWire restart.
+  Sound is dropped until the device recovers.
+- A speaker opened at the same moment as the mic no longer gets the mic's 5 ms buffer, which crackled.
+- Switching the sound output device no longer stalls game audio while the new device opens.
+- A slow voice chat call in the game no longer drops mic audio or can hang closing the mic. Mic audio is
+  handed to the game from its own thread instead of SDL's audio thread.
+- With vsync or a frame cap, the main loop no longer busy-waits between input polls.
+- Startup no longer hangs when another Nightcap holds the lock on Roblox's app storage.
+- Quitting during a game join no longer waits up to 10 seconds for the Discord status lookups.
+- Slow disks no longer make Nightcap quit at startup. Roblox's library gets 30 seconds to load instead of 3.
+  The log shows how long it took. If it still runs out of time, the error dialog says how to allow more.
+- If the game window can't open or can't rebuild its surface, Nightcap stops with an error saying why.
+  Before, the window could close without any message.
+- Multithreaded rendering no longer turns on Roblox's terrain compression, which used about 20% more GPU
+  per frame in terrain-heavy games. Terrain textures also keep their full detail.
+
+## [0.5.4] - 2026-11-22
+
 ### Added
 
 - Settings has a Present mode choice (FIFO, Mailbox or Immediate), which was only in the config file before.
 - Releases carry an RPM for Fedora 45 as well as Fedora 44.
+- Settings > Appearance has a Cursors row: click Arrow, Pointer or Text to pick any PNG for it, and
+  right-click one to go back to Roblox's. Before, cursors had to be copied into the asset folder.
+- Settings has a Sounds page: pick an OGG, MP3 or WAV for the death, jump, landing, footsteps,
+  falling, swimming, getting up and splash sounds, play your pick, or go back to Roblox's.
+- Settings > Input has a Stick deadzone row, from 0 (off) to 50%, for controllers that drift or need
+  finer aim. The config key is `input.controller_deadzone`.
 
 ### Fixed
 
+- Runs Roblox 2.748.1527, and new installs start on it. Before, the updater stayed on 2.746. The cursor
+  settings work on it too.
+- On X11 and XWayland, the pointer no longer leaves the window during a right-click camera drag, and it
+  returns to where the drag started.
 - The game world is no longer slightly blurry from Roblox drawing it a pixel smaller than the window.
+  Nightcap turns off Roblox's dynamic resolution with `FFlagDebugDisableDRS`; your own value still wins.
 - The sign-in captcha puzzle no longer gets covered by a load error when one of its answers is rejected.
 - Joining a game right after launch no longer freezes for seconds while the BC7 encoder is compiling.
 - Session logs no longer include the join ticket from Roblox's teleport log line.
@@ -23,7 +104,18 @@ Release notes on GitHub are taken from the matching section here.
   neither reached Roblox, so on Quest controllers the bar could not be opened.
 - Closing the window stops the game's sound right away, and quitting no longer stalls for 12 seconds.
 - Nintendo Switch Pro Controllers and Joy-Con pairs send A, B, X and Y as printed on the buttons.
+- Controller sticks respond from 5% of their travel instead of 20%, so small aim corrections register.
 - The numpad `/` key opens chat like the main `/` key.
+- The FFlag editor no longer offers texture quality, GPU light culling or `AnimatorThrottle` flags,
+  which Roblox 2.748 removed, and marks them as removed in your setup.
+- The cursor no longer jumps after leaving shift lock.
+- On Wayland, Nightcap picks a swapchain setup that avoids the screen freezes and frame rate drops some
+  people had.
+- Startup and texture loading do less work: the message pump no longer runs flat out, assets are read
+  only when needed, texture overrides stay off without PNGs, and ETC2 uploads are faster.
+- Roblox now trusts the CA bundle set in Settings, so a proxy like mitmproxy works without Fleasion
+  instead of showing a Connection Error.
+- On Wayland with NVIDIA, the sign-in screen no longer stays on a blank box until the window is resized.
 
 ## [0.5.3] - 2026-11-17
 
@@ -616,7 +708,10 @@ First Nightcap release, forked from komaruworld/mocktail.
 - The FMOD output-device bridge is optional, so the updater no longer fails without it.
 - The AppImage build no longer fails on stale checksums for the slimmed Arch packages.
 
-[Unreleased]: https://github.com/CoderDayton/nightcap/compare/v0.5.2...HEAD
+[Unreleased]: https://github.com/CoderDayton/nightcap/compare/v0.5.5...HEAD
+[0.5.5]: https://github.com/CoderDayton/nightcap/releases/tag/v0.5.5
+[0.5.4]: https://github.com/CoderDayton/nightcap/releases/tag/v0.5.4
+[0.5.3]: https://github.com/CoderDayton/nightcap/releases/tag/v0.5.3
 [0.5.2]: https://github.com/CoderDayton/nightcap/releases/tag/v0.5.2
 [0.5.1]: https://github.com/CoderDayton/nightcap/releases/tag/v0.5.1
 [0.5.0]: https://github.com/CoderDayton/nightcap/releases/tag/v0.5.0

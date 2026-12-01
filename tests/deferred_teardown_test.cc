@@ -72,6 +72,95 @@ TEST(DeferredTeardownTest, IdleWithoutWork) {
   DeferredTeardown teardown;
   EXPECT_FALSE(teardown.Busy());
   teardown.Drain();
+  EXPECT_TRUE(teardown.WaitIdleFor(std::chrono::milliseconds(0)));
+}
+
+TEST(DeferredTeardownTest, WaitIdleForGivesUpOnSlowWork) {
+  DeferredTeardown teardown;
+  std::promise<void> release;
+  std::shared_future<void> released = release.get_future().share();
+  teardown.Post([released] { released.wait(); });
+
+  const auto started = std::chrono::steady_clock::now();
+  EXPECT_FALSE(teardown.WaitIdleFor(std::chrono::milliseconds(50)));
+  const auto waited = std::chrono::steady_clock::now() - started;
+  EXPECT_GE(waited, std::chrono::milliseconds(50));
+  EXPECT_LT(waited, std::chrono::milliseconds(1000));
+
+  release.set_value();
+  EXPECT_TRUE(teardown.WaitIdleFor(std::chrono::seconds(5)));
+}
+
+TEST(DeferredTeardownTest, WaitIdleForReturnsOnceQuickWorkFinishes) {
+  DeferredTeardown teardown;
+  std::atomic<bool> finished{false};
+  teardown.Post([&finished] {
+    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    finished = true;
+  });
+  EXPECT_TRUE(teardown.WaitIdleFor(std::chrono::seconds(5)));
+  EXPECT_TRUE(finished);
+}
+
+// Slow swapchain destroys must overlap, so a wait for the newest one is not
+// stuck behind older ones.
+TEST(DeferredTeardownTest, ConcurrentWorkOverlaps) {
+  DeferredTeardown teardown;
+  std::promise<void> release;
+  std::shared_future<void> released = release.get_future().share();
+  std::atomic<int> started{0};
+  for (int index = 0; index < 4; ++index) {
+    teardown.PostConcurrent([released, &started] {
+      ++started;
+      released.wait();
+    });
+  }
+  const auto deadline =
+      std::chrono::steady_clock::now() + std::chrono::seconds(5);
+  while (started < 4 && std::chrono::steady_clock::now() < deadline) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+  }
+  EXPECT_EQ(started, 4);
+  EXPECT_TRUE(teardown.Busy());
+  EXPECT_FALSE(teardown.WaitIdleFor(std::chrono::milliseconds(20)));
+
+  release.set_value();
+  teardown.Drain();
+  EXPECT_FALSE(teardown.Busy());
+}
+
+// A device destroy posted after its swapchain destroys must run after them.
+TEST(DeferredTeardownTest, PostedWorkWaitsForEarlierConcurrentWork) {
+  DeferredTeardown teardown;
+  std::promise<void> release;
+  std::shared_future<void> released = release.get_future().share();
+  std::atomic<bool> concurrent_done{false};
+  std::atomic<bool> ran_after{false};
+  teardown.PostConcurrent([released, &concurrent_done] {
+    released.wait();
+    concurrent_done = true;
+  });
+  teardown.Post([&concurrent_done, &ran_after] {
+    ran_after = concurrent_done.load();
+  });
+  std::this_thread::sleep_for(std::chrono::milliseconds(30));
+  release.set_value();
+  teardown.Drain();
+  EXPECT_TRUE(ran_after);
+}
+
+TEST(DeferredTeardownTest, ConcurrentWorkBeyondTheCapStillRuns) {
+  std::atomic<int> ran{0};
+  {
+    DeferredTeardown teardown;
+    for (int index = 0; index < 20; ++index) {
+      teardown.PostConcurrent([&ran] {
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        ++ran;
+      });
+    }
+  }
+  EXPECT_EQ(ran, 20);
 }
 
 }

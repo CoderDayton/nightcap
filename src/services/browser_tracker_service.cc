@@ -7,12 +7,17 @@
 
 #include <atomic>
 #include <cerrno>
+#include <cstring>
 #include <charconv>
+#include <chrono>
 #include <fstream>
 #include <nlohmann/json.hpp>
 #include <random>
 #include <system_error>
+#include <thread>
 #include <vector>
+
+#include <ctime>
 
 namespace mocktail {
 namespace services {
@@ -32,6 +37,16 @@ bool IsValidId(const std::string& value) {
       std::from_chars(value.data(), value.data() + value.size(), parsed);
   return conversion.ec == std::errc() &&
          conversion.ptr == value.data() + value.size() && parsed != 0;
+}
+
+// The RBXEventTrackerV2 value Roblox issues, rebuilt for a stored ID.
+std::string TrackerCookieFor(const std::string& id) {
+  const std::time_t now = std::time(nullptr);
+  std::tm utc = {};
+  gmtime_r(&now, &utc);
+  char date[32];
+  std::strftime(date, sizeof(date), "%m/%d/%Y %H:%M:%S", &utc);
+  return std::string("CreateDate=") + date + "&rbxuid=&browserid=" + id;
 }
 
 std::string SuggestedId() {
@@ -198,6 +213,19 @@ bool WriteAll(int descriptor, const std::string& contents) {
 bool IsPrivateDirectory(const struct stat& metadata) {
   return S_ISDIR(metadata.st_mode) && metadata.st_uid == geteuid() &&
          (metadata.st_mode & (S_IWGRP | S_IWOTH)) == 0;
+}
+
+bool LockExclusiveWithin(int descriptor, std::chrono::milliseconds wait) {
+  const auto deadline = std::chrono::steady_clock::now() + wait;
+  while (flock(descriptor, LOCK_EX | LOCK_NB) != 0) {
+    if (errno == EINTR) continue;
+    if (errno != EWOULDBLOCK ||
+        std::chrono::steady_clock::now() >= deadline) {
+      return false;
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+  }
+  return true;
 }
 
 // Removes group and world write access from a directory this user owns.
@@ -531,11 +559,24 @@ BrowserTrackerResult BrowserTrackerService::EnsureInitialized(
   if (lock < 0 || fstat(lock, &lock_status) != 0 ||
       !S_ISREG(lock_status.st_mode) || lock_status.st_uid != geteuid() ||
       lock_status.st_nlink != 1 ||
-      (lock_status.st_mode & (S_IRWXG | S_IRWXO)) != 0 ||
-      flock(lock, LOCK_EX) != 0 ||
-      (!lock_parent_existed &&
-       !FsyncDirectoryChain(lock_parent, existing_lock_ancestor))) {
+      (lock_status.st_mode & (S_IRWXG | S_IRWXO)) != 0) {
     if (lock >= 0) close(lock);
+    result.error = "cannot lock appStorage";
+    return result;
+  }
+  if (!LockExclusiveWithin(lock, std::chrono::seconds(2))) {
+    const int lock_error = errno;
+    close(lock);
+    result.error =
+        lock_error == EWOULDBLOCK
+            ? "appStorage is locked by another process; gave up after 2 s"
+            : std::string("cannot lock appStorage: ") +
+                  std::strerror(lock_error);
+    return result;
+  }
+  if (!lock_parent_existed &&
+      !FsyncDirectoryChain(lock_parent, existing_lock_ancestor)) {
+    close(lock);
     result.error = "cannot lock appStorage";
     return result;
   }
@@ -576,6 +617,7 @@ BrowserTrackerResult BrowserTrackerService::EnsureInitialized(
   }
   if (!authoritative_id.empty()) {
     result.browser_tracker_id = authoritative_id;
+    result.tracker_cookie = tracker;
     if (stored_id == authoritative_id) {
       close(lock);
       return result;
@@ -588,6 +630,7 @@ BrowserTrackerResult BrowserTrackerService::EnsureInitialized(
   }
   if (!stored_id.empty()) {
     result.browser_tracker_id = stored_id;
+    result.tracker_cookie = TrackerCookieFor(stored_id);
     close(lock);
     return result;
   }
@@ -655,6 +698,7 @@ BrowserTrackerResult BrowserTrackerService::EnsureInitialized(
           AtomicWrite(app_storage_file, storage, &result.error)) {
         result.status = BrowserTrackerStatus::kCreated;
         result.browser_tracker_id = std::move(authoritative_id);
+        result.tracker_cookie = tracker;
       }
     }
   }

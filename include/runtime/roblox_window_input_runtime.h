@@ -46,6 +46,7 @@ class RobloxWindowInputRuntime final {
   void InjectPlatformEvent(const platform::PlatformEvent& event);
   RobloxInputSnapshot Snapshot() const;
   void SetRawMouseEnabled(bool enabled);
+  void SetGamepadStickDeadzone(float fraction);
 
   // Drains one batch of XR tracked-controller input into the same router.
   // Called once per main-loop iteration on the input thread; inert in non-VR

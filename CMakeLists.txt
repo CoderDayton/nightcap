@@ -9,7 +9,7 @@
 
 cmake_minimum_required(VERSION 3.20)
 project(Mocktail
-  VERSION 0.5.3
+  VERSION 0.5.5
   DESCRIPTION "Android Roblox compatibility runtime for Linux"
   LANGUAGES CXX
 )
@@ -270,6 +270,8 @@ add_library(mocktail_runtime STATIC
   src/runtime/crash_report_policy.cc
   src/runtime/discord_rpc.cc
   src/runtime/https_json.cc
+  src/runtime/linuxulator_alsa.cc
+  src/runtime/linuxulator_home.cc
   src/runtime/device_profile.cc
   src/runtime/engine_pump_rest.cc
   src/runtime/environment.cc
@@ -316,6 +318,8 @@ add_library(mocktail_runtime STATIC
   src/runtime/roblox_code_patch.cc
   src/runtime/roblox_cursor_hook.cc
   src/runtime/roblox_sky_hook.cc
+  src/runtime/roblox_http_failure_body_hook.cc
+  src/platform/log_redaction.cc
   src/runtime/roblox_mouse_behavior_query.cc
   src/runtime/runtime_config.cc
   src/runtime/runtime_config_bootstrap.cc
@@ -327,6 +331,7 @@ add_library(mocktail_runtime STATIC
   src/runtime/server_info.cc
   src/runtime/session_log.cc
   src/runtime/single_instance_lock.cc
+  src/runtime/launch_program.cc
   src/runtime/startup_state_machine.cc
   src/runtime/supported_launch_policy.cc
   src/runtime/support_bundle.cc
@@ -377,6 +382,7 @@ target_link_libraries(mocktail_runtime PRIVATE
 # Keep GTK out of the process that loads Android libraries.
 add_library(mocktail_failure_dialog_runtime STATIC
   src/runtime/failure_dialog.cc
+  src/runtime/failure_reason.cc
   src/runtime/helper_program.cc
   src/runtime/settings_launcher.cc
 )
@@ -391,13 +397,19 @@ add_executable(mocktail_failure_dialog
   src/ui/mocktail_failure_dialog.cc
 )
 target_include_directories(mocktail_failure_dialog PRIVATE include)
-target_link_libraries(mocktail_failure_dialog PRIVATE PkgConfig::LIBADWAITA)
+target_link_libraries(mocktail_failure_dialog PRIVATE
+  mocktail_failure_dialog_runtime
+  PkgConfig::LIBADWAITA
+)
 mocktail_apply_compile_options(mocktail_failure_dialog)
 
 add_library(mocktail_settings_model STATIC
+  src/ui/cursor_slots.cc
   src/ui/fflag_presets.cc
   src/ui/settings_model.cc
   src/ui/sky_pack.cc
+  src/ui/slot_files.cc
+  src/ui/sound_slots.cc
 )
 add_library(Mocktail::SettingsModel ALIAS mocktail_settings_model)
 target_include_directories(mocktail_settings_model PUBLIC include)
@@ -529,6 +541,7 @@ foreach(stub_target IN ITEMS
 endforeach()
 
 add_library(mocktail_window STATIC
+  src/window/guest_lua_app_surface_recovery.cc
   src/window/roblox_fullscreen_menu_request_gate.cc
   src/window/video_driver_policy.cc
   src/window/window.cc
@@ -584,6 +597,7 @@ add_library(mocktail_experience_runtime STATIC
   src/runtime/jnivm_platform_web_callbacks.cc
   src/runtime/roblox_experience_composition.cc
   src/runtime/roblox_fresh_game_launch_controller.cc
+  src/runtime/roblox_lua_app_restart.cc
   src/runtime/roblox_platform_web_symbols.cc
 )
 add_library(Mocktail::ExperienceRuntime ALIAS mocktail_experience_runtime)
@@ -630,6 +644,16 @@ target_link_libraries(mocktail_bionic_abi_exports PRIVATE
   Threads::Threads
 )
 
+add_library(mocktail_jni_onload_watchdog STATIC
+  src/legacy/jni_onload_watchdog.cc
+)
+target_include_directories(mocktail_jni_onload_watchdog PUBLIC include)
+target_link_libraries(mocktail_jni_onload_watchdog PUBLIC
+  mocktail_failure_dialog_runtime
+  Threads::Threads
+)
+mocktail_apply_compile_options(mocktail_jni_onload_watchdog)
+
 add_library(mocktail_legacy_runtime STATIC
   src/legacy/legacy_runtime.cc
   src/runtime/roblox_text_input_jni_bridge.cc
@@ -643,6 +667,7 @@ if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
   )
 endif()
 target_link_libraries(mocktail_legacy_runtime PRIVATE
+  mocktail_jni_onload_watchdog
   mocktail_legacy_jnivm
   mocktail_compat
   mocktail_runtime
@@ -763,7 +788,6 @@ install(PROGRAMS "${MOCKTAIL_FREEBSD_SOCKET_HELPER}"
 endif()
 install(FILES
     config/roblox_compatibility.json
-    config/roblox_bootstrap_sources.json
     config/roblox_download_sources.json
     config/roblox_host_abi_reference.json
     config/roblox_signing_certificates.json

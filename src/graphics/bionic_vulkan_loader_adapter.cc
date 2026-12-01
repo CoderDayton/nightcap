@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cstddef>
 #include <cstdio>
 #include <cstdlib>
@@ -24,6 +25,8 @@
 #include "mocktail/graphics/android_vulkan_wsi_adapter.h"
 #include "mocktail/graphics/chrome_trace_writer.h"
 #include "mocktail/graphics/deferred_teardown.h"
+#include "mocktail/graphics/swapchain_retirement.h"
+#include "mocktail/graphics/vulkan_object_reuse.h"
 #include "mocktail/graphics/vulkan_driver_pin.h"
 #include "mocktail/graphics/present_mode_policy.h"
 #include "mocktail/graphics/vulkan_etc2_emulation.h"
@@ -260,7 +263,6 @@ struct AdapterState {
   };
 
   struct CommandBufferBinding {
-    VkCommandBuffer command_buffer = VK_NULL_HANDLE;
     VkDevice device = VK_NULL_HANDLE;
     VkCommandPool command_pool = VK_NULL_HANDLE;
   };
@@ -272,13 +274,37 @@ struct AdapterState {
   std::atomic<PFN_vkGetDeviceProcAddr> host_get_device_proc_addr{nullptr};
   std::vector<DeviceDispatch> device_dispatches;
   std::vector<QueueBinding> queue_bindings;
-  std::vector<CommandBufferBinding> command_buffer_bindings;
+  // Looked up on every command-buffer call that misses the thread cache.
+  std::unordered_map<VkCommandBuffer, CommandBufferBinding>
+      command_buffer_bindings;
   PFN_vkGetPhysicalDeviceSurfaceCapabilitiesKHR host_surface_capabilities =
       nullptr;
   PFN_vkGetPhysicalDeviceSurfacePresentModesKHR host_surface_present_modes =
       nullptr;
   VkInstance latest_instance = VK_NULL_HANDLE;
+  std::string latest_instance_key;
   size_t active_instance_count = 0;
+  // The game destroys and recreates its device on every rejoin, and the
+  // NVIDIA driver can take 12 s to destroy one that ran a game. Like the Mac
+  // build's one shared device, the host objects are kept and handed back to
+  // the next identical create instead.
+  mocktail::graphics::KeptVulkanObject<VkInstance> kept_instance;
+  mocktail::graphics::KeptVulkanObject<VkDevice> kept_device;
+  PFN_vkDestroyDevice kept_device_destroy = nullptr;
+  // The instance the kept device was made from. It is never destroyed while
+  // that device lives, so a stale kept device can still be destroyed later.
+  VkInstance kept_device_instance = VK_NULL_HANDLE;
+  // The allocator the kept device was created with, which its destroy needs.
+  bool kept_device_has_allocator = false;
+  VkAllocationCallbacks kept_device_allocator{};
+  struct DeviceRecord {
+    VkDevice device = VK_NULL_HANDLE;
+    std::string key;
+    VkInstance instance = VK_NULL_HANDLE;
+    bool has_allocator = false;
+    VkAllocationCallbacks allocator{};
+  };
+  std::vector<DeviceRecord> device_records;
   mocktail::graphics::VulkanTextOverlayCompositor text_overlay;
   mocktail::graphics::VulkanEtc2Emulation etc2;
   std::atomic<NotePresentFn> note_present{nullptr};
@@ -317,6 +343,34 @@ AdapterState& State() {
 mocktail::graphics::DeferredTeardown& Teardown() {
   static mocktail::graphics::DeferredTeardown teardown;
   return teardown;
+}
+
+mocktail::graphics::SwapchainRetirement& Retirement() {
+  static mocktail::graphics::SwapchainRetirement retirement;
+  return retirement;
+}
+
+void NoteSwapchainResult(VkResult result, const char* call) {
+  if (result != VK_ERROR_OUT_OF_DATE_KHR &&
+      result != VK_ERROR_SURFACE_LOST_KHR) {
+    return;
+  }
+  if (result == VK_ERROR_SURFACE_LOST_KHR) {
+    static std::atomic<unsigned long long> lost_count{0};
+    const unsigned long long count =
+        lost_count.fetch_add(1, std::memory_order_relaxed) + 1;
+    if ((count & (count - 1)) == 0) {
+      std::fprintf(stderr,
+                   "  [vulkan] %s lost the window surface "
+                   "(VK_ERROR_SURFACE_LOST_KHR, count=%llu); recreating it\n",
+                   call, count);
+    }
+  }
+  const NoteSurfaceOutOfDateFn note_surface_out_of_date =
+      State().note_surface_out_of_date.load(std::memory_order_acquire);
+  if (note_surface_out_of_date != nullptr) {
+    note_surface_out_of_date();
+  }
 }
 
 void* HoldLibraryOf(const void* function) {
@@ -700,19 +754,15 @@ const AdapterState::DeviceDispatch& HostDispatchForCommandBuffer(
   }
   AdapterState& state = State();
   std::lock_guard<std::mutex> lock(state.mutex);
-  const auto binding = std::find_if(
-      state.command_buffer_bindings.begin(),
-      state.command_buffer_bindings.end(),
-      [command_buffer](const AdapterState::CommandBufferBinding& candidate) {
-        return candidate.command_buffer == command_buffer;
-      });
+  const auto binding = state.command_buffer_bindings.find(command_buffer);
   if (binding == state.command_buffer_bindings.end()) {
     return kEmptyDeviceDispatch;
   }
+  const VkDevice device = binding->second.device;
   const auto dispatch = std::find_if(
       state.device_dispatches.begin(), state.device_dispatches.end(),
-      [binding](const AdapterState::DeviceDispatch& candidate) {
-        return candidate.device == binding->device;
+      [device](const AdapterState::DeviceDispatch& candidate) {
+        return candidate.device == device;
       });
   if (dispatch != state.device_dispatches.end()) {
     t_command_buffer_cache.generation = gen;
@@ -868,6 +918,15 @@ void RegisterHostQueueBinding(VkDevice device, VkQueue queue) {
   InvalidateFastDispatchCaches();
 }
 
+template <typename Predicate>
+void EraseCommandBufferBindingsIf(AdapterState* state, Predicate predicate) {
+  for (auto it = state->command_buffer_bindings.begin();
+       it != state->command_buffer_bindings.end();) {
+    it = predicate(it->second) ? state->command_buffer_bindings.erase(it)
+                               : std::next(it);
+  }
+}
+
 void RegisterHostCommandBuffers(VkDevice device, VkCommandPool command_pool,
                                 std::uint32_t command_buffer_count,
                                 const VkCommandBuffer* command_buffers) {
@@ -881,19 +940,7 @@ void RegisterHostCommandBuffers(VkDevice device, VkCommandPool command_pool,
     if (command_buffer == VK_NULL_HANDLE) {
       continue;
     }
-    const auto existing = std::find_if(
-        state.command_buffer_bindings.begin(),
-        state.command_buffer_bindings.end(),
-        [command_buffer](const AdapterState::CommandBufferBinding& candidate) {
-          return candidate.command_buffer == command_buffer;
-        });
-    if (existing != state.command_buffer_bindings.end()) {
-      existing->device = device;
-      existing->command_pool = command_pool;
-    } else {
-      state.command_buffer_bindings.push_back(
-          {command_buffer, device, command_pool});
-    }
+    state.command_buffer_bindings[command_buffer] = {device, command_pool};
   }
   InvalidateFastDispatchCaches();
 }
@@ -906,20 +953,15 @@ void RemoveHostCommandBuffers(VkDevice device, VkCommandPool command_pool,
   }
   AdapterState& state = State();
   std::lock_guard<std::mutex> lock(state.mutex);
-  state.command_buffer_bindings.erase(
-      std::remove_if(
-          state.command_buffer_bindings.begin(),
-          state.command_buffer_bindings.end(),
-          [device, command_pool, command_buffer_count, command_buffers](
-              const AdapterState::CommandBufferBinding& binding) {
-            return binding.device == device &&
-                   binding.command_pool == command_pool &&
-                   std::find(command_buffers,
-                             command_buffers + command_buffer_count,
-                             binding.command_buffer) !=
-                       command_buffers + command_buffer_count;
-          }),
-      state.command_buffer_bindings.end());
+  for (std::uint32_t index = 0; index < command_buffer_count; ++index) {
+    const auto binding =
+        state.command_buffer_bindings.find(command_buffers[index]);
+    if (binding != state.command_buffer_bindings.end() &&
+        binding->second.device == device &&
+        binding->second.command_pool == command_pool) {
+      state.command_buffer_bindings.erase(binding);
+    }
+  }
   InvalidateFastDispatchCaches();
 }
 
@@ -927,16 +969,10 @@ void RemoveHostCommandPoolBindings(VkDevice device,
                                    VkCommandPool command_pool) {
   AdapterState& state = State();
   std::lock_guard<std::mutex> lock(state.mutex);
-  state.command_buffer_bindings.erase(
-      std::remove_if(
-          state.command_buffer_bindings.begin(),
-          state.command_buffer_bindings.end(),
-          [device, command_pool](
-              const AdapterState::CommandBufferBinding& binding) {
-            return binding.device == device &&
-                   binding.command_pool == command_pool;
-          }),
-      state.command_buffer_bindings.end());
+  EraseCommandBufferBindingsIf(
+      &state, [device, command_pool](const auto& binding) {
+        return binding.device == device && binding.command_pool == command_pool;
+      });
   InvalidateFastDispatchCaches();
 }
 
@@ -949,14 +985,9 @@ void RemoveHostDeviceDispatch(VkDevice device) {
                        return binding.device == device;
                      }),
       state.queue_bindings.end());
-  state.command_buffer_bindings.erase(
-      std::remove_if(
-          state.command_buffer_bindings.begin(),
-          state.command_buffer_bindings.end(),
-          [device](const AdapterState::CommandBufferBinding& binding) {
-            return binding.device == device;
-          }),
-      state.command_buffer_bindings.end());
+  EraseCommandBufferBindingsIf(&state, [device](const auto& binding) {
+    return binding.device == device;
+  });
   state.device_dispatches.erase(
       std::remove_if(
           state.device_dispatches.begin(), state.device_dispatches.end(),
@@ -1767,13 +1798,18 @@ bool Etc2EmulatedPhysicalDevice(VkPhysicalDevice physical_device) {
 
 void ReleaseEtc2PoolCommandBuffers(VkDevice device,
                                    VkCommandPool command_pool) {
+  // Runs on every pool reset, which the game does each frame per thread.
+  if (!State().etc2.HasCommands()) {
+    return;
+  }
   std::vector<VkCommandBuffer> command_buffers;
   {
     AdapterState& state = State();
     std::lock_guard<std::mutex> lock(state.mutex);
-    for (const auto& binding : state.command_buffer_bindings) {
+    for (const auto& [command_buffer, binding] :
+         state.command_buffer_bindings) {
       if (binding.device == device && binding.command_pool == command_pool) {
-        command_buffers.push_back(binding.command_buffer);
+        command_buffers.push_back(command_buffer);
       }
     }
   }
@@ -1960,6 +1996,117 @@ const VkSubmitInfo2* PrepareEtc2Submit2(VkQueue queue,
   return rewritten_any ? rewrite->rewritten2.data() : submits;
 }
 
+AdapterState::DeviceRecord TakeDeviceRecord(VkDevice device) {
+  AdapterState& state = State();
+  std::lock_guard<std::mutex> lock(state.mutex);
+  const auto found = std::find_if(
+      state.device_records.begin(), state.device_records.end(),
+      [device](const auto& record) { return record.device == device; });
+  if (found == state.device_records.end()) {
+    return {};
+  }
+  AdapterState::DeviceRecord record = std::move(*found);
+  state.device_records.erase(found);
+  return record;
+}
+
+// Keeps an idle host device for the next identical vkCreateDevice instead of
+// destroying it. Returns false when one is already kept.
+bool KeepHostDevice(VkDevice device, AdapterState::DeviceRecord record,
+                    PFN_vkDestroyDevice host_destroy) {
+  if (record.key.empty()) {
+    return false;
+  }
+  {
+    AdapterState& state = State();
+    std::lock_guard<std::mutex> lock(state.mutex);
+    if (state.kept_device.Held() != VK_NULL_HANDLE) {
+      return false;
+    }
+  }
+  if (const auto wait_idle = reinterpret_cast<PFN_vkDeviceWaitIdle>(
+          HostDeviceProc(device, "vkDeviceWaitIdle"));
+      wait_idle != nullptr) {
+    (void)wait_idle(device);
+  }
+  AdapterState& state = State();
+  std::lock_guard<std::mutex> lock(state.mutex);
+  state.kept_device.Keep(device, std::move(record.key));
+  state.kept_device_destroy = host_destroy;
+  state.kept_device_instance = record.instance;
+  state.kept_device_has_allocator = record.has_allocator;
+  state.kept_device_allocator = record.allocator;
+  return true;
+}
+
+void PostSwapchainDestroy(const mocktail::graphics::HeldSwapchain& held);
+
+// Destroys a kept device that a create with a different key could not reuse,
+// in the background, so the slot is free for the device replacing it.
+// Its parent instance stays alive, as every replaced instance does:
+// destroying an older instance after a newer one exists crashes the NVIDIA
+// driver.
+void DestroyStaleKeptDevice(VkDevice device, PFN_vkDestroyDevice host_destroy,
+                            bool has_allocator,
+                            VkAllocationCallbacks allocator) {
+  if (device == VK_NULL_HANDLE || host_destroy == nullptr) {
+    return;
+  }
+  std::fprintf(stderr,
+               "  [vulkan] the kept host VkDevice does not match this create; "
+               "destroying it in the background\n");
+  PostSwapchainDestroy(Retirement().ReleaseIfDevice(device));
+  void* const library =
+      HoldLibraryOf(reinterpret_cast<const void*>(host_destroy));
+  Teardown().Post([device, host_destroy, library, has_allocator, allocator] {
+    State().etc2.DropParkedGpuDecoder(device);
+    host_destroy(device, has_allocator ? &allocator : nullptr);
+    ReleaseLibrary(library);
+  });
+}
+
+void PostSwapchainDestroy(const mocktail::graphics::HeldSwapchain& held) {
+  if (!held) {
+    return;
+  }
+  const auto host_destroy = reinterpret_cast<PFN_vkDestroySwapchainKHR>(
+      HostDeviceProc(held.device, "vkDestroySwapchainKHR"));
+  if (host_destroy == nullptr) {
+    return;
+  }
+  void* const library =
+      HoldLibraryOf(reinterpret_cast<const void*>(host_destroy));
+  // Concurrent: a slow destroy must not delay the next one, or a new swapchain
+  // on the same window waits for every queued destroy in turn.
+  Teardown().PostConcurrent([held, host_destroy, library] {
+    const std::uint64_t start_ns = MonotonicNanos();
+    host_destroy(held.device, held.swapchain, held.Allocator());
+    const std::uint64_t elapsed_ms = (MonotonicNanos() - start_ns) / 1000000;
+    if (elapsed_ms >= 100) {
+      std::fprintf(stderr,
+                   "  [vulkan] old swapchain destroyed in the background "
+                   "after %llu ms\n",
+                   static_cast<unsigned long long>(elapsed_ms));
+    }
+    ReleaseLibrary(library);
+  });
+  if (!held.surface_destroy_deferred) {
+    return;
+  }
+  const auto host_destroy_surface = reinterpret_cast<PFN_vkDestroySurfaceKHR>(
+      HostInstanceProc(held.instance, "vkDestroySurfaceKHR"));
+  if (host_destroy_surface == nullptr) {
+    return;
+  }
+  void* const surface_library =
+      HoldLibraryOf(reinterpret_cast<const void*>(host_destroy_surface));
+  // Queued, so it runs after the swapchain destroy above.
+  Teardown().Post([held, host_destroy_surface, surface_library] {
+    host_destroy_surface(held.instance, held.surface, held.SurfaceAllocator());
+    ReleaseLibrary(surface_library);
+  });
+}
+
 }  // namespace
 
 extern "C" {
@@ -2031,14 +2178,29 @@ vkCreateInstance(const VkInstanceCreateInfo* create_info,
     vr_handled =
         vr_create_instance(&host_info, allocator, instance, &result);
   }
+  std::string key;
   if (!vr_handled) {
-    result = host_create(&host_info, allocator, instance);
+    key = mocktail::graphics::VulkanInstanceKey(host_info);
+    VkInstance kept = VK_NULL_HANDLE;
+    {
+      AdapterState& state = State();
+      std::lock_guard<std::mutex> lock(state.mutex);
+      kept = state.kept_instance.Take(key);
+    }
+    if (kept != VK_NULL_HANDLE) {
+      *instance = kept;
+      result = VK_SUCCESS;
+      std::fprintf(stderr, "  [vulkan] reusing the kept host VkInstance\n");
+    } else {
+      result = host_create(&host_info, allocator, instance);
+    }
   }
   if (result == VK_SUCCESS) {
     AdapterState& state = State();
     std::lock_guard<std::mutex> lock(state.mutex);
     ++state.active_instance_count;
     state.latest_instance = *instance;
+    state.latest_instance_key = std::move(key);
     state.host_get_device_proc_addr.store(
         reinterpret_cast<PFN_vkGetDeviceProcAddr>(
             state.host_get_instance_proc_addr(*instance, "vkGetDeviceProcAddr")),
@@ -2062,7 +2224,29 @@ vkDestroyInstance(VkInstance instance, const VkAllocationCallbacks* allocator) {
 
   const auto host_destroy = reinterpret_cast<PFN_vkDestroyInstance>(
       HostInstanceProc(instance, "vkDestroyInstance"));
-  if (host_destroy != nullptr && Teardown().Busy()) {
+  bool kept = false;
+  bool parent_of_kept_device = false;
+  {
+    AdapterState& state = State();
+    std::lock_guard<std::mutex> lock(state.mutex);
+    if (!state.latest_instance_key.empty() &&
+        instance == state.latest_instance &&
+        state.kept_instance.Held() == VK_NULL_HANDLE) {
+      state.kept_instance.Keep(instance, state.latest_instance_key);
+      kept = true;
+    }
+    parent_of_kept_device = state.kept_device.Held() != VK_NULL_HANDLE &&
+                            state.kept_device_instance == instance;
+  }
+  if (kept) {
+    std::fprintf(stderr,
+                 "  [vulkan] keeping the host VkInstance for the next "
+                 "create\n");
+  } else if (parent_of_kept_device) {
+    std::fprintf(stderr,
+                 "  [vulkan] keeping the old Vulkan instance; the kept "
+                 "device still belongs to it\n");
+  } else if (host_destroy != nullptr && Teardown().Busy()) {
     std::fprintf(stderr,
                  "  [vulkan] keeping the old Vulkan instance; destroying it "
                  "after the new one crashes the NVIDIA driver\n");
@@ -2132,9 +2316,35 @@ VKAPI_ATTR VkResult VKAPI_CALL vkCreateAndroidSurfaceKHR(
 VKAPI_ATTR void VKAPI_CALL
 vkDestroySurfaceKHR(VkInstance instance, VkSurfaceKHR surface,
                     const VkAllocationCallbacks* allocator) {
-  if (EnsureInitialized()) {
-    State().android_wsi.DestroySurface(instance, surface, allocator);
+  if (!EnsureInitialized()) {
+    return;
   }
+  if (Retirement().Enabled() &&
+      Retirement().DeferSurfaceDestroy(surface, instance, allocator)) {
+    std::fprintf(stderr,
+                 "  [vulkan] keeping the old surface until its swapchain "
+                 "retires into the next one\n");
+    return;
+  }
+  PostSwapchainDestroy(Retirement().ReleaseIfSurface(surface));
+  const auto host_destroy = reinterpret_cast<PFN_vkDestroySurfaceKHR>(
+      HostInstanceProc(instance, "vkDestroySurfaceKHR"));
+  if (host_destroy == nullptr || !Retirement().Enabled() ||
+      !Teardown().Busy()) {
+    State().android_wsi.DestroySurface(instance, surface, allocator);
+    return;
+  }
+  // Its swapchain is still being destroyed in the background.
+  const bool has_allocator = allocator != nullptr;
+  const VkAllocationCallbacks allocator_copy =
+      has_allocator ? *allocator : VkAllocationCallbacks{};
+  void* const library =
+      HoldLibraryOf(reinterpret_cast<const void*>(host_destroy));
+  Teardown().Post([instance, surface, has_allocator, allocator_copy,
+                   host_destroy, library] {
+    host_destroy(instance, surface, has_allocator ? &allocator_copy : nullptr);
+    ReleaseLibrary(library);
+  });
 }
 
 VKAPI_ATTR VkResult VKAPI_CALL vkEnumerateInstanceExtensionProperties(
@@ -2367,8 +2577,48 @@ VKAPI_ATTR VkResult VKAPI_CALL vkCreateDevice(
     vr_handled = vr_create_device(physical_device, &host_info, allocator,
                                   device, &result);
   }
+  std::string device_key;
+  VkDevice kept = VK_NULL_HANDLE;
+  VkInstance kept_parent = VK_NULL_HANDLE;
+  bool reused_has_allocator = false;
+  VkAllocationCallbacks reused_allocator{};
   if (!vr_handled) {
-    result = host_create(physical_device, &host_info, allocator, device);
+    device_key =
+        mocktail::graphics::VulkanDeviceKey(physical_device, host_info);
+    VkDevice stale = VK_NULL_HANDLE;
+    PFN_vkDestroyDevice stale_destroy = nullptr;
+    bool stale_has_allocator = false;
+    VkAllocationCallbacks stale_allocator{};
+    // A reused device keeps the parent and allocator it was created with.
+    {
+      AdapterState& state = State();
+      std::lock_guard<std::mutex> lock(state.mutex);
+      kept = state.kept_device.Take(device_key);
+      kept_parent = state.kept_device_instance;
+      if (kept == VK_NULL_HANDLE) {
+        stale = state.kept_device.Keep(VK_NULL_HANDLE, {});
+      }
+      stale_destroy = state.kept_device_destroy;
+      stale_has_allocator = state.kept_device_has_allocator;
+      stale_allocator = state.kept_device_allocator;
+      state.kept_device_destroy = nullptr;
+      state.kept_device_instance = VK_NULL_HANDLE;
+      state.kept_device_has_allocator = false;
+    }
+    reused_has_allocator = stale_has_allocator;
+    reused_allocator = stale_allocator;
+    if (kept != VK_NULL_HANDLE) {
+      stale_has_allocator = false;
+    }
+    DestroyStaleKeptDevice(stale, stale_destroy, stale_has_allocator,
+                           stale_allocator);
+    if (kept != VK_NULL_HANDLE) {
+      *device = kept;
+      result = VK_SUCCESS;
+      std::fprintf(stderr, "  [vulkan] reusing the kept host VkDevice\n");
+    } else {
+      result = host_create(physical_device, &host_info, allocator, device);
+    }
   }
   if (requested_features2 != nullptr) {
     requested_features2->features.textureCompressionETC2 =
@@ -2380,6 +2630,25 @@ VKAPI_ATTR VkResult VKAPI_CALL vkCreateDevice(
   }
   if (result != VK_SUCCESS) {
     return result;
+  }
+  {
+    AdapterState& state = State();
+    std::lock_guard<std::mutex> lock(state.mutex);
+    AdapterState::DeviceRecord record;
+    record.device = *device;
+    record.key = std::move(device_key);
+    if (kept != VK_NULL_HANDLE) {
+      record.instance = kept_parent;
+      record.has_allocator = reused_has_allocator;
+      record.allocator = reused_allocator;
+    } else {
+      record.instance = instance;
+      if (allocator != nullptr) {
+        record.has_allocator = true;
+        record.allocator = *allocator;
+      }
+    }
+    state.device_records.push_back(std::move(record));
   }
   RegisterHostDeviceDispatch(*device, physical_device,
                              host_get_device_proc_addr);
@@ -2527,23 +2796,41 @@ vkDestroyDevice(VkDevice device, const VkAllocationCallbacks* allocator) {
   }
   State().text_overlay.DestroyDevice(device);
   if (State().etc2.EncoderBuilding(device)) {
+    PostSwapchainDestroy(Retirement().ReleaseIfDevice(device));
     std::fprintf(stderr,
                  "  [vulkan] BC7 encoder still compiling; destroying the old "
                  "device in the background\n");
     RemoveHostDeviceDispatch(device);
+    (void)TakeDeviceRecord(device);
     void* const library =
         HoldLibraryOf(reinterpret_cast<const void*>(host_destroy));
     Teardown().Post([device, allocator, host_destroy, library] {
       State().etc2.DestroyDevice(device);
+      State().etc2.DropParkedGpuDecoder(device);
       if (host_destroy != nullptr) {
         host_destroy(device, allocator);
       }
       ReleaseLibrary(library);
     });
   } else {
-    State().etc2.DestroyDevice(device);
-    if (host_destroy != nullptr) {
-      host_destroy(device, allocator);
+    State().etc2.DestroyDevice(device, /*park_gpu_decoder=*/true);
+    if (KeepHostDevice(device, TakeDeviceRecord(device), host_destroy)) {
+      std::fprintf(stderr,
+                   "  [vulkan] keeping the host VkDevice for the next "
+                   "create\n");
+    } else {
+      // A kept device keeps its held swapchain for the next create.
+      PostSwapchainDestroy(Retirement().ReleaseIfDevice(device));
+      State().etc2.DropParkedGpuDecoder(device);
+      if (host_destroy != nullptr) {
+        if (Retirement().Enabled() && Teardown().Busy()) {
+          std::fprintf(stderr,
+                       "  [vulkan] waiting for background destroys before "
+                       "destroying the device\n");
+          Teardown().Drain();  // Its swapchains may still be on the worker.
+        }
+        host_destroy(device, allocator);
+      }
     }
     RemoveHostDeviceDispatch(device);
   }
@@ -2601,10 +2888,12 @@ VKAPI_ATTR void VKAPI_CALL vkGetDeviceQueue2(
 VKAPI_ATTR VkResult VKAPI_CALL vkCreateSwapchainKHR(
     VkDevice device, const VkSwapchainCreateInfoKHR* create_info,
     const VkAllocationCallbacks* allocator, VkSwapchainKHR* swapchain) {
+  VulkanCallObservation observation("vkCreateSwapchainKHR");
   const auto host_create = reinterpret_cast<PFN_vkCreateSwapchainKHR>(
       HostDeviceProc(device, "vkCreateSwapchainKHR"));
   if (host_create == nullptr || create_info == nullptr ||
       swapchain == nullptr) {
+    observation.SetResult(VK_ERROR_INITIALIZATION_FAILED);
     return VK_ERROR_INITIALIZATION_FAILED;
   }
   VkSwapchainCreateInfoKHR host_info = *create_info;
@@ -2689,6 +2978,7 @@ VKAPI_ATTR VkResult VKAPI_CALL vkCreateSwapchainKHR(
     if (explicit_mode && !mode_selected) {
       std::fprintf(stderr, "  [vulkan] cannot resolve present_mode=%s for surface\n",
                    mocktail::graphics::PresentModePolicyName(present_policy));
+      observation.SetResult(VK_ERROR_INITIALIZATION_FAILED);
       return VK_ERROR_INITIALIZATION_FAILED;
     }
     VkSurfaceCapabilitiesKHR capabilities{};
@@ -2714,15 +3004,45 @@ VKAPI_ATTR VkResult VKAPI_CALL vkCreateSwapchainKHR(
       }
     }
   }
+  const mocktail::graphics::HeldSwapchain held =
+      Retirement().TakeForCreate(device, create_info->surface,
+                                 &host_info.oldSwapchain);
+  const bool retires_held = held && host_info.oldSwapchain == held.swapchain;
+  if (!retires_held) {
+    PostSwapchainDestroy(held);
+  }
+  bool first_attempt = true;
   const VkResult result =
       mocktail::graphics::CreateSwapchainWithPresentModeFallback(
           host_info, create_info->presentMode,
           [&](const VkSwapchainCreateInfoKHR& attempt) {
-            return host_create(device, &attempt, allocator, swapchain);
+            VkSwapchainCreateInfoKHR info = attempt;
+            if (!first_attempt) {
+              info.oldSwapchain = VK_NULL_HANDLE;  // Retired by the failure.
+            }
+            first_attempt = false;
+            VkResult created = host_create(device, &info, allocator, swapchain);
+            if (created == VK_ERROR_NATIVE_WINDOW_IN_USE_KHR &&
+                Retirement().Enabled() && Teardown().Busy()) {
+              std::fprintf(stderr,
+                           "  [vulkan] waiting for the old swapchain's "
+                           "background destroy to free the window\n");
+              Teardown().Drain();
+              info.oldSwapchain = VK_NULL_HANDLE;
+              created = host_create(device, &info, allocator, swapchain);
+            }
+            return created;
           });
+  if (retires_held) {
+    PostSwapchainDestroy(held);  // Retired even when the create failed.
+  }
+  observation.SetResult(result);
   if (result != VK_SUCCESS) {
+    Retirement().Retired(create_info->oldSwapchain);
     return result;
   }
+  Retirement().Created(*swapchain, create_info->surface,
+                       create_info->oldSwapchain);
   const auto host_get_images = reinterpret_cast<PFN_vkGetSwapchainImagesKHR>(
       HostDeviceProc(device, "vkGetSwapchainImagesKHR"));
   std::uint32_t image_count = 0;
@@ -2753,14 +3073,36 @@ VKAPI_ATTR VkResult VKAPI_CALL vkCreateSwapchainKHR(
 VKAPI_ATTR void VKAPI_CALL
 vkDestroySwapchainKHR(VkDevice device, VkSwapchainKHR swapchain,
                       const VkAllocationCallbacks* allocator) {
-  const auto host_destroy = reinterpret_cast<PFN_vkDestroySwapchainKHR>(
-      HostDeviceProc(device, "vkDestroySwapchainKHR"));
-  static const auto record = ResolveProcessFunction<void (*)(VkDevice, VkSwapchainKHR,
-      const VkSwapchainCreateInfoKHR*, const VkImage*, unsigned)>("mocktail_vr_desktop_swapchain");
+  if (swapchain == VK_NULL_HANDLE) {
+    return;
+  }
+  static const auto record = ResolveProcessFunction<void (*)(
+      VkDevice, VkSwapchainKHR, const VkSwapchainCreateInfoKHR*,
+      const VkImage*, unsigned)>("mocktail_vr_desktop_swapchain");
   if (record) record(device, swapchain, nullptr, nullptr, 0);
   State().text_overlay.DestroySwapchain(device, swapchain);
-  if (host_destroy != nullptr) {
-    host_destroy(device, swapchain, allocator);
+  if (Retirement().Enabled()) {
+    PostSwapchainDestroy(Retirement().Destroyed(device, swapchain, allocator));
+    return;
+  }
+  Retirement().Forget(swapchain);
+  mocktail::graphics::HeldSwapchain held;
+  held.device = device;
+  held.swapchain = swapchain;
+  held.has_allocator = allocator != nullptr;
+  if (held.has_allocator) {
+    held.allocator = *allocator;
+  }
+  PostSwapchainDestroy(held);
+  // A healthy driver finishes in a few ms; the slow NVIDIA case takes ~22 s.
+  constexpr std::chrono::milliseconds kInlineBudget{100};
+  if (!Teardown().WaitIdleFor(kInlineBudget)) {
+    Retirement().Enable();
+    std::fprintf(stderr,
+                 "  [vulkan] vkDestroySwapchainKHR still running after %lld "
+                 "ms; destroying old swapchains in the background from now "
+                 "on\n",
+                 static_cast<long long>(kInlineBudget.count()));
   }
 }
 
@@ -2784,13 +3126,7 @@ VKAPI_ATTR VkResult VKAPI_CALL vkAcquireNextImageKHR(
     AcquireWaitTrace().Record(acquire_start_ns);
   }
   const VkResult result = NormalizeSwapchainResult(host_result);
-  if (result == VK_ERROR_OUT_OF_DATE_KHR) {
-    const NoteSurfaceOutOfDateFn note_surface_out_of_date =
-        State().note_surface_out_of_date.load(std::memory_order_acquire);
-    if (note_surface_out_of_date != nullptr) {
-      note_surface_out_of_date();
-    }
-  }
+  NoteSwapchainResult(result, "vkAcquireNextImageKHR");
   observation.SetResult(result);
   return result;
 }
@@ -2810,13 +3146,7 @@ VKAPI_ATTR VkResult VKAPI_CALL vkAcquireNextImage2KHR(
   const VkResult host_result =
       host_acquire(device, acquire_info, image_index);
   const VkResult result = NormalizeSwapchainResult(host_result);
-  if (result == VK_ERROR_OUT_OF_DATE_KHR) {
-    const NoteSurfaceOutOfDateFn note_surface_out_of_date =
-        State().note_surface_out_of_date.load(std::memory_order_acquire);
-    if (note_surface_out_of_date != nullptr) {
-      note_surface_out_of_date();
-    }
-  }
+  NoteSwapchainResult(result, "vkAcquireNextImage2KHR");
   observation.SetResult(result);
   return result;
 }
@@ -3316,13 +3646,7 @@ vkQueuePresentKHR(VkQueue queue, const VkPresentInfoKHR* present_info) {
       queue, present_info, ObservedHostQueuePresent);
   scope.Arg("result", result);
   const VkResult normalized_result = NormalizeSwapchainResult(result);
-  if (normalized_result == VK_ERROR_OUT_OF_DATE_KHR) {
-    const NoteSurfaceOutOfDateFn note_surface_out_of_date =
-        state.note_surface_out_of_date.load(std::memory_order_acquire);
-    if (note_surface_out_of_date != nullptr) {
-      note_surface_out_of_date();
-    }
-  }
+  NoteSwapchainResult(normalized_result, "vkQueuePresentKHR");
   if (normalized_result == VK_SUCCESS && note_present != nullptr) {
     note_present();
   }

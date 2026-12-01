@@ -462,6 +462,33 @@ TEST_F(RobloxGameSessionNativeAdapterTest,
 }
 
 TEST_F(RobloxGameSessionNativeAdapterTest,
+       PlatformParamsReportTheHostDisplayAsADesktopScreen) {
+  ASSERT_EQ(setenv("MOCKTAIL_DISPLAY_SIZE_INTERNAL", "3440x1440", 1), 0);
+  RobloxGameSessionRuntime runtime(Environment(), Symbols(),
+                                   RobloxGameSurfaceJniConfig{});
+  ASSERT_TRUE(runtime
+                  .InitializeAndStart(Binding(), AuthenticatedPrincipal(),
+                                      NetworkRequest(), Surface())
+                  .ok());
+  const GameSessionUpdateResult update =
+      runtime.SurfaceChanged(Surface(33, 0x44, 1920, 1080));
+  unsetenv("MOCKTAIL_DISPLAY_SIZE_INTERNAL");
+
+  ASSERT_TRUE(update.ok()) << update.cause.message();
+  ASSERT_EQ(probe_.update_platform_params.size(), 1U);
+  JNIEnv* env = vm_->GetJNIEnv();
+  jobject params = probe_.update_platform_params[0];
+  jclass params_class = env->GetObjectClass(params);
+  EXPECT_EQ(env->GetIntField(
+                params, env->GetFieldID(params_class, "viewportWidthMm", "I")),
+            910);
+  EXPECT_EQ(env->GetIntField(params,
+                             env->GetFieldID(params_class, "viewportHeightMm",
+                                             "I")),
+            381);
+}
+
+TEST_F(RobloxGameSessionNativeAdapterTest,
        SurfaceDpiScaleOverridesStartupFallbackDuringRebind) {
   RobloxGameSurfaceJniConfig surface_config;
   surface_config.dpi_scale = 1.5f;
