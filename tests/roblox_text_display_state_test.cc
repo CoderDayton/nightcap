@@ -726,10 +726,11 @@ TEST(RobloxTextDisplayStateTest, AppliesUiPaddingInsideTextBounds) {
   RobloxTextSurfaceOverlay overlay;
   ASSERT_TRUE(overlay.Initialize({800, 600}).ok());
   RobloxTextDisplaySink sink = overlay.sink();
+  const std::string text = "hi";
   const auto render = [&](int32_t padding_left, int32_t padding_top,
                           int32_t padding_right, int32_t padding_bottom,
                           RobloxTextDisplayEvent event) {
-    RobloxTextDisplayUpdate update = Show(1, "hi", 2);
+    RobloxTextDisplayUpdate update = Show(1, text, 2);
     update.event = event;
     update.font_size = 18.0F;
     update.area_width = 240;
