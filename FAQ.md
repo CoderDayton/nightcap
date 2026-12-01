@@ -198,7 +198,8 @@ after Roblox added measures against running multiple clients.
 ## Can I play in VR?
 
 Yes, as an experiment. VR lives on Nightcap's `vr` branch and is not in the
-releases yet. It works on Roblox 2.742.1059 (build 3222), not yet on 2.746.
+releases yet. It works on Roblox 2.742.1059 (build 3222), 2.746.1266 (build
+20836), and 2.748.1527 (build 22294).
 Install the [build dependencies](README.md#building), then switch to that
 branch and build:
 
@@ -216,7 +217,5 @@ Start WiVRn or SteamVR/ALVR, connect your headset, then run:
 ./build/mocktail --vr
 ```
 
-That branch's
-[README](https://github.com/CoderDayton/nightcap/blob/vr/README.md#experimental-vr)
-and [docs/VR.md](https://github.com/CoderDayton/nightcap/blob/vr/docs/VR.md)
-have the details, including how to try it without a headset.
+The [README](README.md#experimental-vr) and [docs/VR.md](docs/VR.md) have the
+details, including how to try it without a headset.
