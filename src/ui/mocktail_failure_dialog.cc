@@ -250,6 +250,11 @@ GtkWidget* NewCommandBox(const char* command) {
   gtk_label_set_selectable(GTK_LABEL(label), TRUE);
   gtk_label_set_wrap(GTK_LABEL(label), TRUE);
   gtk_label_set_wrap_mode(GTK_LABEL(label), PANGO_WRAP_WORD_CHAR);
+  // A hyphen at a break would read as part of the command.
+  PangoAttrList* attributes = pango_attr_list_new();
+  pango_attr_list_insert(attributes, pango_attr_insert_hyphens_new(FALSE));
+  gtk_label_set_attributes(GTK_LABEL(label), attributes);
+  pango_attr_list_unref(attributes);
   gtk_label_set_xalign(GTK_LABEL(label), 0.0f);
   gtk_widget_set_hexpand(label, TRUE);
   gtk_widget_set_focusable(label, FALSE);
@@ -304,7 +309,8 @@ int ShowDialog(std::string_view requested_message,
     gtk_widget_add_css_class(details_label, "monospace");
     gtk_widget_add_css_class(details_label, "mocktail-failure-details");
     adw_alert_dialog_set_extra_child(alert, details_label);
-  } else if (command != nullptr && g_utf8_validate(command, -1, nullptr)) {
+  } else if (command != nullptr && *command != '\0' &&
+             g_utf8_validate(command, -1, nullptr)) {
     adw_alert_dialog_set_extra_child(alert, NewCommandBox(command));
   }
   if (!state.log_folder.empty() &&

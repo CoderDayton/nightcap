@@ -152,11 +152,14 @@ TEST(FailureDialogTest, OneShotPassesAUserFacingMessage) {
   ASSERT_TRUE(ShowWarningDialog(environment, "Mount it.", "Home folder"));
   ASSERT_TRUE(ShowWarningDialog(environment, "Update it.", "Update Nightcap",
                                 "yay -S nightcap-bin"));
+  ASSERT_TRUE(ShowWarningDialog(environment, "Rebuild it.", "Update Nightcap",
+                                {}, /*quits=*/true));
   EXPECT_EQ(ReadLines(helper.capture()),
             std::vector<std::string>(
                 {"--message:Already running.", "--warning:Sign in again.",
                  "--warning:Mount it.:Home folder",
-                 "--warning:Update it.:Update Nightcap:yay -S nightcap-bin"}));
+                 "--warning:Update it.:Update Nightcap:yay -S nightcap-bin",
+                 "--warning:Rebuild it.:Update Nightcap:"}));
 }
 
 TEST(FailureDialogTest, MonitorDismissesAfterSuccessfulShutdown) {

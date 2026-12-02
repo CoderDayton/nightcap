@@ -547,7 +547,7 @@ NightcapGate RequireNightcapThatCanJoin(
     body += "\n\nNightcap " + status.latest + " is out. ";
     body += status.command.empty() ? status.note : "Update it with:";
     (void)mocktail::runtime::ShowWarningDialog(environment, body, heading,
-                                               status.command);
+                                               status.command, /*quits=*/true);
     return NightcapGate::kExit;
   }
   const std::optional<bool> update = mocktail::runtime::AskYesNo(
@@ -589,7 +589,7 @@ NightcapGate RequireNightcapThatCanJoin(
   (void)mocktail::runtime::ShowWarningDialog(
       environment,
       "Nightcap " + status.latest + " is installed. Start Nightcap again to play.",
-      "Nightcap updated");
+      "Nightcap updated", {}, /*quits=*/true);
   return NightcapGate::kExit;
 }
 
@@ -1184,6 +1184,7 @@ int main(int argc, char* argv[]) {
       if (gate != NightcapGate::kPlay) {
         // The gate showed its own dialog.
         failure_dialog.MarkSuccessful();
+        if (gate == NightcapGate::kExit) support_bundle_guard.Disarm();
         return gate == NightcapGate::kFailed ? EXIT_FAILURE : EXIT_SUCCESS;
       }
     }
