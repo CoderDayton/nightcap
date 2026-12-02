@@ -102,8 +102,9 @@ the app menu back at the regular build.
 ## Distribution packages
 
 Each release also carries a DEB, an RPM for each supported Fedora release
-(`fc44`, `fc45`), and a pacman package, with a `.sha256` beside every file on
-the [releases page](https://github.com/CoderDayton/nightcap/releases/latest).
+(`fc44`, `fc45`), and a pacman package, with a signed `SHA256SUMS` covering
+every file, on the
+[releases page](https://github.com/CoderDayton/nightcap/releases/latest).
 Pick the RPM whose `fc` number matches your Fedora:
 
 ```bash

@@ -75,14 +75,11 @@ jobs:
           done
           uploads=()
           for asset in "${assets[@]}"; do
-            uploads+=("release/$asset" "release/$asset.sha256")
+            uploads+=("release/$asset")
           done
           (
             cd release
-            for asset in "${assets[@]}"; do
-              sha256sum "$asset" > "$asset.sha256"
-            done
-            for asset in "${assets[@]}"; do cat "$asset.sha256"; done > SHA256SUMS
+            sha256sum "${assets[@]}" > SHA256SUMS
           )
           uploads+=(release/SHA256SUMS)
           # Nightcap installs a release only when this signature checks out

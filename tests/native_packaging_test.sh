@@ -126,7 +126,7 @@ for expected in \
     'workflow_call:' \
     'workflow_dispatch:' \
     'for package in nightcap nightcap-bin' \
-    '${archive}.sha256' \
+    '/releases/download/${TAG}/SHA256SUMS' \
     'makepkg --printsrcinfo' \
     'secrets.AUR_SSH_PRIVATE_KEY' \
     'ssh://aur@aur.archlinux.org/' \

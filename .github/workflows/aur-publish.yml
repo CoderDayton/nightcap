@@ -45,11 +45,10 @@ jobs:
           [[ "$TAG" =~ ^v[0-9]+(\.[0-9]+)*$ ]]
           version="${TAG#v}"
           archive="nightcap-${version}-1-x86_64.pkg.tar.zst"
-          # nightcap-bin installs the pacman package from the release page, so
-          # its checksum is the one published beside that asset.
+          # nightcap-bin installs this exact release asset.
           checksum="$(curl -fsSL \
-            "https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}/${archive}.sha256" |
-            awk '{print $1}')"
+            "https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}/SHA256SUMS" |
+            awk -v f="$archive" '$2 == f || $2 == "*" f {print $1}')"
           [[ "$checksum" =~ ^[0-9a-f]{64}$ ]]
 
           sed -i "s/^pkgver=.*/pkgver=${version}/" \
