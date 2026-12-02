@@ -919,6 +919,10 @@ int main(int argc, char* argv[]) {
     if (!mocktail::compat::InstallCrashReporter()) {
       std::cerr << "  [crash] reporter unavailable\n";
     }
+    if (!mocktail::compat::IgnoreBrokenPipes()) {
+      std::cerr << "  [crash] cannot ignore SIGPIPE; a closed pipe will "
+                   "kill the process\n";
+    }
     mocktail::runtime::InstallCpuLimitDiagnostics();
     mocktail::runtime::LogProcessDiagnostics(
         mocktail::runtime::ProcessDiagnosticStage::kStartup);
