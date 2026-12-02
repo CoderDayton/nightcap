@@ -15,10 +15,13 @@ bool FailureDialogsEnabled(const Environment& environment);
 
 bool ShowFailureDialog(const Environment& environment,
                        std::string_view message);
-// The heading defaults to "Signed out".
+// The heading defaults to "Signed out". A `command` is shown under the
+// message with a button that copies it. The button says Close instead of
+// Continue when there is a command or Nightcap `quits` after the dialog.
 bool ShowWarningDialog(const Environment& environment,
                        std::string_view message,
-                       std::string_view heading = {});
+                       std::string_view heading = {},
+                       std::string_view command = {}, bool quits = false);
 std::optional<bool> AskYesNo(const Environment& environment,
                              std::string_view heading, std::string_view body,
                              std::string_view decline,

@@ -154,12 +154,14 @@ TEST(NativeUpdateConfigTest, ReadsOnlyTypedUpdaterSection) {
         "updates:\n"
         "  automatic: false\n"
         "  source: apk-pure\n"
-        "  launch_after_update: true\n");
+        "  launch_after_update: true\n"
+        "  nightcap: notify\n");
   const UpdateConfigResult result = LoadUpdateConfig(config);
   ASSERT_TRUE(result) << result.error;
   EXPECT_TRUE(result.file_loaded);
   EXPECT_FALSE(result.config.automatic);
   EXPECT_TRUE(result.config.launch_after_update);
+  EXPECT_EQ(result.config.nightcap, "notify");
   EXPECT_EQ(result.config.source, "apk-pure");
   EXPECT_TRUE(result.warnings.empty());
 }
@@ -184,6 +186,16 @@ TEST(NativeUpdateConfigTest, MissingFileUsesSafeDefaults) {
   EXPECT_FALSE(result.file_loaded);
   EXPECT_TRUE(result.config.automatic);
   EXPECT_EQ(result.config.source, "apk-pure");
+  EXPECT_EQ(result.config.nightcap, "auto");
+}
+
+TEST(NativeUpdateConfigTest, RejectsUnknownNightcapMode) {
+  TemporaryDirectory temporary;
+  const auto config = temporary.root() / "config.yaml";
+  Write(config, "version: 1\nupdates:\n  nightcap: always\n");
+  const UpdateConfigResult result = LoadUpdateConfig(config);
+  EXPECT_FALSE(result);
+  EXPECT_NE(result.error.find("updates.nightcap"), std::string::npos);
 }
 
 TEST(NativeUpdateConfigTest, RejectsUnsupportedSource) {
@@ -933,6 +945,30 @@ TEST_F(UpdateCoordinatorDownloadTest,
     EXPECT_EQ(ReadFile(paths.data_root / "current.json"), original);
   }
   EXPECT_FALSE(std::filesystem::is_empty(paths.data_root / "rejections"));
+  const auto state = ReadStateFile(paths.data_root / "update.json");
+  ASSERT_TRUE(state.contains("latest_rejected"));
+  EXPECT_EQ(state["latest_rejected"]["version_code"], 200);
+  EXPECT_EQ(state["latest_rejected"]["runtime_build_id"],
+            compat::ReadElfBuildId(paths.runtime_binary.string()).build_id);
+}
+
+TEST_F(UpdateCoordinatorDownloadTest, InstallingTheRejectedBuildClearsIt) {
+  paths.runtime_binary = std::filesystem::read_symlink("/proc/self/exe");
+  paths.runtime_launcher = temporary.root() / "canary.sh";
+  Write(paths.runtime_launcher, "#!/bin/sh\nexit 1\n");
+  ASSERT_EQ(chmod(paths.runtime_launcher.c_str(), 0700), 0);
+  UpdateRequest request;
+  request.startup_preflight = true;
+  ASSERT_TRUE(RunUpdate(paths, request, &provider));
+  ASSERT_TRUE(ReadStateFile(paths.data_root / "update.json")
+                  .contains("latest_rejected"));
+  std::filesystem::remove_all(paths.data_root / "rejections");
+  request.run_canary = false;
+  const auto result = RunUpdate(paths, request, &provider);
+  ASSERT_TRUE(result) << result.error;
+  EXPECT_TRUE(result.changed);
+  EXPECT_FALSE(ReadStateFile(paths.data_root / "update.json")
+                   .contains("latest_rejected"));
 }
 
 TEST_F(UpdateCoordinatorDownloadTest,

@@ -29,6 +29,7 @@ struct HttpTransferRequest {
   int maximum_attempts = 3;
   long retry_delay_ms = 2000;
   int maximum_redirects = 5;
+  std::string progress_label = "Roblox";
 };
 
 struct HttpBytesResult {

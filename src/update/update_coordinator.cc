@@ -1001,6 +1001,26 @@ UpdateResult RunUpdate(const UpdatePaths& paths, const UpdateRequest& request,
     std::filesystem::remove_all(workspace, filesystem_error);
   };
 
+  // Read at launch: a newer Roblox that this Nightcap build failed to run
+  // means Nightcap itself needs updating.
+  const auto note_rejected = [&](const Candidate& candidate) {
+    const compat::BuildIdResult runtime =
+        compat::ReadElfBuildId(paths.runtime_binary.string());
+    if (!runtime) return;
+    // An older fallback rejected later in the same pass must not hide it.
+    const auto previous = state.find("latest_rejected");
+    if (previous != state.end() && previous->is_object() &&
+        previous->value("runtime_build_id", nlohmann::json()) ==
+            runtime.build_id &&
+        StoredVersion(*previous).version_code > candidate.staged.version_code) {
+      return;
+    }
+    state["latest_rejected"] = {
+        {"payload_id", candidate.staged.payload_id},
+        {"version_name", candidate.staged.version_name},
+        {"version_code", candidate.staged.version_code},
+        {"runtime_build_id", runtime.build_id}};
+  };
   std::string blocked;
   std::size_t attempt = 0;
   // Includes a rejected payload: it stays staged so the next launch
@@ -1053,6 +1073,7 @@ UpdateResult RunUpdate(const UpdatePaths& paths, const UpdateRequest& request,
       return finish();
     }
     if (rejected) {
+      note_rejected(candidate);
       blocked = description + " already failed probation with this runtime";
       continue;
     }
@@ -1101,6 +1122,10 @@ UpdateResult RunUpdate(const UpdatePaths& paths, const UpdateRequest& request,
       candidate_rejected = !candidate_error.empty() && !retryable;
     }
     if (candidate_error.empty() && promoted) {
+      if (StoredVersion(state["latest_rejected"]).version_code <=
+          promoted.version_code) {
+        state.erase("latest_rejected");
+      }
       result.changed = !current || current.payload_id != promoted.payload_id;
       result.payload_id = promoted.payload_id;
       result.message =
@@ -1120,6 +1145,7 @@ UpdateResult RunUpdate(const UpdatePaths& paths, const UpdateRequest& request,
     if (candidate_rejected) {
       RecordRejection(paths, candidate, request.canary_graphics_backend,
                       candidate_error);
+      note_rejected(candidate);
     }
     blocked = description + " was rejected: " + candidate_error;
   }

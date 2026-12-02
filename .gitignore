@@ -142,6 +142,7 @@ desktop.ini
 .env.*
 !.env.example
 *.pem
+/.release-keys/
 cookies*.txt
 *credentials*
 *secret*

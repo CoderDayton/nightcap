@@ -165,6 +165,14 @@ UpdateConfigResult LoadUpdateConfig(const std::filesystem::path& path) {
         result.error = "updates.launch_after_update must be true or false";
         break;
       }
+    } else if (key == "nightcap") {
+      result.config.nightcap = Scalar(value);
+      if (result.config.nightcap != "auto" &&
+          result.config.nightcap != "notify" &&
+          result.config.nightcap != "off") {
+        result.error = "updates.nightcap must be auto, notify or off";
+        break;
+      }
     } else if (key == "source") {
       result.config.source = Scalar(value);
       // `apk-pure` predates the fallback chain and still selects it, so an

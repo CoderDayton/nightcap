@@ -221,6 +221,9 @@ for expected in \
     'needs: [build, flatpak]' \
     'Nightcap-x86_64.flatpak' \
     'gh release upload' \
+    'release/SHA256SUMS' \
+    'release/SHA256SUMS.sig' \
+    'openssl pkeyutl -sign' \
     'uses: ./.github/workflows/aur-publish.yml'; do
   grep -Fq -- "${expected}" "${RELEASE_WORKFLOW}" ||
     Fail "release workflow is missing: ${expected}"

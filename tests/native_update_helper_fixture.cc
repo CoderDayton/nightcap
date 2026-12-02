@@ -32,6 +32,22 @@ int IntegerEnvironment(const char* name, int fallback) {
 }  // namespace
 
 int main(int argc, char** argv) {
+  const char* order_capture = Environment("MOCKTAIL_TEST_UPDATE_ORDER_CAPTURE");
+  if (order_capture[0] != '\0' && argc > 1) {
+    std::ofstream(order_capture, std::ios::app) << argv[1] << '\n';
+  }
+  if (argc == 3 && std::string_view(argv[1]) == "nightcap") {
+    const char* nightcap_capture = Environment("MOCKTAIL_TEST_NIGHTCAP_CAPTURE");
+    if (nightcap_capture[0] != '\0') {
+      std::ofstream(nightcap_capture, std::ios::app) << argv[2] << '\n';
+    }
+    if (std::string_view(argv[2]) == "status") {
+      std::puts(Environment("MOCKTAIL_TEST_NIGHTCAP_STATUS"));
+    }
+    const char* diagnostics = Environment("MOCKTAIL_TEST_UPDATE_STDERR");
+    if (diagnostics[0] != '\0') std::fprintf(stderr, "%s\n", diagnostics);
+    return IntegerEnvironment("MOCKTAIL_TEST_UPDATE_EXIT", 0);
+  }
   if (argc != 3 || std::string_view(argv[1]) != "update" ||
       (std::string_view(argv[2]) != "--startup-preflight" &&
        std::string_view(argv[2]) != "--force-run-latest" &&

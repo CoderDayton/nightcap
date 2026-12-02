@@ -47,6 +47,45 @@ std::string QueryRobloxUpgradeAction(const std::string& version_name,
 using UpgradeActionQuery = std::function<std::string(
     const std::string& version_name, const std::atomic<bool>* cancel)>;
 
+// The installed Roblox version, e.g. "2.746.123"; empty when none is.
+std::string ActiveVersionName(const RuntimePaths& paths);
+
+struct NightcapUpdateNeed {
+  bool required = false;
+  std::string installed_roblox;
+  std::string newest_roblox;
+};
+
+// Required when this build rejected the newest Roblox and Roblox refuses the
+// installed one. Roblox is asked only when such a rejection is on record.
+NightcapUpdateNeed AssessNightcapUpdateNeed(const RuntimePaths& paths,
+                                            std::string_view runtime_build_id,
+                                            const UpgradeActionQuery& ask_roblox);
+
+struct NightcapUpdaterStatus {
+  std::string error;
+  std::string installed;
+  std::string installed_pending;
+  bool newer = false;
+  bool can_install = false;
+  std::string kind;
+  std::string latest;
+  std::string command;
+  std::string note;
+};
+
+// kCached asks GitHub only when the last answer is 6 hours old; kOffline
+// never asks; kForce always does.
+enum class NightcapCheck { kCached, kOffline, kForce };
+
+NightcapUpdaterStatus ReadNightcapUpdaterStatus(const Environment& environment,
+                                                const RuntimePaths& paths,
+                                                NightcapCheck check);
+
+// `mocktail_updater nightcap install` behind the update progress window.
+PayloadUpdatePreflightResult RunNightcapInstall(const Environment& environment,
+                                                const RuntimePaths& paths);
+
 class BackgroundPayloadUpdate final {
  public:
   ~BackgroundPayloadUpdate();

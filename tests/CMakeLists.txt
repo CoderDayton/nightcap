@@ -140,6 +140,19 @@ target_include_directories(android_log_observer_test PRIVATE
 )
 mocktail_apply_compile_options(android_log_observer_test)
 
+foreach(nightcap_test
+    nightcap_release_test
+    nightcap_install_method_test
+    nightcap_self_update_test)
+  add_executable(${nightcap_test} ${nightcap_test}.cc)
+  target_link_libraries(${nightcap_test} PRIVATE
+    Mocktail::Update
+    GTest::gtest_main
+  )
+  mocktail_apply_compile_options(${nightcap_test})
+  gtest_discover_tests(${nightcap_test})
+endforeach()
+
 add_executable(native_update_helper_fixture native_update_helper_fixture.cc)
 add_executable(native_progress_helper_fixture native_progress_helper_fixture.cc)
 mocktail_apply_compile_options(native_update_helper_fixture)
