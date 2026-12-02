@@ -9,6 +9,7 @@ namespace {
 
 using mocktail::graphics::HeldSwapchain;
 using mocktail::graphics::KeptSurface;
+using mocktail::graphics::SharedWindowSurface;
 using mocktail::graphics::SwapchainRetirement;
 using mocktail::graphics::SwapchainShape;
 
@@ -177,6 +178,46 @@ TEST(SurfaceLifetimeTest, ASurfaceWaitsForEverySwapchainOnIt) {
   EXPECT_TRUE(retirement.SurfaceDestroyed(kSurface, kInstance, nullptr));
   EXPECT_FALSE(retirement.SwapchainGone(kSurface));
   EXPECT_EQ(retirement.SwapchainGone(kSurface).surface, kSurface);
+}
+
+// NVIDIA's Wayland driver crashes on present once a second VkSurfaceKHR exists
+// for the window, so every game surface is the one host surface.
+TEST(SharedWindowSurfaceTest, EveryCreateGetsTheFirstSurfaceBack) {
+  SharedWindowSurface shared;
+  EXPECT_EQ(shared.Acquire(kInstance, nullptr), VK_NULL_HANDLE);
+  shared.Store(kInstance, kSurface, nullptr);
+  EXPECT_EQ(shared.Acquire(kInstance, nullptr), kSurface);
+  EXPECT_EQ(shared.Acquire(kInstance, nullptr), kSurface);
+}
+
+TEST(SharedWindowSurfaceTest, TheGamesDestroyKeepsIt) {
+  SharedWindowSurface shared;
+  shared.Store(kInstance, kSurface, nullptr);
+  EXPECT_TRUE(shared.Holds(kSurface));
+  EXPECT_FALSE(shared.Holds(kOtherSurface));
+  EXPECT_EQ(shared.Acquire(kInstance, nullptr), kSurface);
+}
+
+TEST(SharedWindowSurfaceTest, ItGoesWithItsInstance) {
+  SharedWindowSurface shared;
+  shared.Store(kInstance, kSurface, nullptr);
+  EXPECT_EQ(shared.Release(Fake<VkInstance>(0x41)), VK_NULL_HANDLE);
+  EXPECT_EQ(shared.Release(kInstance), kSurface);
+  EXPECT_FALSE(shared.Holds(kSurface));
+  EXPECT_EQ(shared.Acquire(kInstance, nullptr), VK_NULL_HANDLE);
+}
+
+TEST(SharedWindowSurfaceTest, OnlyOneInstanceAndNoCustomAllocator) {
+  SharedWindowSurface shared;
+  VkAllocationCallbacks callbacks{};
+  shared.Store(kInstance, kSurface, &callbacks);
+  EXPECT_EQ(shared.Acquire(kInstance, nullptr), VK_NULL_HANDLE);
+
+  shared.Store(kInstance, kSurface, nullptr);
+  shared.Store(Fake<VkInstance>(0x41), kOtherSurface, nullptr);
+  EXPECT_EQ(shared.Acquire(Fake<VkInstance>(0x41), nullptr), VK_NULL_HANDLE);
+  EXPECT_EQ(shared.Acquire(kInstance, &callbacks), VK_NULL_HANDLE);
+  EXPECT_EQ(shared.Acquire(kInstance, nullptr), kSurface);
 }
 
 TEST(SwapchainShapeTest, ChainedOrSharedCreatesAreNeverReused) {

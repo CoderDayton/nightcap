@@ -56,6 +56,25 @@ struct KeptSurface {
   explicit operator bool() const { return surface != VK_NULL_HANDLE; }
 };
 
+// The one host surface for the SDL window. NVIDIA's Wayland driver crashes on
+// present once a second VkSurfaceKHR exists for the window, which Roblox makes
+// on every game join, so later creates get this one back and the game's
+// destroys keep it until its instance goes.
+class SharedWindowSurface final {
+ public:
+  VkSurfaceKHR Acquire(VkInstance instance,
+                       const VkAllocationCallbacks* allocator);
+  void Store(VkInstance instance, VkSurfaceKHR surface,
+             const VkAllocationCallbacks* allocator);
+  bool Holds(VkSurfaceKHR surface);
+  VkSurfaceKHR Release(VkInstance instance);
+
+ private:
+  std::mutex mutex_;
+  VkInstance instance_ = VK_NULL_HANDLE;
+  VkSurfaceKHR surface_ = VK_NULL_HANDLE;
+};
+
 // Keeps the driver from destroying and creating swapchains Roblox rebuilds
 // unchanged. NVIDIA on X11 with PRIME blocks ~22 s in each swapchain destroy or
 // retiring create. Roblox rebuilds an identical swapchain on every view change
