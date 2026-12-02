@@ -13,8 +13,28 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # Catches a mistagged release before anything is built or signed. It runs from
+  # the tagged commit, so it is no defense against a malicious tag; the "Release
+  # tags" ruleset, which lets only admins create v* tags, is.
+  gate:
+    name: Check release tag
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Check out source
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Check tag against VERSION and main
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        run: scripts/check_release_tag.sh "$GITHUB_REF_NAME" origin/main
+
   build:
     name: Build
+    needs: [gate]
     uses: ./.github/workflows/build-packages.yml
     with:
       channel: release
@@ -23,6 +43,7 @@ jobs:
   flatpak:
     name: Flatpak
     if: startsWith(github.ref, 'refs/tags/v')
+    needs: [gate]
     uses: ./.github/workflows/flatpak.yml
     permissions:
       contents: read
