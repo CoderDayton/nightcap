@@ -319,6 +319,7 @@ TEST_F(NightcapSelfUpdateTest, UnsignedReleaseIsRefused) {
   ASSERT_TRUE(status) << error;
   EXPECT_TRUE(status->newer);
   EXPECT_FALSE(status->can_install);
+  EXPECT_NE(status->note.find("not signed"), std::string::npos) << status->note;
 }
 
 TEST_F(NightcapSelfUpdateTest, AnotherCopysUpdateDoesNotStandInForThisOne) {

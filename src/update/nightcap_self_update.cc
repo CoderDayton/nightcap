@@ -427,7 +427,9 @@ std::optional<NightcapStatus> CheckNightcapRelease(
     status.can_install = asset && listed(*asset) && listed(kSumsAsset) &&
                          listed(kSumsSignatureAsset);
     if (!status.can_install) {
-      status.note = "Nightcap " + *status.latest + " has no download for this install.";
+      status.note = asset && listed(*asset)
+                        ? "It is not signed, so it cannot be installed."
+                        : "It has no download for this install.";
     }
   }
   return status;
