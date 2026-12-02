@@ -23,6 +23,7 @@
 #include "mocktail/platform/sdl_window_icon_data.h"
 #include "runtime/custom_font.h"
 #include "runtime/environment.h"
+#include "runtime/payload_update_preflight.h"
 #include "runtime/fleasion.h"
 #include "runtime/session_log.h"
 #include "runtime/roblox_cache.h"
@@ -165,6 +166,9 @@ struct SettingsWindow {
   std::filesystem::path roblox_data_lock;
   Row* cache = nullptr;
   GtkWidget* cache_button = nullptr;
+  Row* nightcap = nullptr;
+  GtkWidget* nightcap_button = nullptr;
+  bool nightcap_can_install = false;
   std::filesystem::path asset_overlay_dir;
   std::filesystem::path textures_dir;
   std::filesystem::path sky_library;
@@ -751,6 +755,7 @@ void RefreshRow(Row* row, bool keep_edit) {
     case SettingKind::kEditor:
     case SettingKind::kFolder:
     case SettingKind::kCache:
+    case SettingKind::kNightcapRelease:
       break;
   }
 }
@@ -2294,6 +2299,108 @@ void StartCacheJob(SettingsWindow* window, bool clear) {
   g_object_unref(task);
 }
 
+struct NightcapJob {
+  enum Action { kShow, kCheck, kInstall };
+  Action action = kShow;
+  // updates.nightcap: "off" keeps the window from asking GitHub by itself.
+  std::string mode;
+  mocktail::runtime::NightcapUpdaterStatus status;
+  std::string install_error;
+};
+
+void RunNightcapJob(GTask* task, gpointer, gpointer task_data, GCancellable*) {
+  auto* job = static_cast<NightcapJob*>(task_data);
+  const mocktail::runtime::ProcessEnvironment environment;
+  const auto paths = mocktail::runtime::RuntimePaths::FromEnvironment(environment);
+  using mocktail::runtime::NightcapCheck;
+  NightcapCheck check = job->mode == "off" ? NightcapCheck::kOffline
+                                           : NightcapCheck::kCached;
+  if (job->action == NightcapJob::kCheck) check = NightcapCheck::kForce;
+  if (job->action == NightcapJob::kInstall) {
+    const auto installed = mocktail::runtime::RunNightcapInstall(environment, paths);
+    if (!installed) {
+      job->install_error =
+          installed.details.empty() ? installed.error : installed.details;
+    }
+    check = NightcapCheck::kOffline;
+  }
+  job->status = mocktail::runtime::ReadNightcapUpdaterStatus(environment, paths, check);
+  g_task_return_boolean(task, TRUE);
+}
+
+std::string NightcapSubtitle(const mocktail::runtime::NightcapUpdaterStatus& status) {
+  const std::string self = "Nightcap " + status.installed + ".";
+  if (!status.error.empty()) return "Can't check for updates: " + status.error;
+  if (!status.installed_pending.empty()) {
+    return self + " " + status.installed_pending +
+           " is installed; restart Nightcap to use it.";
+  }
+  if (status.newer) {
+    std::string text = self + " " + status.latest + " is out.";
+    if (status.can_install) return text;
+    if (!status.command.empty()) return text + " Update it with " + status.command + ".";
+    return status.note.empty() ? text : text + " " + status.note;
+  }
+  if (!status.latest.empty()) return self + " This is the newest release.";
+  return self;
+}
+
+void StartNightcapJob(SettingsWindow* window, NightcapJob::Action action);
+
+void OnNightcapJobDone(GObject*, GAsyncResult* result, gpointer user_data) {
+  auto* window = static_cast<SettingsWindow*>(user_data);
+  GTask* task = G_TASK(result);
+  const auto* job = static_cast<const NightcapJob*>(g_task_get_task_data(task));
+  (void)g_task_propagate_boolean(task, nullptr);
+  if (job->action == NightcapJob::kInstall) {
+    g_application_release(g_application_get_default());
+  }
+  if (window->closed) return;
+  const auto& status = job->status;
+  window->nightcap_can_install =
+      status.error.empty() && status.newer && status.can_install &&
+      status.installed_pending.empty();
+  gtk_button_set_label(GTK_BUTTON(window->nightcap_button),
+                       window->nightcap_can_install ? "Update" : "Check");
+  if (window->nightcap_can_install) {
+    gtk_widget_add_css_class(window->nightcap_button, "suggested-action");
+  } else {
+    gtk_widget_remove_css_class(window->nightcap_button, "suggested-action");
+  }
+  gtk_widget_set_sensitive(window->nightcap_button, TRUE);
+  adw_action_row_set_subtitle(ADW_ACTION_ROW(window->nightcap->widget),
+                              NightcapSubtitle(status).c_str());
+  if (!job->install_error.empty()) {
+    ShowError(window, "Nightcap could not update itself: " + job->install_error);
+  } else if (job->action == NightcapJob::kInstall) {
+    AdwToast* toast = adw_toast_new("Nightcap is updated. Restart Nightcap to use it.");
+    adw_toast_set_use_markup(toast, FALSE);
+    adw_toast_overlay_add_toast(window->toasts, toast);
+  }
+}
+
+void StartNightcapJob(SettingsWindow* window, NightcapJob::Action action) {
+  gtk_widget_set_sensitive(window->nightcap_button, FALSE);
+  if (action == NightcapJob::kInstall) {
+    g_application_hold(g_application_get_default());
+  }
+  auto* job = new NightcapJob;
+  job->action = action;
+  job->mode = window->document.Value("updates.nightcap");
+  GTask* task = g_task_new(nullptr, nullptr, OnNightcapJobDone, window);
+  g_task_set_task_data(task, job, [](gpointer data) {
+    delete static_cast<NightcapJob*>(data);
+  });
+  g_task_run_in_thread(task, RunNightcapJob);
+  g_object_unref(task);
+}
+
+void OnNightcapButtonClicked(GtkButton*, gpointer user_data) {
+  auto* window = static_cast<SettingsWindow*>(user_data);
+  StartNightcapJob(window, window->nightcap_can_install ? NightcapJob::kInstall
+                                                        : NightcapJob::kCheck);
+}
+
 void OnClearCacheResponse(AdwAlertDialog*, const char* response,
                           gpointer user_data) {
   if (g_strcmp0(response, "clear") == 0) {
@@ -2584,6 +2691,16 @@ void AddRow(SettingsWindow* window, GtkWidget* container,
       adw_action_row_add_suffix(ADW_ACTION_ROW(row.widget), choose);
       break;
     }
+    case SettingKind::kNightcapRelease:
+      row.widget = adw_action_row_new();
+      window->nightcap = &row;
+      window->nightcap_button = gtk_button_new_with_label("Check");
+      gtk_widget_set_valign(window->nightcap_button, GTK_ALIGN_CENTER);
+      adw_action_row_add_suffix(ADW_ACTION_ROW(row.widget),
+                                window->nightcap_button);
+      g_signal_connect(window->nightcap_button, "clicked",
+                       G_CALLBACK(OnNightcapButtonClicked), window);
+      break;
     case SettingKind::kCache:
       row.widget = adw_action_row_new();
       window->cache = &row;
@@ -2598,6 +2715,7 @@ void AddRow(SettingsWindow* window, GtkWidget* container,
   if (row.reset == nullptr && setting.kind != SettingKind::kEditor &&
       setting.kind != SettingKind::kFolder &&
       setting.kind != SettingKind::kCache &&
+      setting.kind != SettingKind::kNightcapRelease &&
       setting.kind != SettingKind::kSky &&
       setting.kind != SettingKind::kFont &&
       setting.kind != SettingKind::kCursor &&
@@ -2612,6 +2730,9 @@ void AddRow(SettingsWindow* window, GtkWidget* container,
   }
   SetRowText(row.widget, setting.title, setting.subtitle);
   if (setting.kind == SettingKind::kCache) StartCacheJob(window, false);
+  if (setting.kind == SettingKind::kNightcapRelease) {
+    StartNightcapJob(window, NightcapJob::kShow);
+  }
   AddToContainer(container, row.widget);
   if (row.custom != nullptr) {
     AddToContainer(container, row.custom);

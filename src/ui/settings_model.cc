@@ -1140,6 +1140,25 @@ const std::vector<SettingsPage>& SettingsPages() {
                  },
                  "apk-pure",
                  {}},
+                {"updates.nightcap",
+                 "Nightcap updates",
+                 "Automatic installs a new AppImage by itself; other installs "
+                 "update from the row below. Off never checks GitHub.",
+                 SettingKind::kChoice,
+                 {
+                     {"auto", "Automatic"},
+                     {"notify", "Tell me"},
+                     {"off", "Off"},
+                 },
+                 "auto",
+                 {}},
+                {"nightcap_release",
+                 "Nightcap version",
+                 "",
+                 SettingKind::kNightcapRelease,
+                 {},
+                 "",
+                 {}},
                 {"updates.launch_after_update",
                  "Start Nightcap after a scripted update",
                  "Used by scripts/auto_update_roblox.sh.",
@@ -1560,6 +1579,7 @@ bool SettingsDocument::IsChanged(const Setting& setting) const {
     case SettingKind::kEditor:
     case SettingKind::kFolder:
     case SettingKind::kCache:
+    case SettingKind::kNightcapRelease:
     case SettingKind::kSky:
     case SettingKind::kFont:
     case SettingKind::kCursor:

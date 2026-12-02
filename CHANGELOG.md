@@ -5,6 +5,16 @@ Release notes on GitHub are taken from the matching section here.
 
 ## [Unreleased]
 
+### Added
+
+- Nightcap updates itself. It checks GitHub at most every 6 hours, and the AppImage installs a new
+  release in the background; the deb and Fedora rpm install it through pkexec. Settings has a Nightcap
+  version row with Check and Update, and `updates.nightcap` (`auto`, `notify` or `off`) picks how much
+  it does. Flatpak, Arch and Nix installs show their own update command instead.
+- When Roblox stops letting the installed version join and the newest one fails its test launch with
+  this Nightcap, Nightcap asks to update itself before starting, then restarts on the new release.
+  Releases are checked against a signed `SHA256SUMS` before anything is installed.
+
 ### Fixed
 
 - With Vulkan on NVIDIA under Wayland, joining a game no longer crashes when the window changes size

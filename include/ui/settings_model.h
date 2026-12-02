@@ -37,6 +37,8 @@ enum class SettingKind {
   // textures_folder.
   kFolder,
   kCache,
+  // This Nightcap's version and the newest release, with Check or Update.
+  kNightcapRelease,
   // Installs a sky pack into the asset overlay, or removes it.
   kSky,
   // Picks the font that replaces Roblox's, or goes back to Roblox's.

@@ -212,6 +212,9 @@ add_library(mocktail_update STATIC
   src/update/file_lock.cc
   src/update/http_download.cc
   src/update/host_abi_deriver.cc
+  src/update/nightcap_install_method.cc
+  src/update/nightcap_release.cc
+  src/update/nightcap_self_update.cc
   src/update/payload_integrity.cc
   src/update/payload_store.cc
   src/update/pinned_apk_provider.cc
@@ -236,9 +239,27 @@ target_link_libraries(mocktail_update PUBLIC
 )
 mocktail_apply_compile_options(mocktail_update)
 
+set(MOCKTAIL_RELEASE_KEY
+  "${PROJECT_SOURCE_DIR}/packaging/release/nightcap-release.pub" CACHE FILEPATH
+  "Ed25519 public key (PEM) that signs each release's SHA256SUMS; without it Nightcap cannot update itself")
+set(_nightcap_release_key "")
+if(EXISTS "${MOCKTAIL_RELEASE_KEY}")
+  file(READ "${MOCKTAIL_RELEASE_KEY}" _nightcap_release_key)
+  set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+    "${MOCKTAIL_RELEASE_KEY}")
+else()
+  message(STATUS "Nightcap: no release key at ${MOCKTAIL_RELEASE_KEY}; Nightcap updates are off in this build")
+endif()
+file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/generated/nightcap_release_key.h"
+  CONTENT "#pragma once\ninline constexpr char kNightcapReleasePublicKey[] = R\"key(@_nightcap_release_key@)key\";\n"
+  @ONLY)
+
 add_executable(mocktail_updater src/update/main.cc)
 target_link_libraries(mocktail_updater PRIVATE Mocktail::Update)
+target_include_directories(mocktail_updater PRIVATE
+  "${CMAKE_CURRENT_BINARY_DIR}/generated")
 target_compile_definitions(mocktail_updater PRIVATE
+  "MOCKTAIL_PROJECT_VERSION=\"${PROJECT_VERSION}\""
   "MOCKTAIL_DEFAULT_COMPATIBILITY_MANIFEST=\"${MOCKTAIL_DEFAULT_COMPATIBILITY_MANIFEST}\""
   "MOCKTAIL_DEFAULT_SIGNING_TRUST_MANIFEST=\"${MOCKTAIL_DEFAULT_SIGNING_TRUST_MANIFEST}\""
   "MOCKTAIL_DEFAULT_DOWNLOAD_SOURCES_MANIFEST=\"${MOCKTAIL_DEFAULT_DOWNLOAD_SOURCES_MANIFEST}\""

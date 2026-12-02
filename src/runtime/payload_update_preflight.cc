@@ -405,6 +405,21 @@ std::string Sentence(std::string text) {
   return text;
 }
 
+struct UpdaterRun {
+  std::string error;
+  std::string details;
+  // It ran and exited unsuccessfully, as opposed to never running.
+  bool failed = false;
+};
+
+// Runs `helper <command>`, relaying its stderr and keeping its last failure;
+// `output`, when given, receives its stdout.
+UpdaterRun RunUpdater(const Environment& environment, const RuntimePaths& paths,
+                      const std::filesystem::path& helper,
+                      const std::vector<std::string>& command,
+                      bool show_progress, std::string_view name,
+                      std::string* output);
+
 }  // namespace
 
 std::string DescribeUpdateFailure(std::string_view details) {
@@ -445,14 +460,50 @@ PayloadUpdatePreflightResult RunPayloadUpdatePreflight(
   }
 
   result.attempted = true;
-  std::string helper_string = helper.string();
-  char update[] = "update";
-  char startup_preflight[] = "--startup-preflight";
-  char force_latest[] = "--force-run-latest";
-  char* arguments[] = {helper_string.data(), update,
-                       force_run_latest ? force_latest : startup_preflight,
-                       nullptr};
-  UpdateProgressMonitor progress = UpdateProgressMonitor::Start(environment);
+  const UpdaterRun run = RunUpdater(
+      environment, paths, helper,
+      {"update", force_run_latest ? "--force-run-latest" : "--startup-preflight"},
+      true, "Roblox update preflight", nullptr);
+  result.error = run.error;
+  result.details = run.details;
+  if (run.failed) {
+    result.error = force_run_latest ? "forced latest Roblox run failed"
+                                     : "Roblox update preflight failed";
+  }
+  return result;
+}
+
+namespace {
+
+UpdaterRun RunUpdater(const Environment& environment, const RuntimePaths& paths,
+                      const std::filesystem::path& helper,
+                      const std::vector<std::string>& command,
+                      bool show_progress, std::string_view name,
+                      std::string* output) {
+  UpdaterRun result;
+  std::vector<std::string> argument_storage = {helper.string()};
+  argument_storage.insert(argument_storage.end(), command.begin(),
+                          command.end());
+  std::vector<char*> arguments;
+  for (std::string& argument : argument_storage) {
+    arguments.push_back(argument.data());
+  }
+  arguments.push_back(nullptr);
+  UpdateProgressMonitor progress = show_progress
+                                       ? UpdateProgressMonitor::Start(environment)
+                                       : UpdateProgressMonitor();
+  int output_pipe[2] = {-1, -1};
+  if (output != nullptr && pipe2(output_pipe, O_CLOEXEC) != 0) {
+    result.error = "cannot capture the " + std::string(name) +
+                   " output: " + std::strerror(errno);
+    return result;
+  }
+  const auto close_output = [&output_pipe] {
+    for (int& descriptor : output_pipe) {
+      if (descriptor >= 0) close(descriptor);
+      descriptor = -1;
+    }
+  };
   std::vector<std::string> child_environment =
       ChildEnvironment(paths, progress.socket());
   std::vector<char*> child_environment_pointers;
@@ -478,23 +529,35 @@ PayloadUpdatePreflightResult RunPayloadUpdatePreflight(
     action_status = posix_spawn_file_actions_adddup2(
         &actions, stderr_relay.write_descriptor(), STDERR_FILENO);
   }
+  if (action_status == 0 && output_pipe[1] >= 0) {
+    if (!actions_initialized) {
+      action_status = posix_spawn_file_actions_init(&actions);
+      actions_initialized = action_status == 0;
+    }
+    if (action_status == 0) {
+      action_status = posix_spawn_file_actions_adddup2(&actions, output_pipe[1],
+                                                       STDOUT_FILENO);
+    }
+  }
   if (action_status != 0) {
     if (actions_initialized) {
       posix_spawn_file_actions_destroy(&actions);
     }
-    result.error = "cannot prepare Roblox update progress channel: " +
-                   std::string(std::strerror(action_status));
+    close_output();
+    result.error = "cannot prepare the " + std::string(name) +
+                   " channels: " + std::string(std::strerror(action_status));
     return result;
   }
   pid_t child = -1;
   const int spawn_status = posix_spawn(
       &child, helper.c_str(), actions_initialized ? &actions : nullptr, nullptr,
-      arguments, child_environment_pointers.data());
+      arguments.data(), child_environment_pointers.data());
   if (actions_initialized) {
     posix_spawn_file_actions_destroy(&actions);
   }
   if (spawn_status != 0) {
-    result.error = "cannot start Roblox update preflight: " +
+    close_output();
+    result.error = "cannot start " + std::string(name) + ": " +
                    std::string(std::strerror(spawn_status));
     return result;
   }
@@ -502,19 +565,32 @@ PayloadUpdatePreflightResult RunPayloadUpdatePreflight(
   // The child owns the write end now; the relay must observe end-of-file.
   stderr_relay.CloseWrite();
   stderr_relay.Drain();
+  // Read after stderr: the output is one short line, far below a pipe buffer.
+  if (output_pipe[1] >= 0) {
+    close(output_pipe[1]);
+    output_pipe[1] = -1;
+    std::array<char, 4096> buffer{};
+    for (;;) {
+      const ssize_t received = read(output_pipe[0], buffer.data(), buffer.size());
+      if (received < 0 && errno == EINTR) continue;
+      if (received <= 0 || output->size() > 65536) break;
+      output->append(buffer.data(), static_cast<std::size_t>(received));
+    }
+  }
+  close_output();
 
   int child_status = 0;
   while (waitpid(child, &child_status, 0) < 0) {
     if (errno == EINTR) {
       continue;
     }
-    result.error = "cannot wait for Roblox update preflight: " +
+    result.error = "cannot wait for " + std::string(name) + ": " +
                    std::string(std::strerror(errno));
     return result;
   }
   if (!WIFEXITED(child_status) || WEXITSTATUS(child_status) != 0) {
-    result.error = force_run_latest ? "forced latest Roblox run failed"
-                                     : "Roblox update preflight failed";
+    result.failed = true;
+    result.error = std::string(name) + " failed";
     result.details = stderr_relay.failure();
     if (WIFSIGNALED(child_status)) {
       const int signal_number = WTERMSIG(child_status);
@@ -533,6 +609,8 @@ PayloadUpdatePreflightResult RunPayloadUpdatePreflight(
   }
   return result;
 }
+
+}  // namespace
 
 std::string ReadRobloxUpgradeAction(const nlohmann::json& reply) {
   if (!reply.is_object()) return {};
@@ -569,6 +647,102 @@ std::string ActiveVersionName(const RuntimePaths& paths) {
 }
 
 }  // namespace
+
+NightcapUpdateNeed AssessNightcapUpdateNeed(const RuntimePaths& paths,
+                                            std::string_view runtime_build_id,
+                                            const UpgradeActionQuery& ask_roblox) {
+  NightcapUpdateNeed need;
+  std::ifstream state_input(paths.data_root() / "update.json");
+  const auto state = nlohmann::json::parse(state_input, nullptr, false);
+  std::ifstream active_input(paths.active_payload_manifest());
+  const auto active = nlohmann::json::parse(active_input, nullptr, false);
+  if (!state.is_object() || !active.is_object() || runtime_build_id.empty() ||
+      !ask_roblox) {
+    return need;
+  }
+  const auto rejected = state.find("latest_rejected");
+  if (rejected == state.end() || !rejected->is_object()) return need;
+  const auto text = [](const nlohmann::json& object, const char* key) {
+    const auto it = object.find(key);
+    return it != object.end() && it->is_string() ? it->get<std::string>()
+                                                 : std::string();
+  };
+  const auto code = [](const nlohmann::json& object) {
+    const auto it = object.find("version_code");
+    return it != object.end() && it->is_number_unsigned()
+               ? it->get<std::uint64_t>()
+               : std::uint64_t{0};
+  };
+  need.installed_roblox = text(active, "version_name");
+  need.newest_roblox = text(*rejected, "version_name");
+  if (text(*rejected, "runtime_build_id") != runtime_build_id ||
+      code(*rejected) <= code(active) || need.installed_roblox.empty()) {
+    return need;
+  }
+  need.required = ask_roblox(need.installed_roblox, nullptr) == "Required";
+  return need;
+}
+
+NightcapUpdaterStatus ReadNightcapUpdaterStatus(const Environment& environment,
+                                                const RuntimePaths& paths,
+                                                NightcapCheck check) {
+  NightcapUpdaterStatus status;
+  const std::filesystem::path helper = UpdateHelper(environment);
+  if (helper.empty()) {
+    status.error = "cannot locate the Mocktail update helper";
+    return status;
+  }
+  std::vector<std::string> command = {"nightcap", "status"};
+  if (check == NightcapCheck::kOffline) command.emplace_back("--offline");
+  if (check == NightcapCheck::kForce) command.emplace_back("--force");
+  std::string output;
+  const UpdaterRun run = RunUpdater(environment, paths, helper, command, false,
+                                    "Nightcap update check", &output);
+  if (!run.error.empty()) {
+    status.error = run.details.empty() ? run.error : run.details;
+    return status;
+  }
+  const auto json = nlohmann::json::parse(output, nullptr, false);
+  if (!json.is_object()) {
+    status.error = "the Nightcap update check gave no answer";
+    return status;
+  }
+  const auto text = [&json](const char* key) {
+    const auto it = json.find(key);
+    return it != json.end() && it->is_string() ? it->get<std::string>()
+                                               : std::string();
+  };
+  const auto flag = [&json](const char* key) {
+    const auto it = json.find(key);
+    return it != json.end() && it->is_boolean() && it->get<bool>();
+  };
+  status.installed = text("installed");
+  status.installed_pending = text("installed_pending");
+  status.newer = flag("newer");
+  status.can_install = flag("can_install");
+  status.kind = text("kind");
+  status.latest = text("latest");
+  status.command = text("command");
+  status.note = text("note");
+  return status;
+}
+
+PayloadUpdatePreflightResult RunNightcapInstall(const Environment& environment,
+                                                const RuntimePaths& paths) {
+  PayloadUpdatePreflightResult result;
+  const std::filesystem::path helper = UpdateHelper(environment);
+  if (helper.empty()) {
+    result.error = "cannot locate the Mocktail update helper";
+    return result;
+  }
+  result.attempted = true;
+  const UpdaterRun run = RunUpdater(environment, paths, helper,
+                                    {"nightcap", "install"}, true,
+                                    "Nightcap update", nullptr);
+  result.error = run.error;
+  result.details = run.details;
+  return result;
+}
 
 BackgroundPayloadUpdate::~BackgroundPayloadUpdate() { Stop(); }
 
@@ -628,10 +802,12 @@ void BackgroundPayloadUpdate::Start(const Environment& environment,
                       kIoprioLowestBestEffort);
         // Past most game joins, so a release found then is ready next launch.
         auto delay = std::min(interval, kFirstBackgroundUpdateDelay);
+        bool roblox_urgent = false;
         if (!version_name.empty()) {
           const std::string action = ask_roblox(version_name, &cancel_);
           if (action == "Required" || action == "Recommended") {
             delay = std::chrono::milliseconds(0);
+            roblox_urgent = true;
             std::fprintf(stderr,
                          "  [update] Roblox marks %s as %s; checking for an "
                          "update now\n",
@@ -648,13 +824,34 @@ void BackgroundPayloadUpdate::Start(const Environment& environment,
                                  .count()));
           }
         }
+        char nightcap[] = "nightcap";
+        char automatic[] = "auto";
+        char* nightcap_arguments[] = {executable.data(), nightcap, automatic,
+                                      nullptr};
+        bool nightcap_checked = false;
+        bool roblox_checked = false;
         std::unique_lock<std::mutex> lock(mutex_);
         while (!wake_.wait_for(lock, delay, [this] { return stopped_; })) {
           delay = interval;
+          // Nightcap's own release, once per launch, next to the first
+          // Roblox check: after it when Roblox needs an update, so that
+          // download is not held up, and before it otherwise.
+          char** run = arguments;
+          const char* what = "background check";
+          if (!nightcap_checked && roblox_urgent) {
+            roblox_urgent = false;
+            delay = std::chrono::milliseconds(0);
+          } else if (!nightcap_checked) {
+            nightcap_checked = true;
+            run = nightcap_arguments;
+            what = "Nightcap check";
+            if (!roblox_checked) delay = std::chrono::milliseconds(0);
+          }
+          if (run == arguments) roblox_checked = true;
           pid_t process = -1;
           const int status = posix_spawn(
               &process, executable.c_str(), nullptr,
-              attributes_ready ? &attributes : nullptr, arguments,
+              attributes_ready ? &attributes : nullptr, run,
               environment_pointers.data());
           if (status != 0) continue;
           child_ = process;
@@ -675,9 +872,9 @@ void BackgroundPayloadUpdate::Start(const Environment& environment,
                                       usage.ru_stime.tv_usec) /
                       1e6;
               std::fprintf(stderr,
-                           "  [update] background check took %.1f s, %.1f s "
+                           "  [update] %s took %.1f s, %.1f s "
                            "CPU, peak %ld MiB, status %d\n",
-                           seconds, cpu, usage.ru_maxrss / 1024,
+                           what, seconds, cpu, usage.ru_maxrss / 1024,
                            WIFEXITED(child_status) ? WEXITSTATUS(child_status)
                                                    : -1);
               child_ = -1;

@@ -197,7 +197,8 @@ TEST_F(SettingsModelTest, EveryConfigKeyHasARow) {
            "integrations.discord_rpc.images.large_text",
            "integrations.discord_rpc.images.small",
            "integrations.discord_rpc.images.small_text", "updates.automatic",
-           "updates.source", "updates.launch_after_update"}) {
+           "updates.source", "updates.launch_after_update",
+           "updates.nightcap"}) {
     keys.emplace_back(key, key);
   }
   for (const auto& [key, row] : keys) {
@@ -271,6 +272,22 @@ TEST_F(SettingsModelTest, CursorsAreGreyedOutWhileTheSystemCursorIsOn) {
   ASSERT_TRUE(document.Set("input.system_cursor", "true", &error)) << error;
   EXPECT_FALSE(document.IsActive("cursor"));
   EXPECT_TRUE(document.IsActive("font"));
+}
+
+TEST_F(SettingsModelTest, NightcapsOwnReleaseSitsUnderItsUpdateSetting) {
+  const Setting& release = Find("nightcap_release");
+  EXPECT_EQ(release.kind, SettingKind::kNightcapRelease);
+  for (const SettingsPage& page : SettingsPages()) {
+    for (const SettingsGroup& group : page.groups) {
+      for (std::size_t i = 0; i + 1 < group.settings.size(); ++i) {
+        if (group.settings[i].key == "updates.nightcap") {
+          EXPECT_EQ(&group.settings[i + 1], &release);
+          return;
+        }
+      }
+    }
+  }
+  ADD_FAILURE() << "updates.nightcap has no row";
 }
 
 TEST_F(SettingsModelTest, TheAdvancedPageClearsTheRobloxCache) {
@@ -1365,6 +1382,7 @@ std::optional<std::string> ChangedSample(const Setting& setting) {
     case SettingKind::kEditor:
     case SettingKind::kFolder:
     case SettingKind::kCache:
+    case SettingKind::kNightcapRelease:
     case SettingKind::kSky:
     case SettingKind::kFont:
     case SettingKind::kCursor:
