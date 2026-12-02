@@ -292,10 +292,6 @@ To run the same checks as CI before each commit and push, install
 lefthook install
 ```
 
-## Known limitations
-
-Nightcap is incompatible with hardened_malloc. With it enabled, Nightcap will fail, either during startup or at runtime. Disable hardened_malloc before running Nightcap.
-
 ## License
 
 [Apache License 2.0](LICENSE). Third-party components keep their own licenses.
