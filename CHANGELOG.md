@@ -5,6 +5,8 @@ Release notes on GitHub are taken from the matching section here.
 
 ## [Unreleased]
 
+## [0.5.7] - 2026-12-02
+
 ### Added
 
 - Nightcap updates itself. It checks GitHub at most every 6 hours, and the AppImage installs a new
@@ -733,7 +735,8 @@ First Nightcap release, forked from komaruworld/mocktail.
 - The FMOD output-device bridge is optional, so the updater no longer fails without it.
 - The AppImage build no longer fails on stale checksums for the slimmed Arch packages.
 
-[Unreleased]: https://github.com/CoderDayton/nightcap/compare/v0.5.6...HEAD
+[Unreleased]: https://github.com/CoderDayton/nightcap/compare/v0.5.7...HEAD
+[0.5.7]: https://github.com/CoderDayton/nightcap/releases/tag/v0.5.7
 [0.5.6]: https://github.com/CoderDayton/nightcap/releases/tag/v0.5.6
 [0.5.5]: https://github.com/CoderDayton/nightcap/releases/tag/v0.5.5
 [0.5.4]: https://github.com/CoderDayton/nightcap/releases/tag/v0.5.4

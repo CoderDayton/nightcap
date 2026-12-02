@@ -53,6 +53,17 @@
     <binary>mocktail</binary>
   </provides>
   <releases>
+    <release version="0.5.7" date="2026-12-02">
+      <description>
+        <ul>
+          <li>Nightcap updates itself. The AppImage installs new releases on its own, and other installs show the command that updates them.</li>
+          <li>Settings has an About page and a dark theme.</li>
+          <li>When Roblox needs a newer Nightcap to join games, Nightcap asks to update before starting.</li>
+          <li>Joining a game with Vulkan on NVIDIA under Wayland no longer crashes when the window resizes.</li>
+          <li>Resizing the window while a game loads no longer sends you back to the home screen.</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.5.6" date="2026-12-01">
       <description>
         <ul>
