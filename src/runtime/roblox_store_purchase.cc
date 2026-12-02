@@ -10,6 +10,7 @@
 #include <utility>
 
 #include "runtime/desktop_notification.h"
+#include "runtime/owned_pthread.h"
 
 namespace mocktail {
 namespace runtime {
@@ -69,13 +70,17 @@ void HandOffRobuxPurchaseToBrowser() {
     std::cerr << "  [store] repeated Robux purchase ignored\n";
     return;
   }
-  std::thread([] {
+  const bool started = StartDetachedThread([] {
     const bool opened = OpenUrlInDefaultBrowser(kWebRobuxPurchaseUrl);
     std::cerr << (opened ? "  [store] opened the Robux page in the browser\n"
                          : "  [store] could not open the Robux page in the "
                            "browser\n");
     NotifyWebRobuxPurchase(opened);
-  }).detach();
+  });
+  if (!started) {
+    std::cerr << "  [store] could not open the Robux page in the browser\n";
+    NotifyWebRobuxPurchase(false);
+  }
 }
 
 std::vector<EnvironmentChange> BrowserEnvironmentChanges(
