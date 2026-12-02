@@ -229,6 +229,10 @@ class RobloxExperienceComposition final {
       jobject surface_object, jobject platform_params, jobject activity,
       jobject* start_app_params);
   Status RebindLuaAppSurface(const GameSurface& surface);
+  void ApplySurfaceChangedDuringLaunch(
+      const GameSurface& surface, uint64_t launch_generation,
+      bool game_started,
+      const std::shared_ptr<RobloxFreshGameLaunchController>& controller);
   Status RestartLuaAppSurface(const GameSurface& surface);
   Status ReleaseLuaAppGlobalObjects();
   Status ReleaseGlobalObjects();
@@ -297,6 +301,9 @@ class RobloxExperienceComposition final {
   bool lua_app_return_pending_ = false;
   bool controlled_switch_waiting_for_return_ = false;
   bool lua_app_surface_recreation_pending_ = false;
+  // Roblox is already in the game stage while a launch runs, so a LuaApp
+  // surface update then abandons the join; the game gets it once started.
+  std::optional<GameSurface> surface_changed_during_launch_;
   bool late_surface_tracking_ = false;
   GameSurface late_surface_snapshot_;
   jnivm::VM* late_lifecycle_vm_ = nullptr;

@@ -35,6 +35,36 @@ bool SwapchainShape::operator==(const SwapchainShape& other) const {
          present_mode == other.present_mode && clipped == other.clipped;
 }
 
+VkSurfaceKHR SharedWindowSurface::Acquire(
+    VkInstance instance, const VkAllocationCallbacks* allocator) {
+  std::lock_guard<std::mutex> lock(mutex_);
+  return allocator == nullptr && instance == instance_ ? surface_
+                                                       : VK_NULL_HANDLE;
+}
+
+void SharedWindowSurface::Store(VkInstance instance, VkSurfaceKHR surface,
+                                const VkAllocationCallbacks* allocator) {
+  std::lock_guard<std::mutex> lock(mutex_);
+  if (allocator == nullptr && surface_ == VK_NULL_HANDLE) {
+    instance_ = instance;
+    surface_ = surface;
+  }
+}
+
+bool SharedWindowSurface::Holds(VkSurfaceKHR surface) {
+  std::lock_guard<std::mutex> lock(mutex_);
+  return surface != VK_NULL_HANDLE && surface == surface_;
+}
+
+VkSurfaceKHR SharedWindowSurface::Release(VkInstance instance) {
+  std::lock_guard<std::mutex> lock(mutex_);
+  if (instance != instance_) {
+    return VK_NULL_HANDLE;
+  }
+  instance_ = VK_NULL_HANDLE;
+  return std::exchange(surface_, VK_NULL_HANDLE);
+}
+
 void SwapchainRetirement::Created(VkSwapchainKHR swapchain,
                                   VkSurfaceKHR surface,
                                   VkSwapchainKHR old_swapchain,

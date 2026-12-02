@@ -251,6 +251,11 @@ mocktail::graphics::SwapchainRetirement& Retirement() {
   return retirement;
 }
 
+mocktail::graphics::SharedWindowSurface& WindowSurface() {
+  static mocktail::graphics::SharedWindowSurface surface;
+  return surface;
+}
+
 void NoteSwapchainResult(VkResult result, const char* call) {
   if (result != VK_ERROR_OUT_OF_DATE_KHR &&
       result != VK_ERROR_SURFACE_LOST_KHR) {
@@ -1890,6 +1895,9 @@ vkDestroyInstance(VkInstance instance, const VkAllocationCallbacks* allocator) {
     parent_of_kept_device = state.kept_device.Held() != VK_NULL_HANDLE &&
                             state.kept_device_instance == instance;
   }
+  // A leaked instance leaks its surface too; the next instance makes its own.
+  const VkSurfaceKHR window_surface =
+      kept ? VK_NULL_HANDLE : WindowSurface().Release(instance);
   if (kept) {
     std::fprintf(stderr,
                  "  [vulkan] keeping the host VkInstance for the next "
@@ -1903,6 +1911,9 @@ vkDestroyInstance(VkInstance instance, const VkAllocationCallbacks* allocator) {
                  "  [vulkan] keeping the old Vulkan instance; destroying it "
                  "after the new one crashes the NVIDIA driver\n");
   } else if (host_destroy != nullptr) {
+    if (window_surface != VK_NULL_HANDLE) {
+      State().android_wsi.DestroySurface(instance, window_surface, nullptr);
+    }
     host_destroy(instance, allocator);
   }
   AdapterState& state = State();
@@ -1942,9 +1953,18 @@ VKAPI_ATTR VkResult VKAPI_CALL vkCreateAndroidSurfaceKHR(
   if (!EnsureInitialized()) {
     return VK_ERROR_INITIALIZATION_FAILED;
   }
+  if (const VkSurfaceKHR shared = WindowSurface().Acquire(instance, allocator);
+      shared != VK_NULL_HANDLE && surface != nullptr) {
+    *surface = shared;
+    std::fprintf(stderr,
+                 "  [vulkan] reusing the window's host surface for the new "
+                 "Android surface\n");
+    return VK_SUCCESS;
+  }
   const auto result = State().android_wsi.CreateAndroidSurface(
       instance, create_info, allocator, surface);
   if (result == VK_SUCCESS) {
+    WindowSurface().Store(instance, *surface, allocator);
     std::fprintf(stderr, "  [vulkan] Android surface mapped to SDL WSI\n");
   }
   return static_cast<VkResult>(result);
@@ -1954,6 +1974,12 @@ VKAPI_ATTR void VKAPI_CALL
 vkDestroySurfaceKHR(VkInstance instance, VkSurfaceKHR surface,
                     const VkAllocationCallbacks* allocator) {
   if (!EnsureInitialized()) {
+    return;
+  }
+  if (WindowSurface().Holds(surface)) {
+    std::fprintf(stderr,
+                 "  [vulkan] keeping the window's host surface for the next "
+                 "Android surface\n");
     return;
   }
   if (Retirement().SurfaceDestroyed(surface, instance, allocator)) {
