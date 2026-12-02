@@ -53,6 +53,10 @@ std::optional<NightcapStatus> CheckNightcapRelease(
     const NightcapUpdaterEnvironment& environment, bool force, bool offline,
     std::string* error);
 
+// Removes the partial AppImage copy a stopped install left beside the
+// AppImage. Does nothing while another install holds the lock.
+void CleanUpInterruptedInstall(const NightcapUpdaterEnvironment& environment);
+
 // Installs the newest release when it is newer than the running one, after
 // checking SHA256SUMS against the release key and the download against it.
 // Progress goes to `progress_fd` in the Roblox updater's format.

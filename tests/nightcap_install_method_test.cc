@@ -86,11 +86,42 @@ TEST(NightcapInstallMethod, ArchStaysWithTheAurHelper) {
   for (const char* name : {"nightcap", "nightcap-bin", "nightcap-git"}) {
     Machine machine;
     machine.owners = {{"pacman", name}};
+    machine.programs = {"pkexec", "paru"};
     const InstallMethod method = machine.Detect();
     EXPECT_EQ(method.kind, InstallKind::kArch) << name;
     EXPECT_FALSE(method.self_update) << name;
     EXPECT_EQ(method.command, std::string("paru -S ") + name) << name;
   }
+}
+
+TEST(NightcapInstallMethod, ArchNamesTheAurHelperThatIsInstalled) {
+  const std::pair<const char*, const char*> helpers[] = {
+      {"yay", "yay -S nightcap-bin"},
+      {"pikaur", "pikaur -S nightcap-bin"},
+      {"aura", "aura -A nightcap-bin"},
+      {"trizen", "trizen -S nightcap-bin"},
+  };
+  for (const auto& [helper, command] : helpers) {
+    Machine machine;
+    machine.owners = {{"pacman", "nightcap-bin"}};
+    machine.programs = {"pkexec", helper};
+    EXPECT_EQ(machine.Detect().command, command) << helper;
+  }
+  Machine both;
+  both.owners = {{"pacman", "nightcap-bin"}};
+  both.programs = {"yay", "paru"};
+  EXPECT_EQ(both.Detect().command, "paru -S nightcap-bin");
+}
+
+TEST(NightcapInstallMethod, ArchWithoutAnAurHelperBuildsWithMakepkg) {
+  Machine machine;
+  machine.owners = {{"pacman", "nightcap-bin"}};
+  machine.programs = {"pkexec"};
+  const InstallMethod method = machine.Detect();
+  EXPECT_EQ(method.command,
+            "git clone https://aur.archlinux.org/nightcap-bin.git && "
+            "cd nightcap-bin && makepkg -si");
+  EXPECT_EQ(method.reason.find("AUR helper"), std::string::npos);
 }
 
 TEST(NightcapInstallMethod, DebAndFedoraRpmInstallThroughPkexec) {

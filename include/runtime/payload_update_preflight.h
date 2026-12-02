@@ -47,6 +47,9 @@ std::string QueryRobloxUpgradeAction(const std::string& version_name,
 using UpgradeActionQuery = std::function<std::string(
     const std::string& version_name, const std::atomic<bool>* cancel)>;
 
+// The installed Roblox version, e.g. "2.746.123"; empty when none is.
+std::string ActiveVersionName(const RuntimePaths& paths);
+
 struct NightcapUpdateNeed {
   bool required = false;
   std::string installed_roblox;

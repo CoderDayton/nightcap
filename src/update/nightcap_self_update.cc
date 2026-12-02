@@ -3,6 +3,7 @@
 #include <fcntl.h>
 #include <openssl/evp.h>
 #include <spawn.h>
+#include <sys/file.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
@@ -231,8 +232,10 @@ std::optional<Verified> VerifyRelease(const NightcapUpdaterEnvironment& env,
     Fail(error, "cannot download SHA256SUMS.sig: " + signature_bytes.error);
     return std::nullopt;
   }
-  if (!VerifyEd25519(sums_text.bytes, signature_bytes.bytes, env.public_key_pem,
-                     error)) {
+  // The tag is signed with the sums: the AppImage's name never changes, so an
+  // old release's signed files could otherwise be republished as a new one.
+  if (!VerifyEd25519("nightcap v" + release.version + "\n" + sums_text.bytes,
+                     signature_bytes.bytes, env.public_key_pem, error)) {
     return std::nullopt;
   }
   const auto table = ParseSums(sums_text.bytes, error);
@@ -245,23 +248,31 @@ std::optional<Verified> VerifyRelease(const NightcapUpdaterEnvironment& env,
   return Verified{*name, entry->second, asset};
 }
 
+std::string IncomingPrefix(const Path& target) {
+  return "." + target.filename().string() + ".new-";
+}
+
+// Callers hold the install lock, so no copy here is still being written.
+void RemoveIncomingCopies(const Path& target) {
+  const std::string prefix = IncomingPrefix(target);
+  std::error_code listing;
+  for (const auto& entry :
+       std::filesystem::directory_iterator(target.parent_path(), listing)) {
+    if (entry.path().filename().string().rfind(prefix, 0) == 0) {
+      (void)unlink(entry.path().c_str());
+    }
+  }
+}
+
 // The new file goes next to the AppImage and is renamed over it, so the
 // AppImage is whole at every moment and the running copy keeps its open file.
 bool InstallAppImage(const NightcapUpdaterEnvironment& env, const Path& file,
                      const std::string& sha256, std::string* error) {
   const Path target = env.method.appimage;
   const Path previous = target.string() + ".previous";
-  const std::string incoming_prefix = "." + target.filename().string() + ".new-";
   const Path incoming =
-      target.parent_path() / (incoming_prefix + std::to_string(getpid()));
-  // A run stopped mid-copy leaves its own copy behind.
-  std::error_code listing;
-  for (const auto& entry :
-       std::filesystem::directory_iterator(target.parent_path(), listing)) {
-    if (entry.path().filename().string().rfind(incoming_prefix, 0) == 0) {
-      (void)unlink(entry.path().c_str());
-    }
-  }
+      target.parent_path() / (IncomingPrefix(target) + std::to_string(getpid()));
+  RemoveIncomingCopies(target);
   if (!CopyFile(file, incoming, error)) return false;
   if (chmod(incoming.c_str(), 0755) != 0) {
     const int saved = errno;
@@ -316,8 +327,10 @@ int RunProgram(const std::vector<std::string>& argv) {
     return -1;
   }
   int status = 0;
-  while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {
+  pid_t waited = -1;
+  while ((waited = waitpid(pid, &status, 0)) < 0 && errno == EINTR) {
   }
+  if (waited != pid) return -1;
   return WIFEXITED(status) ? WEXITSTATUS(status) : -1;
 }
 
@@ -391,6 +404,19 @@ std::optional<NightcapStatus> CheckNightcapRelease(
                  CompareVersions(*status.latest, effective).value_or(0) > 0;
   if (!env.method.self_update) {
     status.note = env.method.reason;
+    // The release's own deb or Fedora rpm on a machine without pkexec.
+    const auto asset = status.newer && env.method.package == "nightcap"
+                           ? AssetNameFor(env.method, *status.latest)
+                           : std::nullopt;
+    if (asset && std::find(assets.begin(), assets.end(), *asset) != assets.end()) {
+      const std::string url =
+          std::string(kReleaseDownloadPrefix) + "v" + *status.latest + "/" + *asset;
+      if (env.method.kind == InstallKind::kDeb) {
+        status.method.command = "curl -LO " + url + " && sudo apt install ./" + *asset;
+      } else if (env.method.kind == InstallKind::kRpm) {
+        status.method.command = "sudo dnf install " + url;
+      }
+    }
   } else if (env.public_key_pem.empty()) {
     status.note = "This build has no release key, so it cannot check a download.";
   } else if (status.newer) {
@@ -405,6 +431,19 @@ std::optional<NightcapStatus> CheckNightcapRelease(
     }
   }
   return status;
+}
+
+void CleanUpInterruptedInstall(const NightcapUpdaterEnvironment& env) {
+  if (env.method.kind != InstallKind::kAppImage || env.method.appimage.empty()) {
+    return;
+  }
+  const int lock = open((StoreRoot(env) / ".install.lock").c_str(),
+                        O_WRONLY | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0600);
+  if (lock < 0) return;
+  if (flock(lock, LOCK_EX | LOCK_NB) == 0) {
+    RemoveIncomingCopies(env.method.appimage);
+  }
+  close(lock);
 }
 
 bool InstallNightcapRelease(const NightcapUpdaterEnvironment& env,

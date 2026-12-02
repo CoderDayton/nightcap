@@ -634,8 +634,6 @@ std::string QueryRobloxUpgradeAction(const std::string& version_name,
   return reply ? ReadRobloxUpgradeAction(*reply) : std::string();
 }
 
-namespace {
-
 std::string ActiveVersionName(const RuntimePaths& paths) {
   std::ifstream input(paths.active_payload_manifest());
   const auto manifest = nlohmann::json::parse(input, nullptr, false);
@@ -645,8 +643,6 @@ std::string ActiveVersionName(const RuntimePaths& paths) {
              ? version->get<std::string>()
              : std::string();
 }
-
-}  // namespace
 
 NightcapUpdateNeed AssessNightcapUpdateNeed(const RuntimePaths& paths,
                                             std::string_view runtime_build_id,

@@ -240,6 +240,7 @@ int NightcapCommand(const mocktail::update::UpdatePaths& paths, int argc,
   // One launch-time pass: obeys updates.nightcap and only an AppImage
   // installs without asking, since packages need an administrator prompt.
   if (action == "auto" && argc == 3) {
+    mocktail::update::CleanUpInterruptedInstall(environment);
     const auto config = mocktail::update::LoadUpdateConfig(paths.config_file);
     if (!config || config.config.nightcap == "off") return 0;
     const auto status = mocktail::update::CheckNightcapRelease(

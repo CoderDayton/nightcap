@@ -11,8 +11,7 @@
 namespace mocktail::update {
 namespace {
 
-constexpr char kDownloadPrefix[] =
-    "https://github.com/CoderDayton/nightcap/releases/download/";
+constexpr const char* kDownloadPrefix = kReleaseDownloadPrefix;
 
 bool Fail(std::string* error, std::string message) {
   if (error != nullptr) *error = std::move(message);

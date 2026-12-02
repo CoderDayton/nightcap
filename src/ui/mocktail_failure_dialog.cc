@@ -238,11 +238,44 @@ void OnDialogResponse(AdwAlertDialog*, const char* response,
   g_object_unref(folder);
 }
 
+void OnCopyCommand(GtkButton* button, gpointer command) {
+  gdk_clipboard_set_text(gtk_widget_get_clipboard(GTK_WIDGET(button)),
+                         static_cast<const char*>(command));
+  gtk_button_set_label(button, "Copied");
+}
+
+// The command in a monospace box, with a button that copies it.
+GtkWidget* NewCommandBox(const char* command) {
+  GtkWidget* label = gtk_label_new(command);
+  gtk_label_set_selectable(GTK_LABEL(label), TRUE);
+  gtk_label_set_wrap(GTK_LABEL(label), TRUE);
+  gtk_label_set_wrap_mode(GTK_LABEL(label), PANGO_WRAP_WORD_CHAR);
+  gtk_label_set_xalign(GTK_LABEL(label), 0.0f);
+  gtk_widget_set_hexpand(label, TRUE);
+  gtk_widget_set_focusable(label, FALSE);
+  gtk_widget_add_css_class(label, "monospace");
+  GtkWidget* copy = gtk_button_new_with_label("Copy");
+  gtk_widget_set_valign(copy, GTK_ALIGN_CENTER);
+  g_signal_connect(copy, "clicked", G_CALLBACK(OnCopyCommand),
+                   const_cast<char*>(command));
+  GtkWidget* box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 12);
+  gtk_widget_add_css_class(box, "card");
+  gtk_widget_set_margin_top(box, 6);
+  gtk_widget_set_margin_start(label, 12);
+  gtk_widget_set_margin_top(label, 8);
+  gtk_widget_set_margin_bottom(label, 8);
+  gtk_widget_set_margin_end(copy, 8);
+  gtk_box_append(GTK_BOX(box), label);
+  gtk_box_append(GTK_BOX(box), copy);
+  return box;
+}
+
 int ShowDialog(std::string_view requested_message,
                const char* heading = "Nightcap",
                const char* response_label = "Close",
                std::string_view log_folder = {},
-               std::string_view details = {}) {
+               std::string_view details = {},
+               const char* command = nullptr) {
   if (!InitializeUi(UiStyle::kDialog)) {
     return EXIT_FAILURE;
   }
@@ -271,6 +304,8 @@ int ShowDialog(std::string_view requested_message,
     gtk_widget_add_css_class(details_label, "monospace");
     gtk_widget_add_css_class(details_label, "mocktail-failure-details");
     adw_alert_dialog_set_extra_child(alert, details_label);
+  } else if (command != nullptr && g_utf8_validate(command, -1, nullptr)) {
+    adw_alert_dialog_set_extra_child(alert, NewCommandBox(command));
   }
   if (!state.log_folder.empty() &&
       g_utf8_validate(state.log_folder.c_str(), -1, nullptr)) {
@@ -510,6 +545,9 @@ int main(int argc, char* argv[]) {
   }
   if ((argc == 3 || argc == 4) && std::string_view(argv[1]) == "--warning") {
     return ShowDialog(argv[2], argc == 4 ? argv[3] : "Signed out", "Continue");
+  }
+  if (argc == 5 && std::string_view(argv[1]) == "--warning") {
+    return ShowDialog(argv[2], argv[3], "Close", {}, {}, argv[4]);
   }
   if (argc == 6 && std::string_view(argv[1]) == "--question") {
     return AskQuestion(argv[2], argv[3], argv[4], argv[5]);

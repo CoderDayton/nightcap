@@ -52,7 +52,7 @@ class FakeDialogHelper final {
               "capture = '"
            << capture_.string()
            << "'\n"
-              "if len(sys.argv) in (3, 4) and sys.argv[1] in "
+              "if len(sys.argv) in (3, 4, 5) and sys.argv[1] in "
               "('--message', '--warning'):\n"
               "    with open(capture, 'a', encoding='utf-8') as stream:\n"
               "        stream.write(':'.join(sys.argv[1:]) + '\\n')\n"
@@ -150,10 +150,13 @@ TEST(FailureDialogTest, OneShotPassesAUserFacingMessage) {
   ASSERT_TRUE(ShowFailureDialog(environment, "Already running."));
   ASSERT_TRUE(ShowWarningDialog(environment, "Sign in again."));
   ASSERT_TRUE(ShowWarningDialog(environment, "Mount it.", "Home folder"));
+  ASSERT_TRUE(ShowWarningDialog(environment, "Update it.", "Update Nightcap",
+                                "yay -S nightcap-bin"));
   EXPECT_EQ(ReadLines(helper.capture()),
-            std::vector<std::string>({"--message:Already running.",
-                                      "--warning:Sign in again.",
-                                      "--warning:Mount it.:Home folder"}));
+            std::vector<std::string>(
+                {"--message:Already running.", "--warning:Sign in again.",
+                 "--warning:Mount it.:Home folder",
+                 "--warning:Update it.:Update Nightcap:yay -S nightcap-bin"}));
 }
 
 TEST(FailureDialogTest, MonitorDismissesAfterSuccessfulShutdown) {

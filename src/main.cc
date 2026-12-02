@@ -9,6 +9,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
+#include <cstdio>
 #include <cstring>
 #include <filesystem>
 #include <iostream>
@@ -490,13 +491,13 @@ void UpdateAppImageMenu(const mocktail::runtime::Environment& environment,
   }
 }
 
-enum class NightcapGate { kPlay, kExit };
+enum class NightcapGate { kPlay, kExit, kFailed };
 
 // Roblox stops old builds from joining. When the newest one also failed its
 // test launch with this Nightcap, only a Nightcap update lets the user play.
 NightcapGate RequireNightcapThatCanJoin(
     const mocktail::runtime::Environment& environment,
-    const mocktail::runtime::RuntimePaths& paths, char* argv[]) {
+    const mocktail::runtime::RuntimePaths& paths) {
   // The updater records rejections against this binary; under the AppImage's
   // sharun loader /proc/self/exe is the ELF interpreter instead.
   const auto runtime_binary = environment.Get("MOCKTAIL_UPDATE_RUNTIME_BINARY");
@@ -514,9 +515,15 @@ NightcapGate RequireNightcapThatCanJoin(
   if (!mocktail::runtime::FailureDialogsEnabled(environment)) {
     return NightcapGate::kPlay;
   }
-  const mocktail::runtime::NightcapUpdaterStatus status =
+  mocktail::runtime::NightcapUpdaterStatus status =
       mocktail::runtime::ReadNightcapUpdaterStatus(
           environment, paths, mocktail::runtime::NightcapCheck::kCached);
+  // The last check can be 6 hours old, older than the release that fixes this.
+  if (status.error.empty() && !status.newer &&
+      status.installed_pending.empty()) {
+    status = mocktail::runtime::ReadNightcapUpdaterStatus(
+        environment, paths, mocktail::runtime::NightcapCheck::kForce);
+  }
   const std::string heading = "Update Nightcap";
   std::string body = "Roblox no longer lets version " + need.installed_roblox +
                      " join games, and Roblox " + need.newest_roblox +
@@ -538,9 +545,9 @@ NightcapGate RequireNightcapThatCanJoin(
   }
   if (!status.can_install) {
     body += "\n\nNightcap " + status.latest + " is out. ";
-    body += status.command.empty() ? status.note
-                                   : "Update it with:\n" + status.command;
-    (void)mocktail::runtime::ShowWarningDialog(environment, body, heading);
+    body += status.command.empty() ? status.note : "Update it with:";
+    (void)mocktail::runtime::ShowWarningDialog(environment, body, heading,
+                                               status.command);
     return NightcapGate::kExit;
   }
   const std::optional<bool> update = mocktail::runtime::AskYesNo(
@@ -559,20 +566,25 @@ NightcapGate RequireNightcapThatCanJoin(
         environment, "Nightcap could not update itself.\n\n" +
                          (installed.details.empty() ? installed.error
                                                     : installed.details));
-    return NightcapGate::kExit;
+    return NightcapGate::kFailed;
   }
-  // Same path, new file: exec runs the new release with the same arguments.
+  // Same path, new file. The launch as it was started, read from /proc, so
+  // this session's own setenv choices (Fleasion off while its proxy was
+  // down, say) do not carry over.
   const auto appimage = environment.Get("APPIMAGE");
-  if (status.kind == "appimage" && appimage && !appimage->empty()) {
-    std::vector<char*> arguments = {const_cast<char*>(appimage->c_str())};
-    for (char** argument = argv + 1; *argument != nullptr; ++argument) {
-      arguments.push_back(*argument);
-    }
-    arguments.push_back(nullptr);
+  const std::optional<mocktail::runtime::LaunchCommand> launch =
+      mocktail::runtime::ReadLaunchCommand(getpid());
+  if (status.kind == "appimage" && appimage && !appimage->empty() && launch &&
+      !launch->environment.empty()) {
     std::cerr << "  [update] starting Nightcap " << status.latest << '\n';
-    execv(appimage->c_str(), arguments.data());
-    std::cerr << "  [update] cannot start the new AppImage: "
-              << std::strerror(errno) << '\n';
+    // exec drops whatever stdio still buffers.
+    std::cout.flush();
+    std::fflush(nullptr);
+    std::string error;
+    if (!mocktail::runtime::ReplaceProcess(*appimage, *launch, &error)) {
+      std::cerr << "  [update] cannot start the new AppImage: " << error
+                << '\n';
+    }
   }
   (void)mocktail::runtime::ShowWarningDialog(
       environment,
@@ -1166,11 +1178,14 @@ int main(int argc, char* argv[]) {
       std::cerr << '\n';
       return EXIT_FAILURE;
     }
-    if (!environment.HasNonEmpty("MOCKTAIL_ISOLATED_CANARY") &&
-        RequireNightcapThatCanJoin(environment, paths, argv) ==
-            NightcapGate::kExit) {
-      failure_dialog.MarkSuccessful();
-      return EXIT_SUCCESS;
+    if (!environment.HasNonEmpty("MOCKTAIL_ISOLATED_CANARY")) {
+      const NightcapGate gate =
+          RequireNightcapThatCanJoin(environment, paths);
+      if (gate != NightcapGate::kPlay) {
+        // The gate showed its own dialog.
+        failure_dialog.MarkSuccessful();
+        return gate == NightcapGate::kFailed ? EXIT_FAILURE : EXIT_SUCCESS;
+      }
     }
     failure_dialog.SetMessage("Nightcap could not finish starting Roblox.");
     background_update.Start(environment, paths, std::chrono::minutes(30),

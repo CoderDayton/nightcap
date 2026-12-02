@@ -4,7 +4,10 @@
 #include <openssl/pem.h>
 #include <openssl/sha.h>
 #include <stdlib.h>
+#include <fcntl.h>
+#include <sys/file.h>
 #include <sys/stat.h>
+#include <unistd.h>
 
 #include <filesystem>
 #include <fstream>
@@ -101,7 +104,7 @@ struct FakeGithub {
     files[asset] = bytes;
     const std::string sums = Sha256Hex(bytes) + "  " + asset + "\n";
     files["SHA256SUMS"] = sums;
-    files["SHA256SUMS.sig"] = key.Sign(sums);
+    files["SHA256SUMS.sig"] = key.Sign("nightcap v" + version + "\n" + sums);
   }
 };
 
@@ -250,10 +253,43 @@ TEST_F(NightcapSelfUpdateTest, AppImageIsReplacedAndTheOldOneKept) {
   EXPECT_FALSE(status->can_install);
 }
 
+TEST_F(NightcapSelfUpdateTest, AStoppedInstallsCopyIsRemovedUnlessOneIsRunning) {
+  const fs::path stray = root_ / "apps/.Nightcap-x86_64.AppImage.new-4242";
+  const fs::path other = root_ / "apps/.Other.AppImage.new-4242";
+  WriteAll(stray, "half a nightcap");
+  WriteAll(other, "not ours");
+  fs::create_directories(env_.data_root / "self-update");
+  const int held = ::open((env_.data_root / "self-update/.install.lock").c_str(),
+                          O_WRONLY | O_CREAT | O_CLOEXEC, 0600);
+  ASSERT_GE(held, 0);
+  ASSERT_EQ(::flock(held, LOCK_EX | LOCK_NB), 0);
+  CleanUpInterruptedInstall(env_);
+  EXPECT_TRUE(fs::exists(stray));
+  ::close(held);
+
+  CleanUpInterruptedInstall(env_);
+  EXPECT_FALSE(fs::exists(stray));
+  EXPECT_TRUE(fs::exists(other));
+  EXPECT_EQ(ReadAll(appimage_), "old nightcap");
+}
+
+TEST_F(NightcapSelfUpdateTest, AnOldReleasesSignedFilesCannotPoseAsANewOne) {
+  github_.version = "0.5.0";
+  github_.Publish(key_, "Nightcap-x86_64.AppImage", "old release");
+  github_.version = "0.6.0";
+  std::string message;
+  std::string error;
+  EXPECT_FALSE(InstallNightcapRelease(env_, -1, &message, &error));
+  EXPECT_NE(error.find("signature"), std::string::npos) << error;
+  EXPECT_TRUE(github_.downloads.empty());
+  EXPECT_EQ(ReadAll(appimage_), "old nightcap");
+}
+
 TEST_F(NightcapSelfUpdateTest, BadSignatureOrHashLeavesTheAppImageAlone) {
   github_.Publish(key_, "Nightcap-x86_64.AppImage", "new nightcap");
   const ReleaseKey stranger;
-  github_.files["SHA256SUMS.sig"] = stranger.Sign(github_.files["SHA256SUMS"]);
+  github_.files["SHA256SUMS.sig"] =
+      stranger.Sign("nightcap v0.6.0\n" + github_.files["SHA256SUMS"]);
   std::string message;
   std::string error;
   EXPECT_FALSE(InstallNightcapRelease(env_, -1, &message, &error));
@@ -311,6 +347,37 @@ TEST_F(NightcapSelfUpdateTest, NothingNewerInstallsNothing) {
   EXPECT_NE(message.find("newest"), std::string::npos) << message;
   EXPECT_TRUE(github_.downloads.empty());
   EXPECT_EQ(ReadAll(appimage_), "old nightcap");
+}
+
+TEST_F(NightcapSelfUpdateTest, ReleasePackagesWithoutPkexecGetTheirCommand) {
+  github_.Publish(key_, "nightcap_0.6.0_amd64.deb", "deb");
+  github_.files["nightcap-0.6.0-1.fc44.x86_64.rpm"] = "rpm";
+  const std::string download =
+      "https://github.com/CoderDayton/nightcap/releases/download/v0.6.0/";
+  std::string error;
+
+  env_.method = {};
+  env_.method.kind = InstallKind::kDeb;
+  env_.method.package = "nightcap";
+  auto status = CheckNightcapRelease(env_, true, false, &error);
+  ASSERT_TRUE(status) << error;
+  EXPECT_FALSE(status->can_install);
+  EXPECT_EQ(status->method.command,
+            "curl -LO " + download + "nightcap_0.6.0_amd64.deb && "
+            "sudo apt install ./nightcap_0.6.0_amd64.deb");
+
+  env_.method.kind = InstallKind::kRpm;
+  env_.method.distro_version = "44";
+  status = CheckNightcapRelease(env_, false, false, &error);
+  ASSERT_TRUE(status) << error;
+  EXPECT_EQ(status->method.command,
+            "sudo dnf install " + download + "nightcap-0.6.0-1.fc44.x86_64.rpm");
+
+  // A distro's own package is not the release's to replace.
+  env_.method.package = "nightcap-distro";
+  status = CheckNightcapRelease(env_, false, false, &error);
+  ASSERT_TRUE(status) << error;
+  EXPECT_TRUE(status->method.command.empty());
 }
 
 TEST_F(NightcapSelfUpdateTest, PackagesInstallThroughPkexec) {

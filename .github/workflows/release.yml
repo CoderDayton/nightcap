@@ -86,16 +86,19 @@ jobs:
           )
           uploads+=(release/SHA256SUMS)
           # Nightcap installs a release only when this signature checks out
-          # against the key built into it.
+          # against the key built into it. The tag is signed with the sums so
+          # an old release's files cannot be republished under a newer tag.
           public_key=packaging/release/nightcap-release.pub
           if [[ -n "${RELEASE_SIGNING_KEY}" ]]; then
             key_file="$(mktemp -p "${RUNNER_TEMP}")"
-            trap 'rm -f -- "${key_file}"' EXIT
+            signed="$(mktemp -p "${RUNNER_TEMP}")"
+            trap 'rm -f -- "${key_file}" "${signed}"' EXIT
             printf '%s\n' "${RELEASE_SIGNING_KEY}" > "${key_file}"
+            { printf 'nightcap %s\n' "$tag"; cat release/SHA256SUMS; } > "${signed}"
             openssl pkeyutl -sign -inkey "${key_file}" -rawin \
-              -in release/SHA256SUMS -out release/SHA256SUMS.sig
+              -in "${signed}" -out release/SHA256SUMS.sig
             openssl pkeyutl -verify -pubin -inkey "${public_key}" -rawin \
-              -in release/SHA256SUMS -sigfile release/SHA256SUMS.sig
+              -in "${signed}" -sigfile release/SHA256SUMS.sig
             uploads+=(release/SHA256SUMS.sig)
           elif [[ -f "${public_key}" ]]; then
             echo "::error::NIGHTCAP_RELEASE_SIGNING_KEY is not set; Nightcap only installs signed releases"

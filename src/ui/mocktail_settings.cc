@@ -59,8 +59,44 @@ using mocktail::ui::SettingsPage;
 
 using mocktail::platform::kApplicationId;
 
+// Night theme: always dark, neutral greys and one muted violet accent. Dialogs
+// read the same variables, so they match.
 constexpr char kWindowStyle[] = R"(
+:root {
+  --accent-bg-color: #5b4a9c; --accent-color: #a594e0; --accent-fg-color: #ffffff;
+  --window-bg-color: #1f1f23; --window-fg-color: #e6e6ea;
+  --view-bg-color: #1f1f23; --view-fg-color: #e6e6ea;
+  --headerbar-bg-color: #1f1f23; --headerbar-backdrop-color: #1f1f23;
+  --headerbar-fg-color: #e6e6ea;
+  --sidebar-bg-color: #242429; --sidebar-backdrop-color: #242429;
+  --sidebar-fg-color: #e6e6ea;
+  --card-bg-color: #26262b; --card-fg-color: #e6e6ea;
+  --popover-bg-color: #2a2a30; --popover-fg-color: #e6e6ea;
+  --dialog-bg-color: #26262b; --dialog-fg-color: #e6e6ea;
+}
 .navigation-sidebar > row { min-height: 44px; margin: 1px 6px; padding: 0 14px; }
+.navigation-sidebar > row:selected {
+  background-color: var(--accent-bg-color); color: #ffffff;
+}
+list.boxed-list, .card {
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.07);
+}
+.version-pill {
+  border-radius: 99px; padding: 2px 10px; min-height: 0;
+  background-color: rgba(255, 255, 255, 0.07); font-size: smaller;
+}
+.version-pill .dot {
+  min-width: 6px; min-height: 6px; border-radius: 99px;
+  background-color: rgba(230, 230, 234, 0.4);
+}
+.version-pill.update { background-color: var(--accent-bg-color); color: #ffffff; }
+.version-pill.update .dot { background-color: #ffffff; }
+.about-name { font-size: 2em; font-weight: 700; }
+.about-version { color: rgba(230, 230, 234, 0.6); }
+.about-roblox {
+  border-radius: 99px; padding: 2px 12px; font-size: smaller;
+  background-color: rgba(255, 255, 255, 0.07);
+}
 .sidebar-title { font-size: 1.15em; text-shadow: 0 1px 2px alpha(black, 0.35); }
 .sidebar-logo { -gtk-icon-shadow: 0 1px 2px alpha(black, 0.35); }
 .notice-bar {
@@ -168,7 +204,14 @@ struct SettingsWindow {
   GtkWidget* cache_button = nullptr;
   Row* nightcap = nullptr;
   GtkWidget* nightcap_button = nullptr;
+  GtkWidget* nightcap_command = nullptr;
   bool nightcap_can_install = false;
+  // The newest release, once a check has found one; empty before.
+  std::string nightcap_latest;
+  GtkListBox* sidebar = nullptr;
+  GtkWidget* version_pill = nullptr;
+  GtkLabel* version_pill_label = nullptr;
+  std::string roblox_version;
   std::filesystem::path asset_overlay_dir;
   std::filesystem::path textures_dir;
   std::filesystem::path sky_library;
@@ -2329,23 +2372,48 @@ void RunNightcapJob(GTask* task, gpointer, gpointer task_data, GCancellable*) {
 }
 
 std::string NightcapSubtitle(const mocktail::runtime::NightcapUpdaterStatus& status) {
-  const std::string self = "Nightcap " + status.installed + ".";
   if (!status.error.empty()) return "Can't check for updates: " + status.error;
   if (!status.installed_pending.empty()) {
-    return self + " " + status.installed_pending +
-           " is installed; restart Nightcap to use it.";
+    return status.installed_pending +
+           " is installed. Restart Nightcap to use it.";
   }
   if (status.newer) {
-    std::string text = self + " " + status.latest + " is out.";
+    std::string text = status.latest + " is out.";
     if (status.can_install) return text;
-    if (!status.command.empty()) return text + " Update it with " + status.command + ".";
+    if (!status.command.empty()) return text + " Update it with the command below.";
     return status.note.empty() ? text : text + " " + status.note;
   }
-  if (!status.latest.empty()) return self + " This is the newest release.";
-  return self;
+  if (!status.latest.empty()) return "You have the newest release.";
+  return "Not checked yet.";
 }
 
 void StartNightcapJob(SettingsWindow* window, NightcapJob::Action action);
+
+// The sidebar's foot: this version, or the release waiting for the user.
+void ShowVersionPill(SettingsWindow* window,
+                     const mocktail::runtime::NightcapUpdaterStatus& status) {
+  if (window->version_pill == nullptr) return;
+  const bool waiting = status.error.empty() && status.newer &&
+                       status.installed_pending.empty();
+  // Beside the name there is room for a word or a version, no more.
+  std::string text = mocktail::runtime::CurrentSessionBuildInformation().version;
+  std::string tooltip = "About Nightcap and its updates";
+  if (!status.installed_pending.empty()) {
+    text = "Restart";
+    tooltip = "Nightcap " + status.installed_pending +
+              " is installed. Restart Nightcap to use it.";
+  } else if (waiting) {
+    text = "Update";
+    tooltip = "Nightcap " + status.latest + " is out";
+  }
+  gtk_label_set_text(window->version_pill_label, text.c_str());
+  gtk_widget_set_tooltip_text(window->version_pill, tooltip.c_str());
+  if (waiting || !status.installed_pending.empty()) {
+    gtk_widget_add_css_class(window->version_pill, "update");
+  } else {
+    gtk_widget_remove_css_class(window->version_pill, "update");
+  }
+}
 
 void OnNightcapJobDone(GObject*, GAsyncResult* result, gpointer user_data) {
   auto* window = static_cast<SettingsWindow*>(user_data);
@@ -2370,6 +2438,13 @@ void OnNightcapJobDone(GObject*, GAsyncResult* result, gpointer user_data) {
   gtk_widget_set_sensitive(window->nightcap_button, TRUE);
   adw_action_row_set_subtitle(ADW_ACTION_ROW(window->nightcap->widget),
                               NightcapSubtitle(status).c_str());
+  if (status.error.empty()) window->nightcap_latest = status.latest;
+  ShowVersionPill(window, status);
+  const bool show_command = status.error.empty() && status.newer &&
+                            !status.can_install && !status.command.empty();
+  adw_action_row_set_subtitle(ADW_ACTION_ROW(window->nightcap_command),
+                              status.command.c_str());
+  gtk_widget_set_visible(window->nightcap_command, show_command);
   if (!job->install_error.empty()) {
     ShowError(window, "Nightcap could not update itself: " + job->install_error);
   } else if (job->action == NightcapJob::kInstall) {
@@ -2393,6 +2468,15 @@ void StartNightcapJob(SettingsWindow* window, NightcapJob::Action action) {
   });
   g_task_run_in_thread(task, RunNightcapJob);
   g_object_unref(task);
+}
+
+void OnCopyNightcapCommand(AdwActionRow* row, gpointer user_data) {
+  auto* window = static_cast<SettingsWindow*>(user_data);
+  gdk_clipboard_set_text(gtk_widget_get_clipboard(GTK_WIDGET(row)),
+                         adw_action_row_get_subtitle(row));
+  AdwToast* toast = adw_toast_new("Copied the update command");
+  adw_toast_set_timeout(toast, 2);
+  adw_toast_overlay_add_toast(window->toasts, toast);
 }
 
 void OnNightcapButtonClicked(GtkButton*, gpointer user_data) {
@@ -2700,6 +2784,17 @@ void AddRow(SettingsWindow* window, GtkWidget* container,
                                 window->nightcap_button);
       g_signal_connect(window->nightcap_button, "clicked",
                        G_CALLBACK(OnNightcapButtonClicked), window);
+      row.custom = adw_action_row_new();
+      SetRowText(row.custom, "Update command", {});
+      adw_action_row_set_subtitle_selectable(ADW_ACTION_ROW(row.custom), TRUE);
+      gtk_list_box_row_set_activatable(GTK_LIST_BOX_ROW(row.custom), TRUE);
+      gtk_widget_set_tooltip_text(row.custom, "Click to copy");
+      adw_action_row_add_suffix(ADW_ACTION_ROW(row.custom),
+                                gtk_image_new_from_icon_name("edit-copy-symbolic"));
+      g_signal_connect(row.custom, "activated",
+                       G_CALLBACK(OnCopyNightcapCommand), window);
+      gtk_widget_set_visible(row.custom, FALSE);
+      window->nightcap_command = row.custom;
       break;
     case SettingKind::kCache:
       row.widget = adw_action_row_new();
@@ -2799,20 +2894,27 @@ std::string DecorationLayoutWithoutIcon() {
 
 // The Nightcap artwork beside the name. The artwork is built in, so it shows
 // whether or not the icon theme has Nightcap's icon installed.
-GtkWidget* BuildSidebarTitle() {
-  // The artwork has clear space around it, so the gap to the name is small.
-  GtkWidget* box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 4);
+GtkWidget* NewLogo(int size, const char* css_class) {
+  GtkWidget* image = nullptr;
   GBytes* bytes = g_bytes_new_static(
       mocktail::platform::internal::kMocktailWindowIconPng,
       mocktail::platform::internal::kMocktailWindowIconPngSize);
   if (GdkTexture* texture = gdk_texture_new_from_bytes(bytes, nullptr)) {
-    GtkWidget* image = gtk_image_new_from_paintable(GDK_PAINTABLE(texture));
-    gtk_image_set_pixel_size(GTK_IMAGE(image), 28);
-    gtk_widget_add_css_class(image, "sidebar-logo");
-    gtk_box_append(GTK_BOX(box), image);
+    image = gtk_image_new_from_paintable(GDK_PAINTABLE(texture));
+    gtk_image_set_pixel_size(GTK_IMAGE(image), size);
+    gtk_widget_add_css_class(image, css_class);
     g_object_unref(texture);
   }
   g_bytes_unref(bytes);
+  return image;
+}
+
+GtkWidget* BuildSidebarTitle() {
+  // The artwork has clear space around it, so the gap to the name is small.
+  GtkWidget* box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 4);
+  if (GtkWidget* image = NewLogo(28, "sidebar-logo")) {
+    gtk_box_append(GTK_BOX(box), image);
+  }
   GtkWidget* label = gtk_label_new("Nightcap");
   gtk_widget_add_css_class(label, "title");
   gtk_widget_add_css_class(label, "sidebar-title");
@@ -2820,8 +2922,40 @@ GtkWidget* BuildSidebarTitle() {
   return box;
 }
 
+void OnVersionPillClicked(GtkButton*, gpointer user_data) {
+  auto* window = static_cast<SettingsWindow*>(user_data);
+  const int last = static_cast<int>(mocktail::ui::SettingsPages().size()) - 1;
+  gtk_list_box_select_row(window->sidebar,
+                          gtk_list_box_get_row_at_index(window->sidebar, last));
+  adw_navigation_split_view_set_show_content(window->split, TRUE);
+}
+
+GtkWidget* BuildVersionPill(SettingsWindow* window) {
+  GtkWidget* dot = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+  gtk_widget_add_css_class(dot, "dot");
+  gtk_widget_set_valign(dot, GTK_ALIGN_CENTER);
+  GtkWidget* label = gtk_label_new(
+      mocktail::runtime::CurrentSessionBuildInformation().version.c_str());
+  gtk_label_set_ellipsize(GTK_LABEL(label), PANGO_ELLIPSIZE_END);
+  window->version_pill_label = GTK_LABEL(label);
+  GtkWidget* box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+  gtk_box_append(GTK_BOX(box), dot);
+  gtk_box_append(GTK_BOX(box), label);
+  GtkWidget* pill = gtk_button_new();
+  gtk_button_set_child(GTK_BUTTON(pill), box);
+  gtk_widget_add_css_class(pill, "flat");
+  gtk_widget_add_css_class(pill, "version-pill");
+  gtk_widget_set_tooltip_text(pill, "About Nightcap and its updates");
+  SetAccessibleLabel(pill, "About Nightcap");
+  g_signal_connect(pill, "clicked", G_CALLBACK(OnVersionPillClicked), window);
+  gtk_widget_set_focus_on_click(pill, FALSE);
+  window->version_pill = pill;
+  return pill;
+}
+
 GtkWidget* BuildSidebar(SettingsWindow* window) {
   GtkWidget* list = gtk_list_box_new();
+  window->sidebar = GTK_LIST_BOX(list);
   gtk_widget_add_css_class(list, "navigation-sidebar");
   gtk_list_box_set_selection_mode(GTK_LIST_BOX(list), GTK_SELECTION_BROWSE);
   gtk_list_box_set_header_func(GTK_LIST_BOX(list), SetSidebarHeader, nullptr,
@@ -2856,6 +2990,10 @@ GtkWidget* BuildSidebar(SettingsWindow* window) {
     adw_header_bar_set_decoration_layout(ADW_HEADER_BAR(header), layout.c_str());
   }
   GtkWidget* title = BuildSidebarTitle();
+  GtkWidget* pill = BuildVersionPill(window);
+  gtk_widget_set_valign(pill, GTK_ALIGN_CENTER);
+  gtk_widget_set_margin_start(pill, 6);
+  gtk_box_append(GTK_BOX(title), pill);
   gtk_widget_set_margin_start(title, 4);
   adw_header_bar_pack_start(ADW_HEADER_BAR(header), title);
   GtkWidget* toolbar = adw_toolbar_view_new();
@@ -2940,9 +3078,81 @@ void OnCopyLog(GtkButton* button, gpointer user_data) {
   adw_toast_overlay_add_toast(window->toasts, toast);
 }
 
+GtkWidget* BuildAboutHero(const SettingsWindow& window) {
+  GtkWidget* hero = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
+  gtk_widget_set_halign(hero, GTK_ALIGN_CENTER);
+  gtk_widget_set_margin_top(hero, 12);
+  if (GtkWidget* logo = NewLogo(112, "about-logo")) {
+    gtk_box_append(GTK_BOX(hero), logo);
+  }
+  GtkWidget* name = gtk_label_new("Nightcap");
+  gtk_widget_add_css_class(name, "about-name");
+  gtk_box_append(GTK_BOX(hero), name);
+  GtkWidget* version = gtk_label_new(BuildVersionText().c_str());
+  gtk_label_set_selectable(GTK_LABEL(version), TRUE);
+  gtk_widget_add_css_class(version, "about-version");
+  gtk_box_append(GTK_BOX(hero), version);
+  if (!window.roblox_version.empty()) {
+    GtkWidget* roblox =
+        gtk_label_new(("Roblox " + window.roblox_version).c_str());
+    gtk_widget_add_css_class(roblox, "about-roblox");
+    gtk_widget_set_halign(roblox, GTK_ALIGN_CENTER);
+    gtk_widget_set_margin_top(roblox, 4);
+    gtk_box_append(GTK_BOX(hero), roblox);
+  }
+  return hero;
+}
+
+constexpr char kRepositoryUrl[] = "https://github.com/CoderDayton/nightcap";
+
+void OnLinkActivated(AdwActionRow* row, gpointer user_data) {
+  auto* window = static_cast<SettingsWindow*>(user_data);
+  const char* link =
+      static_cast<const char*>(g_object_get_data(G_OBJECT(row), "link"));
+  std::string url = kRepositoryUrl;
+  if (g_strcmp0(link, "notes") == 0) {
+    url += window->nightcap_latest.empty()
+               ? "/releases"
+               : "/releases/tag/v" + window->nightcap_latest;
+  } else if (g_strcmp0(link, "issues") == 0) {
+    url += "/issues";
+  }
+  GtkUriLauncher* launcher = gtk_uri_launcher_new(url.c_str());
+  gtk_uri_launcher_launch(launcher, GTK_WINDOW(window->widget), nullptr,
+                          nullptr, nullptr);
+  g_object_unref(launcher);
+}
+
+GtkWidget* BuildLinksGroup(SettingsWindow* window) {
+  GtkWidget* group = adw_preferences_group_new();
+  adw_preferences_group_set_title(ADW_PREFERENCES_GROUP(group), "Links");
+  const struct {
+    const char* link;
+    const char* title;
+    const char* subtitle;
+  } links[] = {
+      {"notes", "What's new", "The newest release's notes on GitHub"},
+      {"source", "Source code", "github.com/CoderDayton/nightcap"},
+      {"issues", "Report a bug", "Attach the log copied below"},
+  };
+  for (const auto& link : links) {
+    GtkWidget* row = adw_action_row_new();
+    adw_preferences_row_set_title(ADW_PREFERENCES_ROW(row), link.title);
+    adw_action_row_set_subtitle(ADW_ACTION_ROW(row), link.subtitle);
+    gtk_list_box_row_set_activatable(GTK_LIST_BOX_ROW(row), TRUE);
+    adw_action_row_add_suffix(
+        ADW_ACTION_ROW(row),
+        gtk_image_new_from_icon_name("adw-external-link-symbolic"));
+    g_object_set_data(G_OBJECT(row), "link", const_cast<char*>(link.link));
+    g_signal_connect(row, "activated", G_CALLBACK(OnLinkActivated), window);
+    adw_preferences_group_add(ADW_PREFERENCES_GROUP(group), row);
+  }
+  return group;
+}
+
 GtkWidget* BuildAboutGroup(SettingsWindow* window) {
   GtkWidget* group = adw_preferences_group_new();
-  adw_preferences_group_set_title(ADW_PREFERENCES_GROUP(group), "About");
+  adw_preferences_group_set_title(ADW_PREFERENCES_GROUP(group), "Support");
   GtkWidget* row = adw_action_row_new();
   adw_preferences_row_set_title(ADW_PREFERENCES_ROW(row), "Version");
   adw_action_row_set_subtitle(ADW_ACTION_ROW(row), BuildVersionText().c_str());
@@ -2988,6 +3198,9 @@ GtkWidget* BuildPages(SettingsWindow* window) {
     gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(page_widget),
                                    GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
     gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(page_widget), clamp);
+    if (page.name == "about") {
+      gtk_box_append(GTK_BOX(groups), BuildAboutHero(*window));
+    }
     for (const SettingsGroup& group : page.groups) {
       GtkWidget* group_widget = adw_preferences_group_new();
       adw_preferences_group_set_title(ADW_PREFERENCES_GROUP(group_widget),
@@ -3042,7 +3255,8 @@ GtkWidget* BuildPages(SettingsWindow* window) {
       }
       gtk_box_append(GTK_BOX(groups), group_widget);
     }
-    if (page.name == "advanced") {
+    if (page.name == "about") {
+      gtk_box_append(GTK_BOX(groups), BuildLinksGroup(window));
       gtk_box_append(GTK_BOX(groups), BuildAboutGroup(window));
     }
     gtk_stack_add_named(GTK_STACK(stack), page_widget,
@@ -3167,6 +3381,8 @@ void OnActivate(GtkApplication* application, gpointer user_data) {
     return;
   }
 
+  adw_style_manager_set_color_scheme(adw_style_manager_get_default(),
+                                     ADW_COLOR_SCHEME_FORCE_DARK);
   GtkCssProvider* style = gtk_css_provider_new();
   gtk_css_provider_load_from_string(style, kWindowStyle);
   gtk_style_context_add_provider_for_display(
@@ -3177,8 +3393,8 @@ void OnActivate(GtkApplication* application, gpointer user_data) {
   GtkWidget* window_widget = adw_application_window_new(application);
   window->widget = window_widget;
   gtk_window_set_title(GTK_WINDOW(window_widget), "Nightcap Settings");
-  // Fits a 1366x768 screen with a panel.
-  gtk_window_set_default_size(GTK_WINDOW(window_widget), 1040, 760);
+  // Taller than a 1366x768 screen; window managers shrink it to fit there.
+  gtk_window_set_default_size(GTK_WINDOW(window_widget), 1040, 800);
   gtk_widget_set_size_request(window_widget, 360, 420);
   gtk_window_set_icon_name(GTK_WINDOW(window_widget), kApplicationId);
   g_signal_connect(window_widget, "close-request",
@@ -3230,6 +3446,7 @@ int main(int argc, char* argv[]) {
   window.font_dir = paths.custom_font_dir();
   window.logs_root = paths.logs_root();
   window.roblox_data_lock = mocktail::runtime::RobloxDataLockPath(paths);
+  window.roblox_version = mocktail::runtime::ActiveVersionName(paths);
   window.restart_program =
       absolute_path(mocktail::runtime::kRestartProgramVariable);
 

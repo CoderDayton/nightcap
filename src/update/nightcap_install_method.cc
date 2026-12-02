@@ -1,5 +1,7 @@
 #include "update/nightcap_install_method.h"
 
+#include <utility>
+
 #include <fcntl.h>
 #include <spawn.h>
 #include <sys/stat.h>
@@ -46,9 +48,21 @@ InstallMethod FromPackage(const InstallProbe& probe, InstallKind kind,
   // The release .pkg and the AUR source package share the name "nightcap",
   // so pacman installs always go through the AUR helper.
   if (kind == InstallKind::kArch) {
-    method.reason = "Installed as " + method.package +
-                    "; update it with your AUR helper.";
-    method.command = "paru -S " + method.package;
+    const std::pair<const char*, const char*> helpers[] = {
+        {"paru", "paru -S "}, {"yay", "yay -S "}, {"pikaur", "pikaur -S "},
+        {"aura", "aura -A "}, {"trizen", "trizen -S "}};
+    for (const auto& [helper, install] : helpers) {
+      if (probe.has_program(helper)) {
+        method.reason = "Installed from the AUR as " + method.package +
+                        "; update it with " + helper + ".";
+        method.command = install + method.package;
+        return method;
+      }
+    }
+    method.reason = "Installed from the AUR as " + method.package +
+                    "; build the new release with makepkg.";
+    method.command = "git clone https://aur.archlinux.org/" + method.package +
+                     ".git && cd " + method.package + " && makepkg -si";
     return method;
   }
   if (method.package != kReleasePackage) {
@@ -107,9 +121,12 @@ std::optional<std::string> Capture(const std::vector<std::string>& argv) {
   }
   close(pipe_fds[0]);
   int status = 0;
-  while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {
+  pid_t waited = -1;
+  while ((waited = waitpid(pid, &status, 0)) < 0 && errno == EINTR) {
   }
-  if (!WIFEXITED(status) || WEXITSTATUS(status) != 0) return std::nullopt;
+  if (waited != pid || !WIFEXITED(status) || WEXITSTATUS(status) != 0) {
+    return std::nullopt;
+  }
   while (!out.empty() && (out.back() == '\n' || out.back() == ' ')) {
     out.pop_back();
   }

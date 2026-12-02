@@ -8,12 +8,16 @@ Release notes on GitHub are taken from the matching section here.
 ### Added
 
 - Nightcap updates itself. It checks GitHub at most every 6 hours, and the AppImage installs a new
-  release in the background; the deb and Fedora rpm install it through pkexec. Settings has a Nightcap
-  version row with Check and Update, and `updates.nightcap` (`auto`, `notify` or `off`) picks how much
-  it does. Flatpak, Arch and Nix installs show their own update command instead.
+  release in the background; the deb and Fedora rpm install it through pkexec. Settings has a new About
+  page with the version, Roblox build, Check/Update and links, and a version pill beside the name that
+  turns into Update when a release is out. `updates.nightcap` (`auto`, `notify` or `off`) picks how much
+  it does. Flatpak, Arch and Nix installs show their own update command to copy instead; on Arch it
+  names the AUR helper you have, or the `makepkg` steps without one.
+- Settings is always dark, in neutral greys with one muted violet accent.
 - When Roblox stops letting the installed version join and the newest one fails its test launch with
-  this Nightcap, Nightcap asks to update itself before starting, then restarts on the new release.
-  Releases are checked against a signed `SHA256SUMS` before anything is installed.
+  this Nightcap, Nightcap asks to update itself before starting. The AppImage then restarts on the new
+  release; a deb or rpm asks to be started again. Releases are checked against a signed `SHA256SUMS`
+  before anything is installed.
 
 ### Fixed
 

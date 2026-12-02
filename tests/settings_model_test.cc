@@ -119,7 +119,8 @@ TEST_F(SettingsModelTest, PagesListEverySettingOnce) {
   EXPECT_EQ(titles, (std::vector<std::string_view>{
                         "Graphics", "Input", "Appearance", "Sounds", "Files",
                         "Performance", "Audio",
-                        "Network", "Discord", "Fleasion", "Advanced"}));
+                        "Network", "Discord", "Fleasion", "Advanced",
+                        "About"}));
 }
 
 TEST_F(SettingsModelTest, OnlyTextureCompressionAsksBeforeItIsTurnedOff) {
@@ -218,7 +219,7 @@ TEST_F(SettingsModelTest, PagesOfOneSectionAreNextToEachOther) {
 }
 
 TEST_F(SettingsModelTest, TheAdvancedPageOpensTheConfigFolder) {
-  const SettingsPage& advanced = SettingsPages().back();
+  const SettingsPage& advanced = SettingsPages()[SettingsPages().size() - 2];
   ASSERT_EQ(advanced.name, "advanced");
   const Setting& folder = Find("config_folder");
   EXPECT_EQ(folder.kind, SettingKind::kFolder);
@@ -274,24 +275,34 @@ TEST_F(SettingsModelTest, CursorsAreGreyedOutWhileTheSystemCursorIsOn) {
   EXPECT_TRUE(document.IsActive("font"));
 }
 
-TEST_F(SettingsModelTest, NightcapsOwnReleaseSitsUnderItsUpdateSetting) {
-  const Setting& release = Find("nightcap_release");
-  EXPECT_EQ(release.kind, SettingKind::kNightcapRelease);
+const SettingsPage& PageNamed(std::string_view name) {
   for (const SettingsPage& page : SettingsPages()) {
-    for (const SettingsGroup& group : page.groups) {
-      for (std::size_t i = 0; i + 1 < group.settings.size(); ++i) {
-        if (group.settings[i].key == "updates.nightcap") {
-          EXPECT_EQ(&group.settings[i + 1], &release);
-          return;
-        }
-      }
+    if (page.name == name) return page;
+  }
+  ADD_FAILURE() << "no page " << name;
+  return SettingsPages().front();
+}
+
+TEST_F(SettingsModelTest, TheLastPageIsAboutWithNightcapsOwnUpdates) {
+  const SettingsPage& about = SettingsPages().back();
+  EXPECT_EQ(about.name, "about");
+  EXPECT_EQ(about.section, "Other");
+  ASSERT_FALSE(about.groups.empty());
+  const auto& settings = about.groups.front().settings;
+  ASSERT_EQ(settings.size(), 2u);
+  EXPECT_EQ(&settings[0], &Find("nightcap_release"));
+  EXPECT_EQ(settings[0].kind, SettingKind::kNightcapRelease);
+  EXPECT_EQ(&settings[1], &Find("updates.nightcap"));
+  for (const SettingsGroup& group : PageNamed("advanced").groups) {
+    for (const Setting& setting : group.settings) {
+      EXPECT_NE(setting.key, "updates.nightcap");
+      EXPECT_NE(setting.key, "nightcap_release");
     }
   }
-  ADD_FAILURE() << "updates.nightcap has no row";
 }
 
 TEST_F(SettingsModelTest, TheAdvancedPageClearsTheRobloxCache) {
-  const SettingsPage& advanced = SettingsPages().back();
+  const SettingsPage& advanced = PageNamed("advanced");
   const Setting& cache = Find("roblox_cache");
   EXPECT_EQ(cache.kind, SettingKind::kCache);
   bool on_advanced = false;

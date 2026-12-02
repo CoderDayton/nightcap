@@ -12,6 +12,8 @@
 
 namespace mocktail::update {
 
+inline constexpr char kReleaseDownloadPrefix[] =
+    "https://github.com/CoderDayton/nightcap/releases/download/";
 inline constexpr char kSumsAsset[] = "SHA256SUMS";
 inline constexpr char kSumsSignatureAsset[] = "SHA256SUMS.sig";
 
