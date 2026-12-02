@@ -10,6 +10,8 @@ Release notes on GitHub are taken from the matching section here.
 - With Vulkan on NVIDIA under Wayland, joining a game no longer crashes when the window changes size
   during the join. Since 0.5.6, the join left two Vulkan surfaces on the window; Nightcap now keeps one
   surface for the window and gives it back to Roblox each time.
+- Resizing the window while a game loads no longer sends you back to the home screen. The new size now
+  goes to the game once it has started.
 
 ## [0.5.6] - 2026-12-01
 
