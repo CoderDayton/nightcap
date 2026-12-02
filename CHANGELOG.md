@@ -5,6 +5,8 @@ Release notes on GitHub are taken from the matching section here.
 
 ## [Unreleased]
 
+## [0.5.6] - 2026-12-01
+
 ### Changed
 
 - On ARM64, Nightcap runs Roblox 2.748.1527, the same version as x86-64, and new installs start on it.
@@ -13,8 +15,8 @@ Release notes on GitHub are taken from the matching section here.
   `HttpTraceError` line, so a refused action such as blocking a player says why. Each text is logged once.
 - `scripts/auto_update_roblox.sh` downloads its fallback Roblox version from APKPure like every other
   download, instead of a pinned Uptodown copy.
-- The Nix package is named `nightcap`, builds on aarch64 and uses current nixpkgs. Vulkan-Headers moved to
-  1.4.369.
+- The Nix package is named `nightcap`, builds on aarch64, uses current nixpkgs and lists only Linux
+  platforms. Vulkan-Headers moved to 1.4.369.
 
 ### Fixed
 
@@ -50,6 +52,7 @@ Release notes on GitHub are taken from the matching section here.
   breaks shader loading, and shows the `nullfs` mount that fixes it.
 - On FreeBSD, KDE on X11 keeps compositing while Nightcap runs. Nightcap no longer asks X11 to bypass the
   compositor there; `SDL_VIDEO_X11_NET_WM_BYPASS_COMPOSITOR=1` turns the request back on.
+- Nightcap builds on musl systems such as Chimera Linux again.
 
 ## [0.5.5] - 2026-11-27
 
@@ -708,7 +711,8 @@ First Nightcap release, forked from komaruworld/mocktail.
 - The FMOD output-device bridge is optional, so the updater no longer fails without it.
 - The AppImage build no longer fails on stale checksums for the slimmed Arch packages.
 
-[Unreleased]: https://github.com/CoderDayton/nightcap/compare/v0.5.5...HEAD
+[Unreleased]: https://github.com/CoderDayton/nightcap/compare/v0.5.6...HEAD
+[0.5.6]: https://github.com/CoderDayton/nightcap/releases/tag/v0.5.6
 [0.5.5]: https://github.com/CoderDayton/nightcap/releases/tag/v0.5.5
 [0.5.4]: https://github.com/CoderDayton/nightcap/releases/tag/v0.5.4
 [0.5.3]: https://github.com/CoderDayton/nightcap/releases/tag/v0.5.3

@@ -53,6 +53,17 @@
     <binary>mocktail</binary>
   </provides>
   <releases>
+    <release version="0.5.6" date="2026-12-01">
+      <description>
+        <ul>
+          <li>Joining a game or resizing the window no longer freezes on NVIDIA laptops where the driver is slow to replace a swapchain.</li>
+          <li>On AMD and Intel, Nightcap picks a working GPU driver, and starts with OpenGL when there is no Vulkan GPU.</li>
+          <li>ARM64 runs the same Roblox version as x86-64.</li>
+          <li>Text in Roblox's search bar is visible again, blocking players works, and games sized by screen size get the right layout.</li>
+          <li>Fixes for FreeBSD downloads, sound and compositing.</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.5.5" date="2026-11-27">
       <description>
         <ul>
