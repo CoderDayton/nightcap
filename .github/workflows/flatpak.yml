@@ -139,12 +139,30 @@ jobs:
         shell: bash
         timeout-minutes: 10
         run: |
+          set -Eeuo pipefail
           apt_opts=(-o Acquire::Retries=3 -o Acquire::http::Timeout=30)
-          sudo apt-get "${apt_opts[@]}" update
-          sudo apt-get "${apt_opts[@]}" install --yes \
-            flatpak flatpak-builder gnupg ostree
-          flatpak remote-add --user --if-not-exists flathub \
-            https://dl.flathub.org/repo/flathub.flatpakrepo
+          packages=(flatpak flatpak-builder gnupg ostree)
+          download() {
+            sudo apt-get "${apt_opts[@]}" update &&
+              sudo timeout 180 apt-get "${apt_opts[@]}" install --yes \
+                --download-only "${packages[@]}"
+          }
+          # Same slow Azure mirror as ci.yml; finished downloads stay cached.
+          if ! download; then
+            echo "::warning::Ubuntu mirror too slow, retrying on archive.ubuntu.com"
+            if [[ -f /etc/apt/apt-mirrors.txt ]]; then
+              echo "http://archive.ubuntu.com/ubuntu/" |
+                sudo tee /etc/apt/apt-mirrors.txt >/dev/null
+            fi
+            download
+          fi
+          sudo apt-get "${apt_opts[@]}" install --yes "${packages[@]}"
+          for attempt in 1 2 3; do
+            flatpak remote-add --user --if-not-exists flathub \
+              https://dl.flathub.org/repo/flathub.flatpakrepo && break
+            [[ $attempt -lt 3 ]] || exit 1
+            sleep $((attempt * 15))
+          done
 
       - name: Import signing key
         if: env.MOCKTAIL_PUBLISH == 'true'
