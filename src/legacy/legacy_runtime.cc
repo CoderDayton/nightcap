@@ -68,6 +68,7 @@
 #include "runtime/display_size.h"
 #include "runtime/environment.h"
 #include "runtime/discord_rpc.h"
+#include "plugins/nightcap/nightcap_plugins.h"
 #include "runtime/failure_dialog.h"
 #include "runtime/server_info_overlay.h"
 #include "runtime/luau_codegen_switch.h"
@@ -4768,6 +4769,8 @@ int mocktail::legacy::Run(const runtime::CommandLineOptions& options,
   if (!runtime_config.headless()) {
     server_info.Start();
   }
+  nightcap::plugins::NightcapPlugins plugins(process_environment,
+                                             CurrentRuntimePaths().config_root());
   mocktail::runtime::LuauCodegenMenuSwitch luau_codegen_switch(
       [&process_environment]() -> std::uint8_t* {
         if (process_environment.GetOr("MOCKTAIL_LUAU_CODEGEN_MENU_SWITCH",

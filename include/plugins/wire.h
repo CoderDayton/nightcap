@@ -3,6 +3,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <map>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -44,7 +45,52 @@ struct Event {
   nlohmann::json payload;
 };
 
-using Message = std::variant<Request, Response, Event>;
+// The helper never reads plugin files: the game sends the source of every
+// module, keyed by its path inside the plugin folder.
+struct Start {
+  std::string plugin;
+  std::string entry;
+  std::map<std::string, std::string> modules;
+  std::uint64_t memory_limit_bytes = 0;
+  std::uint32_t run_limit_ms = 0;
+  std::string edition;
+  std::string version;
+  // Dev mode shows console.debug.
+  bool dev = false;
+};
+
+struct Stop {
+  std::string plugin;
+};
+
+struct Started {
+  std::string plugin;
+  // The runtime's memory once the entry module has run.
+  std::uint64_t memory_bytes = 0;
+};
+
+enum class ExitReason { kStopped, kError, kMemoryLimit, kRunLimit };
+
+struct Exited {
+  std::string plugin;
+  ExitReason reason = ExitReason::kStopped;
+  std::string detail;
+};
+
+enum class ConsoleLevel { kLog, kWarn, kError };
+
+inline constexpr std::size_t kMaxConsoleLineBytes = 4096;
+
+struct Console {
+  std::string plugin;
+  ConsoleLevel level = ConsoleLevel::kLog;
+  std::string text;
+};
+
+using Message = std::variant<Request, Response, Event, Start, Stop, Started,
+                             Exited, Console>;
+
+std::string_view ExitReasonName(ExitReason reason);
 
 // The whole frame, length prefix included. Empty when the message is too big.
 std::string EncodeFrame(const Message& message);

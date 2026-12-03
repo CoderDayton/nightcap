@@ -105,6 +105,95 @@ TEST(PluginWireTest, RefusesMalformedMessagesWithoutAborting) {
   }
 }
 
+template <typename T>
+T RoundTrip(const T& message) {
+  const std::string frame = EncodeFrame(message);
+  EXPECT_GT(frame.size(), 4u);
+  std::string error;
+  const auto decoded = DecodeMessage(frame.substr(4), &error);
+  EXPECT_TRUE(decoded.has_value()) << error;
+  if (!decoded) return T{};
+  const T* back = std::get_if<T>(&*decoded);
+  EXPECT_NE(back, nullptr);
+  return back ? *back : T{};
+}
+
+TEST(PluginWireTest, RoundTripsTheHelperControlMessages) {
+  Start start;
+  start.plugin = "snake";
+  start.entry = "main.js";
+  start.modules = {{"main.js", "import './lib/a.js';"}, {"lib/a.js", ""}};
+  start.memory_limit_bytes = 32u << 20;
+  start.run_limit_ms = 250;
+  start.edition = "nightcap";
+  start.version = "0.6.0";
+  start.dev = true;
+  const Start start_back = RoundTrip(start);
+  EXPECT_EQ(start_back.edition, "nightcap");
+  EXPECT_EQ(start_back.version, "0.6.0");
+  EXPECT_TRUE(start_back.dev);
+  EXPECT_EQ(start_back.plugin, "snake");
+  EXPECT_EQ(start_back.entry, "main.js");
+  EXPECT_EQ(start_back.modules, start.modules);
+  EXPECT_EQ(start_back.memory_limit_bytes, 32u << 20);
+  EXPECT_EQ(start_back.run_limit_ms, 250u);
+
+  Stop stop;
+  stop.plugin = "snake";
+  EXPECT_EQ(RoundTrip(stop).plugin, "snake");
+
+  Started started;
+  started.plugin = "snake";
+  started.memory_bytes = 123456;
+  EXPECT_EQ(RoundTrip(started).memory_bytes, 123456u);
+
+  for (ExitReason reason : {ExitReason::kStopped, ExitReason::kError,
+                            ExitReason::kMemoryLimit, ExitReason::kRunLimit}) {
+    Exited exited;
+    exited.plugin = "snake";
+    exited.reason = reason;
+    exited.detail = "why";
+    const Exited back = RoundTrip(exited);
+    EXPECT_EQ(back.reason, reason) << ExitReasonName(reason);
+    EXPECT_EQ(back.detail, "why");
+  }
+
+  for (ConsoleLevel level :
+       {ConsoleLevel::kLog, ConsoleLevel::kWarn, ConsoleLevel::kError}) {
+    Console console;
+    console.plugin = "snake";
+    console.level = level;
+    console.text = "hello";
+    const Console back = RoundTrip(console);
+    EXPECT_EQ(back.level, level);
+    EXPECT_EQ(back.text, "hello");
+  }
+}
+
+TEST(PluginWireTest, RefusesBadControlMessages) {
+  for (const char* json :
+       {R"({"type":"start","plugin":"snake","entry":"main.js","modules":{},"memory":1,"run_ms":1})",
+        R"({"type":"start","plugin":"snake","entry":"main.js","modules":{"main.js":"","../x.js":""},"memory":1,"run_ms":1})",
+        R"({"type":"start","plugin":"snake","entry":"main.js","modules":{"main.js":3},"memory":1,"run_ms":1})",
+        R"({"type":"start","plugin":"snake","entry":"main.js","modules":{"main.js":""},"memory":0,"run_ms":1})",
+        R"({"type":"exited","plugin":"snake","reason":"bored"})",
+        R"({"type":"console","plugin":"snake","level":"shout","text":"x"})",
+        R"({"type":"console","plugin":"snake","level":"log"})",
+        R"({"type":"stop"})"}) {
+    std::string error;
+    EXPECT_FALSE(DecodeMessage(json, &error).has_value()) << json;
+    EXPECT_FALSE(error.empty()) << json;
+  }
+}
+
+TEST(PluginWireTest, ConsoleLinesAreCutToTheLimit) {
+  Console console;
+  console.plugin = "snake";
+  console.text = std::string(kMaxConsoleLineBytes + 100, 'x');
+  const Console back = RoundTrip(console);
+  EXPECT_LE(back.text.size(), kMaxConsoleLineBytes);
+}
+
 TEST(PluginWireTest, ReaderReassemblesFramesSplitAnywhere) {
   Event first;
   first.plugin = "snake";

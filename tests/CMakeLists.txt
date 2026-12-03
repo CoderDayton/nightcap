@@ -160,7 +160,7 @@ foreach(plugin_test
     plugin_wire_test)
   add_executable(${plugin_test} ${plugin_test}.cc)
   target_link_libraries(${plugin_test} PRIVATE
-    Mocktail::PluginCore
+    Nightcap::PluginCore
     GTest::gtest_main
     Threads::Threads
   )
@@ -172,6 +172,37 @@ add_executable(plugin_quickjs_test plugin_quickjs_test.cc)
 target_link_libraries(plugin_quickjs_test PRIVATE qjs GTest::gtest_main)
 mocktail_apply_compile_options(plugin_quickjs_test)
 gtest_discover_tests(plugin_quickjs_test)
+add_executable(plugin_helper_test plugin_helper_test.cc)
+target_link_libraries(plugin_helper_test PRIVATE
+  Nightcap::PluginCore
+  GTest::gtest_main
+)
+target_compile_definitions(plugin_helper_test PRIVATE
+  NIGHTCAP_PLUGINS_HELPER="$<TARGET_FILE:nightcap_plugins>")
+add_dependencies(plugin_helper_test nightcap_plugins)
+mocktail_apply_compile_options(plugin_helper_test)
+gtest_discover_tests(plugin_helper_test)
+add_executable(plugin_lockdown_probe plugin_lockdown_probe.cc
+  ${PROJECT_SOURCE_DIR}/src/plugins/helper/lockdown.cc)
+target_include_directories(plugin_lockdown_probe PRIVATE
+  ${PROJECT_SOURCE_DIR}/src)
+target_link_libraries(plugin_lockdown_probe PRIVATE Threads::Threads)
+mocktail_apply_compile_options(plugin_lockdown_probe)
+add_test(NAME PluginLockdownTest
+  COMMAND plugin_lockdown_probe ${PROJECT_SOURCE_DIR}/CMakeLists.txt)
+add_executable(plugin_host_test plugin_host_test.cc)
+target_include_directories(plugin_host_test PRIVATE ${PROJECT_SOURCE_DIR}/src)
+target_link_libraries(plugin_host_test PRIVATE
+  Nightcap::PluginHost
+  GTest::gtest_main
+)
+target_compile_definitions(plugin_host_test PRIVATE
+  NIGHTCAP_PLUGINS_HELPER="$<TARGET_FILE:nightcap_plugins>"
+  MOCKTAIL_LOCKDOWN_PROBE="$<TARGET_FILE:plugin_lockdown_probe>"
+  MOCKTAIL_SECRET_FILE="${PROJECT_SOURCE_DIR}/CMakeLists.txt")
+add_dependencies(plugin_host_test nightcap_plugins plugin_lockdown_probe)
+mocktail_apply_compile_options(plugin_host_test)
+gtest_discover_tests(plugin_host_test)
 add_test(NAME PluginEngineImportsTest
   COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/plugin_engine_imports_test.sh
           ${CMAKE_NM} $<TARGET_FILE:qjs>)

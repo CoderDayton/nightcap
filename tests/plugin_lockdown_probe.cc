@@ -1,0 +1,86 @@
+// Test-only: installs the helper's filter, then tries what a plugin must never
+// do. Prints one line per attempt and exits 0 only if every one was refused.
+// With --no-lockdown it checks only what bwrap itself must block.
+#include <arpa/inet.h>
+#include <fcntl.h>
+#include <netinet/in.h>
+#include <sys/socket.h>
+#include <sys/stat.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+#include <cerrno>
+#include <cstdio>
+#include <cstring>
+#include <string>
+#include <thread>
+
+#include "plugins/helper/lockdown.h"
+
+namespace {
+
+int failures = 0;
+
+void Expect(const char* what, bool refused) {
+  std::printf("%s %s\n", refused ? "refused" : "ALLOWED", what);
+  if (!refused) ++failures;
+}
+
+bool Reaches(const char* address) {
+  const int fd = socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
+  if (fd < 0) return false;
+  sockaddr_in target{};
+  target.sin_family = AF_INET;
+  target.sin_port = htons(53);
+  inet_pton(AF_INET, address, &target.sin_addr);
+  const bool reached =
+      connect(fd, reinterpret_cast<sockaddr*>(&target), sizeof(target)) == 0;
+  close(fd);
+  return reached;
+}
+
+}
+
+int main(int argc, char** argv) {
+  // A file the plugin must not read, e.g. one under $HOME.
+  const char* secret = argc > 1 ? argv[1] : "/etc/passwd";
+  if (argc > 2 && std::strcmp(argv[2], "--no-lockdown") == 0) {
+    Expect("open a file outside", open(secret, O_RDONLY) < 0);
+    Expect("reach the network", !Reaches("1.1.1.1"));
+    return failures == 0 ? 0 : 1;
+  }
+  // Like one the game leaks into the helper: no O_CLOEXEC.
+  const int inherited = open(secret, O_RDONLY);
+  std::string error;
+  if (!nightcap::plugins::helper::LockDown(&error)) {
+    std::printf("lockdown failed: %s\n", error.c_str());
+    return 2;
+  }
+  // A thread still starts: that is how every plugin runs.
+  bool ran = false;
+  std::thread([&] { ran = true; }).join();
+  std::printf("%s thread\n", ran ? "started" : "FAILED");
+  if (!ran) ++failures;
+
+  Expect("open a file outside", open(secret, O_RDONLY) < 0);
+  Expect("open /etc/passwd", open("/etc/passwd", O_RDONLY) < 0);
+  Expect("socket inet", socket(AF_INET, SOCK_STREAM, 0) < 0);
+  Expect("socket unix", socket(AF_UNIX, SOCK_STREAM, 0) < 0);
+  // Paths that do not exist: an allowed call fails with ENOENT, not EPERM.
+  const char* missing = "/nonexistent-nightcap-probe";
+  Expect("unlink", unlink(missing) < 0 && errno == EPERM);
+  Expect("rename", rename(missing, "/nonexistent-nightcap-probe-2") < 0 &&
+                       errno == EPERM);
+  Expect("truncate", truncate(missing, 0) < 0 && errno == EPERM);
+  Expect("chmod", chmod(missing, 0777) < 0 && errno == EPERM);
+  // A descriptor the game left open is closed before plugins run.
+  Expect("keep an inherited descriptor",
+         inherited < 0 || fcntl(inherited, F_GETFD) < 0);
+  char* const args[] = {const_cast<char*>("/bin/true"), nullptr};
+  Expect("exec", execv("/bin/true", args) < 0);
+  const pid_t child = fork();
+  if (child == 0) _exit(0);
+  if (child > 0) waitpid(child, nullptr, 0);
+  Expect("fork", child < 0);
+  return failures == 0 ? 0 : 1;
+}

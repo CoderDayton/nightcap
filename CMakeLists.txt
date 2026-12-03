@@ -434,17 +434,37 @@ target_link_libraries(qjs PUBLIC Threads::Threads m)
 
 # Shared with Nightcap Mac, so it uses only the standard library and
 # nlohmann_json.
-add_library(mocktail_plugin_core STATIC
+add_library(nightcap_plugin_core STATIC
   src/plugins/core/capability.cc
   src/plugins/core/files.cc
   src/plugins/core/manifest.cc
   src/plugins/core/state_store.cc
   src/plugins/core/wire.cc
 )
-add_library(Mocktail::PluginCore ALIAS mocktail_plugin_core)
-target_include_directories(mocktail_plugin_core PUBLIC include PRIVATE src)
-target_link_libraries(mocktail_plugin_core PUBLIC nlohmann_json::nlohmann_json)
-mocktail_apply_compile_options(mocktail_plugin_core)
+add_library(Nightcap::PluginCore ALIAS nightcap_plugin_core)
+target_include_directories(nightcap_plugin_core PUBLIC include PRIVATE src)
+target_link_libraries(nightcap_plugin_core PUBLIC nlohmann_json::nlohmann_json)
+mocktail_apply_compile_options(nightcap_plugin_core)
+
+add_library(nightcap_plugin_host STATIC
+  src/plugins/host/host.cc
+  src/plugins/host/launch.cc
+)
+add_library(Nightcap::PluginHost ALIAS nightcap_plugin_host)
+target_include_directories(nightcap_plugin_host PRIVATE src)
+target_link_libraries(nightcap_plugin_host PUBLIC Nightcap::PluginCore
+  Threads::Threads)
+mocktail_apply_compile_options(nightcap_plugin_host)
+
+add_executable(nightcap_plugins
+  src/plugins/helper/lockdown.cc
+  src/plugins/helper/main.cc
+  src/plugins/helper/runner.cc
+  src/plugins/helper/sdk_source.cc
+)
+target_include_directories(nightcap_plugins PRIVATE src)
+target_link_libraries(nightcap_plugins PRIVATE Nightcap::PluginCore qjs)
+mocktail_apply_compile_options(nightcap_plugins)
 
 add_library(mocktail_settings_model STATIC
   src/ui/cursor_slots.cc
@@ -699,8 +719,11 @@ mocktail_apply_compile_options(mocktail_jni_onload_watchdog)
 
 add_library(mocktail_legacy_runtime STATIC
   src/legacy/legacy_runtime.cc
+  src/plugins/nightcap/nightcap_plugins.cc
   src/runtime/roblox_text_input_jni_bridge.cc
 )
+set_property(SOURCE src/plugins/nightcap/nightcap_plugins.cc APPEND PROPERTY
+  COMPILE_DEFINITIONS "MOCKTAIL_PROJECT_VERSION=\"${PROJECT_VERSION}\"")
 target_include_directories(mocktail_legacy_runtime PRIVATE include src)
 mocktail_apply_compile_options(mocktail_legacy_runtime)
 if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
@@ -710,6 +733,7 @@ if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
   )
 endif()
 target_link_libraries(mocktail_legacy_runtime PRIVATE
+  Nightcap::PluginHost
   mocktail_jni_onload_watchdog
   mocktail_legacy_jnivm
   mocktail_compat
@@ -807,6 +831,7 @@ install(TARGETS
     mocktail_settings
     mocktail_webview_helper
     mocktail_cookie_helper
+    nightcap_plugins
     mocktail_audio_sdl
     mocktail_opensles
     stub_sys_m
@@ -963,7 +988,8 @@ include(CPack)
 
 add_dependencies(mocktail all_stubs)
 add_dependencies(mocktail mocktail_failure_dialog mocktail_settings)
-add_dependencies(mocktail mocktail_webview_helper mocktail_cookie_helper)
+add_dependencies(mocktail mocktail_webview_helper mocktail_cookie_helper
+  nightcap_plugins)
 
 if(BUILD_TESTING)
   add_subdirectory(tests)

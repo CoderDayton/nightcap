@@ -42,8 +42,10 @@ TEST(PluginCapabilityTest, MethodsAreUniqueAndResolve) {
     EXPECT_EQ(CapabilityForMethod(method.method), method.capability)
         << method.method;
   }
-  EXPECT_EQ(CapabilityForMethod("log.write"), Capability::kLog);
   EXPECT_EQ(CapabilityForMethod("presence.set"), Capability::kPresenceSet);
+  // console is the log, and publishing declares: neither needs a method.
+  EXPECT_FALSE(CapabilityForMethod("log.write").has_value());
+  EXPECT_FALSE(CapabilityForMethod("events.declare").has_value());
   EXPECT_FALSE(CapabilityForMethod("fs.read").has_value());
   EXPECT_FALSE(CapabilityForMethod("").has_value());
 }
@@ -53,8 +55,10 @@ TEST(PluginCapabilityTest, EventsAreUnique) {
   for (const EventInfo& event : Events()) {
     EXPECT_TRUE(events.insert(event.event).second) << event.event;
   }
-  EXPECT_TRUE(events.count("session.start"));
+  EXPECT_TRUE(events.count("session.stop"));
   EXPECT_TRUE(events.count("game.phase"));
+  // Top-level code is the start.
+  EXPECT_FALSE(events.count("session.start"));
 }
 
 TEST(PluginCapabilityTest, FlagsWriteAppliesAtNextLaunch) {
@@ -64,8 +68,8 @@ TEST(PluginCapabilityTest, FlagsWriteAppliesAtNextLaunch) {
 
 TEST(PluginCapabilityTest, UnknownNamesResolveToNothing) {
   EXPECT_FALSE(CapabilityNamed("flags.write.dynamic").has_value());
-  EXPECT_FALSE(CapabilityNamed("LOG").has_value());
+  EXPECT_FALSE(CapabilityNamed("log").has_value());
 }
 
-}  // namespace
-}  // namespace nightcap::plugins
+}
+}

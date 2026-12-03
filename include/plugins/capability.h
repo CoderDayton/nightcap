@@ -12,7 +12,6 @@
 namespace nightcap::plugins {
 
 enum class Capability : std::uint8_t {
-  kLog,
   kGameRead,
   kPresenceSet,
   kNotifySend,
@@ -25,7 +24,7 @@ enum class Capability : std::uint8_t {
   kEventsSubscribe,
 };
 
-inline constexpr std::size_t kCapabilityCount = 11;
+inline constexpr std::size_t kCapabilityCount = 10;
 
 enum class Applies : std::uint8_t { kNow, kNextLaunch };
 

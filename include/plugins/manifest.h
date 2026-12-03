@@ -40,6 +40,9 @@ struct ManifestResult {
 
 bool IsValidPluginId(std::string_view id);
 
+// Relative, inside the plugin folder, without "..", ending in .js.
+bool IsModulePath(std::string_view path);
+
 // `folder_name` is the plugin's directory name; the id must equal it.
 ManifestResult ParseManifest(std::string_view text, std::string_view folder_name);
 

@@ -5,9 +5,6 @@ namespace nightcap::plugins {
 // In enum order: Describe() indexes it by the enum's value.
 const std::vector<CapabilityInfo>& Capabilities() {
   static const std::vector<CapabilityInfo> table = {
-      {Capability::kLog, "log",
-       "Writes lines to Nightcap's session log. Nothing leaves your computer.",
-       Applies::kNow},
       {Capability::kGameRead, "game.read",
        "Knows when you browse, join or play, and which place and server. Not "
        "your account or what you type.",
@@ -42,7 +39,6 @@ const std::vector<CapabilityInfo>& Capabilities() {
 
 const std::vector<MethodInfo>& Methods() {
   static const std::vector<MethodInfo> table = {
-      {"log.write", Capability::kLog},
       {"game.state", Capability::kGameRead},
       {"presence.set", Capability::kPresenceSet},
       {"presence.clear", Capability::kPresenceSet},
@@ -57,7 +53,6 @@ const std::vector<MethodInfo>& Methods() {
       {"flags.set", Capability::kFlagsWrite},
       {"data.get", Capability::kData},
       {"data.set", Capability::kData},
-      {"events.declare", Capability::kEventsPublish},
       {"events.publish", Capability::kEventsPublish},
       {"events.subscribe", Capability::kEventsSubscribe},
   };
@@ -66,7 +61,6 @@ const std::vector<MethodInfo>& Methods() {
 
 const std::vector<EventInfo>& Events() {
   static const std::vector<EventInfo> table = {
-      {"session.start", std::nullopt},
       {"session.stop", std::nullopt},
       {"prefs.change", std::nullopt},
       {"game.phase", Capability::kGameRead},
@@ -96,4 +90,4 @@ std::optional<Capability> CapabilityForMethod(std::string_view method) {
   return std::nullopt;
 }
 
-}  // namespace nightcap::plugins
+}

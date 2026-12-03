@@ -76,22 +76,6 @@ bool IsSemanticVersion(std::string_view version) {
          IsNumber(core.substr(second + 1));
 }
 
-bool IsSafeEntry(std::string_view entry) {
-  if (entry.empty() || entry.front() == '/' || entry.size() > 256) return false;
-  if (entry.size() < 4 || entry.substr(entry.size() - 3) != ".js") return false;
-  if (!IsPlainText(entry) || entry.find('\\') != std::string_view::npos) {
-    return false;
-  }
-  std::size_t start = 0;
-  for (;;) {
-    const std::size_t slash = entry.find('/', start);
-    const std::string_view part = entry.substr(start, slash - start);
-    if (part.empty() || part == "..") return false;
-    if (slash == std::string_view::npos) return true;
-    start = slash + 1;
-  }
-}
-
 // An optional string field, at most `limit` characters of plain text.
 bool ReadText(const nlohmann::json& object, const char* key, std::size_t limit,
               std::string* out, std::string* error) {
@@ -130,6 +114,22 @@ bool ReadStringArray(const nlohmann::json& object, const char* key,
 }
 
 }  // namespace
+
+bool IsModulePath(std::string_view path) {
+  if (path.empty() || path.front() == '/' || path.size() > 256) return false;
+  if (path.size() < 4 || path.substr(path.size() - 3) != ".js") return false;
+  if (!IsPlainText(path) || path.find('\\') != std::string_view::npos) {
+    return false;
+  }
+  std::size_t start = 0;
+  for (;;) {
+    const std::size_t slash = path.find('/', start);
+    const std::string_view part = path.substr(start, slash - start);
+    if (part.empty() || part == "..") return false;
+    if (slash == std::string_view::npos) return true;
+    start = slash + 1;
+  }
+}
 
 bool IsValidPluginId(std::string_view id) {
   if (id.size() < 2 || id.size() > 48) return false;
@@ -187,7 +187,7 @@ ManifestResult ParseManifest(std::string_view text,
 
   if (const auto entry = document.find("entry"); entry != document.end()) {
     if (!entry->is_string() ||
-        !IsSafeEntry(entry->get_ref<const std::string&>())) {
+        !IsModulePath(entry->get_ref<const std::string&>())) {
       return Refuse(
           "\"entry\" must be a relative path to a .js file inside the plugin "
           "folder, without \"..\"");

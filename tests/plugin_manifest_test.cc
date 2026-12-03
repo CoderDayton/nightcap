@@ -114,7 +114,7 @@ TEST(PluginManifestTest, RefusesCapabilityProblems) {
   ExpectRefused(head + R"("capabilities":["panels","fs.write"]})", "fs.write");
   ExpectRefused(head + R"("capabilities":"panels"})", "\"capabilities\"");
   ExpectRefused(head + R"("capabilities":[3]})", "\"capabilities\"");
-  ExpectRefused(R"({"id":"server-region","name":"x","capabilities":["log"]})",
+  ExpectRefused(R"({"id":"server-region","name":"x","capabilities":["game.read"]})",
                 "\"entry\"");
 }
 
