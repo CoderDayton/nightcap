@@ -3,6 +3,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <array>
 #include <cstdint>
 #include <limits>
 #include <string>
@@ -304,6 +305,33 @@ TEST(RobloxTextDisplayStateTest,
   EXPECT_FALSE(overlay.CopyFrame(frame.revision, rgba.data(), rgba.size()));
   EXPECT_TRUE(overlay.Shutdown().ok());
   EXPECT_FALSE(mocktail_text_overlay_may_present());
+}
+
+TEST(RobloxTextDisplayStateTest, LayersPutTheTextBoxOnTopAndDropItWhenHidden) {
+  RobloxTextSurfaceOverlay overlay;
+  ASSERT_TRUE(overlay.Initialize({800, 600}).ok());
+  std::array<MocktailTextOverlayFrameInfo, kNightcapTextOverlayMaxLayers> layers{};
+  EXPECT_EQ(nightcap_text_overlay_query_layers(layers.data(), layers.size()), 0U);
+
+  RobloxTextDisplayUpdate show = Show(3, "hi", 2);
+  show.area_height = 48;
+  RobloxTextDisplaySink sink = overlay.sink();
+  sink.update(sink.context, show);
+  MocktailTextOverlayFrameInfo text;
+  ASSERT_TRUE(overlay.QueryFrame(&text));
+  const std::uint32_t count =
+      nightcap_text_overlay_query_layers(layers.data(), layers.size());
+  ASSERT_GE(count, 1U);
+  EXPECT_EQ(layers[count - 1].revision, text.revision);
+  EXPECT_EQ(layers[count - 1].x, text.x);
+  EXPECT_EQ(nightcap_text_overlay_query_layers(layers.data(), 0), 0U);
+
+  RobloxTextDisplayUpdate hide;
+  hide.event = RobloxTextDisplayEvent::kHide;
+  hide.generation = 3;
+  sink.update(sink.context, hide);
+  EXPECT_EQ(nightcap_text_overlay_query_layers(layers.data(), layers.size()), 0U);
+  EXPECT_TRUE(overlay.Shutdown().ok());
 }
 
 TEST(RobloxTextDisplayStateTest,

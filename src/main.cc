@@ -1387,7 +1387,7 @@ int main(int argc, char* argv[]) {
             fixed, user,
             nightcap::plugins::ResolvePluginFlags(paths.config_root() / "plugins"));
     PrintPluginFlags(with_plugins);
-    setenv("MOCKTAIL_FFLAG_SOURCES", with_plugins.sources.dump().c_str(), 1);
+    setenv("NIGHTCAP_FFLAG_SOURCES", with_plugins.sources.dump().c_str(), 1);
     const std::string user_and_plugin_flags = with_plugins.values.dump();
     std::string client_settings_overrides;
     std::vector<std::string> kept_fflag_overrides;

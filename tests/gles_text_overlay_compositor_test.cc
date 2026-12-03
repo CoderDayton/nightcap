@@ -6,6 +6,7 @@
 
 #include <array>
 #include <cstring>
+#include <map>
 #include <memory>
 #include <vector>
 
@@ -33,6 +34,47 @@ bool Copy(std::uint64_t revision, void *data, std::size_t size) {
     return false;
   std::memcpy(data, g_pixels.data(), g_pixels.size());
   return true;
+}
+
+std::vector<MocktailTextOverlayFrameInfo> g_layers;
+std::map<std::uint64_t, std::vector<std::uint8_t>> g_layer_pixels;
+
+std::uint32_t QueryLayers(MocktailTextOverlayFrameInfo *frames,
+                          std::uint32_t capacity) {
+  ++g_queries;
+  std::uint32_t count = 0;
+  for (; count < g_layers.size() && count < capacity; ++count)
+    frames[count] = g_layers[count];
+  return count;
+}
+bool CopyLayer(std::uint64_t revision, void *data, std::size_t size) {
+  ++g_copies;
+  const auto found = g_layer_pixels.find(revision);
+  if (found == g_layer_pixels.end() || found->second.size() != size)
+    return false;
+  std::memcpy(data, found->second.data(), size);
+  return true;
+}
+
+MocktailTextOverlayFrameInfo Layer(std::uint64_t revision, int x, int y,
+                                   std::uint32_t side,
+                                   std::array<std::uint8_t, 4> rgba) {
+  MocktailTextOverlayFrameInfo frame;
+  frame.visible = 1;
+  frame.revision = revision;
+  frame.coordinate_width = 128;
+  frame.coordinate_height = 96;
+  frame.x = x;
+  frame.y = y;
+  frame.width = side;
+  frame.height = side;
+  frame.row_bytes = side * 4;
+  frame.rgba_bytes = std::uint64_t{side} * side * 4;
+  auto &pixels = g_layer_pixels[revision];
+  pixels.clear();
+  for (std::uint32_t i = 0; i < side * side; ++i)
+    pixels.insert(pixels.end(), rgba.begin(), rgba.end());
+  return frame;
 }
 
 TEST(GlesTextOverlayCompositorTest, InactiveNeedsNeitherWindowNorGlContext) {
@@ -287,6 +329,49 @@ TEST_F(GlesTextOverlayRenderingTest,
   EXPECT_FALSE(compositor->Draw(window));
   EXPECT_EQ(g_copies, 0);
   EXPECT_EQ(Snapshot(), before);
+  EXPECT_EQ(GL(GetError)(), GLenum{GL_NO_ERROR});
+}
+
+TEST_F(GlesTextOverlayRenderingTest, DrawsEveryLayerBottomFirst) {
+  g_layer_pixels.clear();
+  g_layers = {Layer(10, 16, 8, 2, {255, 0, 0, 255}),
+              Layer(20, 16, 8, 1, {0, 255, 0, 255}),
+              Layer(30, 60, 40, 1, {255, 255, 255, 255})};
+  GlesTextOverlayCompositor layered(
+      GlesTextOverlaySource{MayPresent, Query, CopyLayer, QueryLayers});
+  const auto before = Snapshot();
+  ASSERT_TRUE(layered.Draw(window));
+  EXPECT_EQ(Snapshot(), before);
+  EXPECT_EQ(Pixel(33, 17), (std::array<std::uint8_t, 4>{0, 255, 0, 255}));
+  EXPECT_EQ(Pixel(35, 19), (std::array<std::uint8_t, 4>{255, 0, 0, 255}));
+  EXPECT_EQ(Pixel(121, 81), (std::array<std::uint8_t, 4>{255, 255, 255, 255}));
+  EXPECT_EQ(Pixel(5, 5), (std::array<std::uint8_t, 4>{0, 0, 255, 255}));
+  EXPECT_EQ(GL(GetError)(), GLenum{GL_NO_ERROR});
+}
+
+TEST_F(GlesTextOverlayRenderingTest, SkipsABadLayerAndCachesEachLayer) {
+  g_layer_pixels.clear();
+  g_layers = {Layer(10, 16, 8, 2, {255, 0, 0, 255}),
+              Layer(20, 60, 40, 1, {0, 255, 0, 255})};
+  g_layers[0].row_bytes = 7;
+  GlesTextOverlayCompositor layered(
+      GlesTextOverlaySource{MayPresent, Query, CopyLayer, QueryLayers});
+  EXPECT_FALSE(layered.Draw(window));
+  EXPECT_EQ(g_copies, 1);
+  EXPECT_EQ(Pixel(121, 81), (std::array<std::uint8_t, 4>{0, 255, 0, 255}));
+  EXPECT_EQ(Pixel(33, 17), (std::array<std::uint8_t, 4>{0, 0, 255, 255}));
+
+  g_layers[0].row_bytes = 8;
+  ASSERT_TRUE(layered.Draw(window));
+  EXPECT_EQ(g_copies, 2);
+  EXPECT_EQ(Pixel(33, 17), (std::array<std::uint8_t, 4>{255, 0, 0, 255}));
+  ASSERT_TRUE(layered.Draw(window));
+  EXPECT_EQ(g_copies, 2);
+
+  g_layers.clear();
+  Clear();
+  EXPECT_TRUE(layered.Draw(window));
+  EXPECT_EQ(Pixel(121, 81), (std::array<std::uint8_t, 4>{0, 0, 255, 255}));
   EXPECT_EQ(GL(GetError)(), GLenum{GL_NO_ERROR});
 }
 

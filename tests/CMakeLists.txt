@@ -157,6 +157,7 @@ foreach(plugin_test
     plugin_capability_test
     plugin_launch_layers_test
     plugin_manifest_test
+    plugin_panel_test
     plugin_prefs_test
     plugin_state_store_test
     plugin_wire_test)
@@ -221,8 +222,8 @@ target_link_libraries(plugin_host_test PRIVATE
 )
 target_compile_definitions(plugin_host_test PRIVATE
   NIGHTCAP_PLUGINS_HELPER="$<TARGET_FILE:nightcap_plugins>"
-  MOCKTAIL_LOCKDOWN_PROBE="$<TARGET_FILE:plugin_lockdown_probe>"
-  MOCKTAIL_SECRET_FILE="${PROJECT_SOURCE_DIR}/CMakeLists.txt")
+  NIGHTCAP_LOCKDOWN_PROBE="$<TARGET_FILE:plugin_lockdown_probe>"
+  NIGHTCAP_SECRET_FILE="${PROJECT_SOURCE_DIR}/CMakeLists.txt")
 add_dependencies(plugin_host_test nightcap_plugins plugin_lockdown_probe)
 mocktail_apply_compile_options(plugin_host_test)
 gtest_discover_tests(plugin_host_test)
@@ -234,7 +235,7 @@ target_link_libraries(plugin_capabilities_test PRIVATE
 )
 target_compile_definitions(plugin_capabilities_test PRIVATE
   NIGHTCAP_PLUGINS_HELPER="$<TARGET_FILE:nightcap_plugins>"
-  MOCKTAIL_ROBLOX_SERVER="${CMAKE_CURRENT_SOURCE_DIR}/plugin_roblox_server.py")
+  NIGHTCAP_ROBLOX_SERVER="${CMAKE_CURRENT_SOURCE_DIR}/plugin_roblox_server.py")
 add_dependencies(plugin_capabilities_test nightcap_plugins)
 mocktail_apply_compile_options(plugin_capabilities_test)
 gtest_discover_tests(plugin_capabilities_test)

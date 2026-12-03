@@ -816,6 +816,34 @@ extern "C" bool mocktail_text_overlay_query(
   return false;
 }
 
+extern "C" std::uint32_t nightcap_text_overlay_query_layers(
+    MocktailTextOverlayFrameInfo* frames, std::uint32_t capacity) {
+  if (frames == nullptr || capacity == 0) {
+    return 0;
+  }
+  MocktailTextOverlayFrameInfo text{};
+  {
+    std::lock_guard<std::mutex> lock(
+        mocktail::runtime::g_active_overlay_mutex);
+    if (mocktail::runtime::g_active_overlay == nullptr ||
+        !mocktail::runtime::g_active_overlay->QueryFrame(&text)) {
+      text.visible = 0;
+    }
+  }
+  std::uint32_t count = 0;
+  // While typing, the text box replaces the HUD, as the single query does.
+  MocktailTextOverlayFrameInfo server_info{};
+  if (text.visible == 0 &&
+      mocktail::runtime::ServerInfoOverlay::QueryFrame(&server_info) &&
+      server_info.visible != 0) {
+    frames[count++] = server_info;
+  }
+  if (text.visible != 0 && count < capacity) {
+    frames[count++] = text;
+  }
+  return count;
+}
+
 extern "C" bool mocktail_text_overlay_copy(std::uint64_t revision, void* rgba,
                                            std::size_t rgba_capacity) {
   if ((revision & mocktail::runtime::ServerInfoOverlay::kRevisionBit) != 0) {

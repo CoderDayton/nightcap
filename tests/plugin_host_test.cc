@@ -426,16 +426,16 @@ class PluginBwrapTest : public ::testing::Test {
 };
 
 TEST_F(PluginBwrapTest, BwrapAloneHidesFilesAndTheNetwork) {
-  auto command = host::BwrapCommand(bwrap_, MOCKTAIL_LOCKDOWN_PROBE);
-  command.push_back(MOCKTAIL_SECRET_FILE);
+  auto command = host::BwrapCommand(bwrap_, NIGHTCAP_LOCKDOWN_PROBE);
+  command.push_back(NIGHTCAP_SECRET_FILE);
   command.push_back("--no-lockdown");
   const auto [status, output] = RunCommand(command);
   EXPECT_EQ(status, 0) << output;
 }
 
 TEST_F(PluginBwrapTest, TheHelpersSandboxRefusesEverything) {
-  auto command = host::BwrapCommand(bwrap_, MOCKTAIL_LOCKDOWN_PROBE);
-  command.push_back(MOCKTAIL_SECRET_FILE);
+  auto command = host::BwrapCommand(bwrap_, NIGHTCAP_LOCKDOWN_PROBE);
+  command.push_back(NIGHTCAP_SECRET_FILE);
   const auto [status, output] = RunCommand(command);
   EXPECT_EQ(status, 0) << output;
   EXPECT_NE(output.find("started thread"), std::string::npos) << output;

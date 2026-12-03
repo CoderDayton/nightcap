@@ -47,7 +47,7 @@ NightcapPlugins::NightcapPlugins(const mocktail::runtime::Environment& environme
   options.account_user_id = account_user_id;
   options.flags = AppliedFlags(
       environment.GetOr("MOCKTAIL_CLIENT_SETTINGS_OVERRIDES_JSON", "{}"),
-      environment.GetOr("MOCKTAIL_FFLAG_SOURCES", "{}"));
+      environment.GetOr("NIGHTCAP_FFLAG_SOURCES", "{}"));
   options.helper = mocktail::runtime::FindHelperProgram(
       environment, "NIGHTCAP_PLUGINS_HELPER", "nightcap_plugins");
   if (options.helper.empty()) {

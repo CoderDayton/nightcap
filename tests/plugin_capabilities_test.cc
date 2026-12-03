@@ -545,7 +545,7 @@ HostOptions RobloxOptions(HostOptions options, const TlsServer& server) {
 
 TEST_F(PluginCapabilitiesTest, RobloxHelpersReadThePublicApis) {
   TlsServer server;
-  if (!server.Start(root_, MOCKTAIL_ROBLOX_SERVER)) {
+  if (!server.Start(root_, NIGHTCAP_ROBLOX_SERVER)) {
     GTEST_SKIP() << "openssl or python3 is not available";
   }
   AddPlugin("social", std::string(kReport) + R"(
@@ -590,7 +590,7 @@ TEST_F(PluginCapabilitiesTest, RobloxHelpersReadThePublicApis) {
 
 TEST_F(PluginCapabilitiesTest, RobloxHelpersExplainWhatWentWrong) {
   TlsServer server;
-  if (!server.Start(root_, MOCKTAIL_ROBLOX_SERVER)) {
+  if (!server.Start(root_, NIGHTCAP_ROBLOX_SERVER)) {
     GTEST_SKIP() << "openssl or python3 is not available";
   }
   AddPlugin("careless", std::string(kReport) + R"(

@@ -440,6 +440,8 @@ add_library(nightcap_plugin_core STATIC
   src/plugins/core/files.cc
   src/plugins/core/launch_layers.cc
   src/plugins/core/manifest.cc
+  src/plugins/core/panel.cc
+  src/plugins/core/panel_render.cc
   src/plugins/core/prefs.cc
   src/plugins/core/state_store.cc
   src/plugins/core/wire.cc
