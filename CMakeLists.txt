@@ -438,6 +438,7 @@ target_link_libraries(qjs PUBLIC Threads::Threads m)
 add_library(nightcap_plugin_core STATIC
   src/plugins/core/capability.cc
   src/plugins/core/files.cc
+  src/plugins/core/launch_layers.cc
   src/plugins/core/manifest.cc
   src/plugins/core/prefs.cc
   src/plugins/core/state_store.cc
@@ -765,6 +766,7 @@ target_compile_definitions(mocktail PRIVATE
 )
 target_link_libraries(mocktail PRIVATE
   mocktail_legacy_runtime
+  Nightcap::PluginCore
   mocktail_auth_runtime_composition
   mocktail_failure_dialog_runtime
   mocktail_fmod_jni_audio_bridge

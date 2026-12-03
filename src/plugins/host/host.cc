@@ -26,6 +26,7 @@
 #include "plugins/host/launch.h"
 #include "plugins/host/plugin_files.h"
 #include "plugins/host/work_queue.h"
+#include "plugins/launch_layers.h"
 #include "plugins/manifest.h"
 #include "plugins/state_store.h"
 #include "plugins/wire.h"
@@ -668,8 +669,15 @@ struct PluginHost::State {
       plugin.subscriptions.insert(event);
       return Ok(request);
     }
+    if (method == "flags.list") return Ok(request, options.flags);
+    if (method == "flags.get") {
+      const nlohmann::json name = params.value("name", nlohmann::json());
+      if (!name.is_string()) return Fail(request, "flags.get: the name must be text");
+      const auto found = options.flags.find(name.get_ref<const std::string&>());
+      return Ok(request, found == options.flags.end() ? nlohmann::json() : *found);
+    }
     if (method.rfind("data.", 0) == 0 || method == "files.read" ||
-        method.rfind("storage.", 0) == 0) {
+        method.rfind("storage.", 0) == 0 || method == "flags.set") {
       const std::filesystem::path folder = plugin.folder;
       file_work.Post([this, request, from, folder] {
         PostReply(from, HandleFileWork(request, folder));
@@ -788,11 +796,68 @@ struct PluginHost::State {
     return Ok(request);
   }
 
-  // On file_work: data, files and storage, in order per plugin.
+  // On file_work. The plugin's own layer, applied at the next launch.
+  Response SetFlag(const Request& request) {
+    const nlohmann::json name = request.params.value("name", nlohmann::json());
+    if (!name.is_string() || !IsFlagName(name.get_ref<const std::string&>())) {
+      return Fail(request, "flags.set: " + name.dump() + " is not a flag name");
+    }
+    const nlohmann::json value = request.params.value("value", nlohmann::json());
+    if (!value.is_null() && !FlagValueText(value)) {
+      return Fail(request, "flags.set: the value must be text, true or false, or a "
+                           "whole number");
+    }
+    const std::filesystem::path path =
+        options.plugins_dir / "flags" / (request.plugin + ".json");
+    nlohmann::json layer = nlohmann::json::object();
+    const auto read = files::ReadRegularFile(path, kMaxFlagLayerBytes);
+    if (read.status == files::ReadStatus::kError) {
+      return Fail(request, "flags.set: " + read.error);
+    }
+    if (read.status == files::ReadStatus::kOk) {
+      auto parsed = nlohmann::json::parse(read.contents, nullptr, false);
+      if (parsed.is_object()) {
+        layer = std::move(parsed);
+      } else {
+        Log(request.plugin + ": flags/" + request.plugin +
+            ".json was unreadable; it starts again from this flag");
+      }
+    }
+    // One bad entry would skip the whole layer at launch.
+    for (auto entry = layer.begin(); entry != layer.end();) {
+      if (IsFlagName(entry.key()) && FlagValueText(entry.value())) {
+        ++entry;
+        continue;
+      }
+      Log(request.plugin + ": dropped " + entry.key() + " from flags/" +
+          request.plugin + ".json; it is not a flag Roblox can read");
+      entry = layer.erase(entry);
+    }
+    if (value.is_null()) {
+      layer.erase(name.get_ref<const std::string&>());
+    } else {
+      layer[name.get_ref<const std::string&>()] = value;
+    }
+    const std::string text = layer.dump();
+    if (layer.size() > kMaxFlagsPerLayer || text.size() > kMaxFlagLayerBytes) {
+      return Fail(request, "flags.set: at most " + std::to_string(kMaxFlagsPerLayer) +
+                               " flags and 256 KiB per plugin");
+    }
+    std::error_code made;
+    std::filesystem::create_directories(path.parent_path(), made);
+    std::string error;
+    if (!files::WriteFileAtomically(path, text, 0600, &error)) {
+      return Fail(request, "flags.set: " + error);
+    }
+    return Ok(request);
+  }
+
+  // On file_work: data, files, storage and flags.set, in order per plugin.
   Response HandleFileWork(const Request& request,
                           const std::filesystem::path& folder) {
     const std::string& method = request.method;
     const nlohmann::json& params = request.params;
+    if (method == "flags.set") return SetFlag(request);
     if (method.rfind("data.", 0) == 0) {
       DataDoc& doc = Data(request.plugin);
       if (method == "data.all") return Ok(request, doc.values);

@@ -242,6 +242,8 @@ bool IsValidPluginId(std::string_view id) {
   if (id.front() == '-' || id.back() == '-') return false;
   if (id.find("--") != std::string_view::npos) return false;
   if (id.substr(0, 8) == "nightcap") return false;
+  // These folders sit beside the plugins' and hold every plugin's files.
+  if (id == "data" || id == "flags" || id == "prefs") return false;
   return std::all_of(id.begin(), id.end(), [](char c) {
     return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-';
   });

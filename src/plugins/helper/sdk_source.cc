@@ -283,6 +283,13 @@ export const net = Object.freeze({
   },
 });
 
+export const flags = Object.freeze({
+  list: () => call("flags.list"),
+  get: (name) => call("flags.get", { name }),
+  // Applies at the next launch; null removes the plugin's value.
+  set: (name, value) => call("flags.set", { name, value: value ?? null }),
+});
+
 // Roblox's public APIs, the ones that answer without signing in. Each needs
 // net.fetch and its host in "network"; leaving out the user ID means the
 // signed-in account, which needs account.read.

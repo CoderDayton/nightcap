@@ -59,6 +59,15 @@ std::vector<std::string> Split(std::string_view path) {
   return parts;
 }
 
+// fdopendir takes the copy only when it succeeds.
+DIR* OpenListing(int fd) {
+  const int copy = dup(fd);
+  if (copy < 0) return nullptr;
+  DIR* dir = fdopendir(copy);
+  if (dir == nullptr) close(copy);
+  return dir;
+}
+
 // Opens the root, creating it (0700) when asked. Links above the root are the
 // user's own layout and are followed.
 Fd OpenRoot(const std::filesystem::path& root, bool create, std::string* error) {
@@ -104,7 +113,7 @@ bool RemoveTree(int parent, const char* name, std::string* error) {
     if (error) *error = Errno(name);
     return false;
   }
-  DIR* dir = fdopendir(dup(fd.get()));
+  DIR* dir = OpenListing(fd.get());
   if (dir == nullptr) {
     if (error) *error = Errno(name);
     return false;
@@ -135,7 +144,7 @@ bool RemoveTree(int parent, const char* name, std::string* error) {
 }
 
 std::uint64_t UsageBelow(int fd) {
-  DIR* dir = fdopendir(dup(fd));
+  DIR* dir = OpenListing(fd);
   if (dir == nullptr) return 0;
   std::uint64_t total = 0;
   while (dirent* entry = readdir(dir)) {
@@ -304,7 +313,7 @@ std::optional<std::vector<Entry>> ListInside(const std::filesystem::path& root,
     dir = WalkDirs(std::move(dir), parts, parts.size(), false, error);
     if (!dir) return std::nullopt;
   }
-  DIR* listing = fdopendir(dup(dir.get()));
+  DIR* listing = OpenListing(dir.get());
   if (listing == nullptr) {
     *error = Errno(std::string(path));
     return std::nullopt;

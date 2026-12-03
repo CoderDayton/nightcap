@@ -65,6 +65,11 @@ TEST(PluginManifestTest, IdRules) {
   EXPECT_FALSE(IsValidPluginId("a"));
   EXPECT_FALSE(IsValidPluginId(std::string(49, 'a')));
   EXPECT_TRUE(IsValidPluginId(std::string(48, 'a')));
+  // Folders beside the plugins that hold every plugin's files.
+  for (const char* shared : {"data", "flags", "prefs"}) {
+    EXPECT_FALSE(IsValidPluginId(shared)) << shared;
+  }
+  EXPECT_TRUE(IsValidPluginId("data-sync"));
   EXPECT_FALSE(IsValidPluginId("Server"));
   EXPECT_FALSE(IsValidPluginId("a_b"));
   EXPECT_FALSE(IsValidPluginId("-ab"));

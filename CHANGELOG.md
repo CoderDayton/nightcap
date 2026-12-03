@@ -9,7 +9,8 @@ Release notes on GitHub are taken from the matching section here.
 
 - Early plugin support: JavaScript plugins in a `plugins` folder beside `config.yaml` run in a sandboxed
   helper, each with its own memory, run-time and CPU limits. A plugin runs only once `plugins/state.json`
-  enables it, and can use only the capabilities granted there.
+  enables it, and can use only the capabilities granted there. Enabled plugins can set FastFlags for the
+  next launch, from a shipped `flags.json` or, with `flags.write`, while running; your `fflags.json` wins.
 
 ### Fixed
 

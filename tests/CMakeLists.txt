@@ -155,6 +155,7 @@ endforeach()
 
 foreach(plugin_test
     plugin_capability_test
+    plugin_launch_layers_test
     plugin_manifest_test
     plugin_prefs_test
     plugin_state_store_test

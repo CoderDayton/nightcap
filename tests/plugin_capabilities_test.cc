@@ -13,6 +13,7 @@
 #include <gtest/gtest.h>
 
 #include "plugins/host.h"
+#include "plugins/launch_layers.h"
 #include "plugin_tls_server.h"
 
 // Each capability: the allowed path, the refused path and the limit, run
@@ -534,6 +535,67 @@ TEST_F(PluginCapabilitiesTest, RobloxHelpersExplainWhatWentWrong) {
         "is not in \"network\""}) {
     EXPECT_TRUE(WaitForLine(line)) << Lines();
   }
+}
+
+TEST_F(PluginCapabilitiesTest, FlagsShowThisLaunchAndSetTheNext) {
+  AddPlugin("tuner", std::string(kReport) + R"(
+    import { flags } from "nightcap:plugin";
+    const all = await flags.list();
+    console.log("list", Object.keys(all).sort().join(","), all.FIntMine.source);
+    console.log("get", JSON.stringify(await flags.get("FIntTheirs")),
+                JSON.stringify(await flags.get("FIntNone")));
+    await flags.set("FIntTargetFps", 144);
+    await flags.set("FFlagBoost", true);
+    await flags.set("FStringGone", "x");
+    await flags.set("FStringGone", null);
+    await flags.set("bad name", 1).catch(report("name"));
+    await flags.set("FIntHalf", 1.5).catch(report("value"));
+    console.log("done");
+  )", R"(["flags.read","flags.write"])");
+  HostOptions options = Options();
+  options.flags = {{"FIntMine", {{"value", "144"}, {"source", "user"}}},
+                   {"FIntTheirs", {{"value", "5"}, {"source", "plugin:fps"}}},
+                   {"FIntCap", {{"value", "60"}, {"source", "nightcap"}}}};
+  {
+    PluginHost host(std::move(options));
+    host.Start();
+    ASSERT_TRUE(WaitForLine("tuner: done")) << Lines();
+    host.Shutdown(milliseconds(300));
+  }
+  EXPECT_TRUE(WaitForLine("tuner: list FIntCap,FIntMine,FIntTheirs user")) << Lines();
+  EXPECT_TRUE(WaitForLine(
+      R"(tuner: get {"source":"plugin:fps","value":"5"} null)")) << Lines();
+  EXPECT_TRUE(WaitForLine("tuner: name failed: RequestError: flags.set: \"bad name\" "
+                          "is not a flag name"))
+      << Lines();
+  EXPECT_TRUE(WaitForLine("tuner: value failed: RequestError: flags.set: the value "
+                          "must be text, true or false, or a whole number"))
+      << Lines();
+  // What it set is the plugin's layer at the next launch.
+  const PluginFlags next = ResolvePluginFlags(dir_);
+  EXPECT_EQ(next.flags.size(), 2u) << next.notes.size();
+  EXPECT_EQ(next.flags.at("FIntTargetFps").value, "144");
+  EXPECT_EQ(next.flags.at("FFlagBoost").value, "True");
+  EXPECT_EQ(next.flags.at("FFlagBoost").plugin, "tuner");
+}
+
+TEST_F(PluginCapabilitiesTest, SettingAFlagRepairsABadLayer) {
+  // A layer that would be skipped whole at launch, such as one edited by hand.
+  WriteFile(dir_ / "flags" / "tuner.json", R"({"FIntOld": 1.5, "FIntKept": 3})");
+  AddPlugin("tuner", std::string(kReport) + R"(
+    import { flags } from "nightcap:plugin";
+    await flags.set("FIntTargetFps", 144);
+    console.log("done");
+  )", R"(["flags.write"])");
+  {
+    PluginHost host(Options());
+    host.Start();
+    ASSERT_TRUE(WaitForLine("tuner: done")) << Lines();
+    host.Shutdown(milliseconds(300));
+  }
+  const PluginFlags next = ResolvePluginFlags(dir_);
+  EXPECT_EQ(next.flags.count("FIntTargetFps"), 1u) << next.notes.size();
+  EXPECT_EQ(next.flags.count("FIntOld"), 0u);
 }
 
 TEST_F(PluginCapabilitiesTest, PluginsHearEachOthersEvents) {

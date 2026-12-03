@@ -3,6 +3,7 @@
 #include <chrono>
 #include <cstdio>
 
+#include "plugins/launch_layers.h"
 #include "runtime/desktop_notification.h"
 #include "runtime/helper_environment.h"
 #include "runtime/helper_program.h"
@@ -44,6 +45,9 @@ NightcapPlugins::NightcapPlugins(const mocktail::runtime::Environment& environme
   options.plugins_dir = dir;
   options.storage_dir = data_root / "plugins" / "storage";
   options.account_user_id = account_user_id;
+  options.flags = AppliedFlags(
+      environment.GetOr("MOCKTAIL_CLIENT_SETTINGS_OVERRIDES_JSON", "{}"),
+      environment.GetOr("MOCKTAIL_FFLAG_SOURCES", "{}"));
   options.helper = mocktail::runtime::FindHelperProgram(
       environment, "NIGHTCAP_PLUGINS_HELPER", "nightcap_plugins");
   if (options.helper.empty()) {
