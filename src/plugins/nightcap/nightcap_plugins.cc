@@ -6,6 +6,7 @@
 #include "runtime/desktop_notification.h"
 #include "runtime/helper_environment.h"
 #include "runtime/helper_program.h"
+#include "runtime/roblox_universe.h"
 
 #ifndef MOCKTAIL_PROJECT_VERSION
 #define MOCKTAIL_PROJECT_VERSION "unknown"
@@ -58,9 +59,13 @@ NightcapPlugins::NightcapPlugins(const mocktail::runtime::Environment& environme
   options.service = [this](const ServiceCall& call) { return Serve(call); };
   host_ = std::make_unique<PluginHost>(std::move(options));
   host_->Start();
+  feed_ = std::make_unique<GamePhaseFeed>(
+      &mocktail::runtime::LookUpUniverseId,
+      [this](const nlohmann::json& payload) { Publish("game.phase", payload); });
 }
 
 NightcapPlugins::~NightcapPlugins() {
+  feed_.reset();
   if (host_) host_->Shutdown(std::chrono::milliseconds(300));
 }
 
@@ -80,14 +85,10 @@ void NightcapPlugins::Notify(void* context, RobloxExperiencePresencePhase phase,
   auto* self = static_cast<NightcapPlugins*>(context);
   // Only the place and the server: never access, link or reserved-server
   // codes, nor the launch data.
-  nlohmann::json payload = {{"phase", PhaseName(phase)}};
-  if (request != nullptr && request->place_id > 0) {
-    payload["placeId"] = request->place_id;
+  if (self->feed_) {
+    self->feed_->Notify(PhaseName(phase), request ? request->place_id : 0,
+                        request ? request->game_instance_id : std::string());
   }
-  if (request != nullptr && !request->game_instance_id.empty()) {
-    payload["jobId"] = request->game_instance_id;
-  }
-  self->Publish("game.phase", payload);
   if (self->next_.valid()) self->next_.notify(self->next_.context, phase, request);
 }
 

@@ -690,7 +690,7 @@ struct PluginHost::State {
       fetch_options.allow_loopback = options.fetch_allow_loopback;
       fetch_options.allow_any_port = options.fetch_allow_any_port;
       fetch_options.ca_file = options.fetch_ca_file;
-      fetch_options.resolve = options.fetch_resolve;
+      fetch_options.connect_to = options.fetch_connect_to;
       fetch_work.Post([this, request, from, fetch = std::move(*fetch),
                        network = plugin.manifest.network, fetch_options] {
         const host::FetchResponse got = host::Fetch(fetch, network, fetch_options);

@@ -9,6 +9,7 @@
 #include <nlohmann/json.hpp>
 
 #include "plugins/host.h"
+#include "plugins/nightcap/game_phase_feed.h"
 #include "runtime/discord_rpc.h"
 #include "runtime/environment.h"
 #include "runtime/roblox_experience_presence.h"
@@ -30,7 +31,7 @@ class NightcapPlugins {
 
   void Publish(std::string_view event, const nlohmann::json& payload);
 
-  // Publishes game.phase, then calls `next`.
+  // Queues game.phase for plugins, then calls `next`.
   mocktail::runtime::RobloxExperiencePresenceObserver observer(
       mocktail::runtime::RobloxExperiencePresenceObserver next);
 
@@ -42,6 +43,8 @@ class NightcapPlugins {
   mocktail::runtime::DiscordRpcSession& discord_;
   mocktail::runtime::RobloxExperiencePresenceObserver next_;
   std::unique_ptr<PluginHost> host_;
+  // Destroyed before host_ shuts down.
+  std::unique_ptr<GamePhaseFeed> feed_;
 };
 
 }

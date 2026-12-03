@@ -430,8 +430,7 @@ TEST_F(PluginCapabilitiesTest, FetchReachesOnlyListedHosts) {
   options.fetch_allow_loopback = true;
   options.fetch_allow_any_port = true;
   options.fetch_ca_file = server.cert().string();
-  options.fetch_resolve = {"users.roblox.com:" + std::to_string(server.port()) +
-                           ":127.0.0.1"};
+  options.fetch_connect_to = {server.ConnectTo("users.roblox.com", server.port())};
   PluginHost host(std::move(options));
   host.Start();
   EXPECT_TRUE(WaitForLine("fetcher: got 200 true true object", milliseconds(8000)))
@@ -443,6 +442,98 @@ TEST_F(PluginCapabilitiesTest, FetchReachesOnlyListedHosts) {
       << Lines();
   EXPECT_TRUE(WaitForLine("fetcher: object failed: TypeError: net.fetch: give text"))
       << Lines();
+}
+
+constexpr char kRobloxHosts[] =
+    R"("network":["users.roblox.com","friends.roblox.com","presence.roblox.com",)"
+    R"("games.roblox.com","thumbnails.roblox.com","groups.roblox.com"])";
+
+HostOptions RobloxOptions(HostOptions options, const TlsServer& server) {
+  options.fetch_allow_loopback = true;
+  options.fetch_ca_file = server.cert().string();
+  for (const char* host : {"users", "friends", "presence", "games", "thumbnails",
+                           "groups"}) {
+    options.fetch_connect_to.push_back(
+        server.ConnectTo(std::string(host) + ".roblox.com", 443));
+  }
+  return options;
+}
+
+TEST_F(PluginCapabilitiesTest, RobloxHelpersReadThePublicApis) {
+  TlsServer server;
+  if (!server.Start(root_, MOCKTAIL_ROBLOX_SERVER)) {
+    GTEST_SKIP() << "openssl or python3 is not available";
+  }
+  AddPlugin("social", std::string(kReport) + R"(
+    import { roblox } from "nightcap:plugin";
+    const me = await roblox.users.get();
+    console.log("me", me.id, me.name, (await roblox.users.get(42)).displayName);
+    const found = await roblox.users.find(["Builderman", "Shedletsky"]);
+    console.log("find", found.map((u) => `${u.id}:${u.name}`).join(","));
+    console.log("count", await roblox.friends.count(), await roblox.friends.count(7));
+    const people = await roblox.presence.get([7, 5]);
+    console.log("presence", people.map((p) =>
+        `${p.userId}:${p.status}:${p.placeId}:${p.universeId}`).join(","));
+    const [game] = await roblox.games.get([13058]);
+    console.log("game", game.name, game.rootPlaceId);
+    const heads = await roblox.thumbnails.headshots([1, 2]);
+    console.log("heads", heads.map((h) => `${h.id}=${h.url}`).join(","));
+    const icons = await roblox.thumbnails.placeIcons([1818], "512x512");
+    console.log("icons", icons.map((h) => `${h.id}=${h.url}`).join(","));
+    const groups = await roblox.groups.ofUser();
+    console.log("groups", groups.map((g) => `${g.group.name}/${g.role.name}`).join(","));
+    console.log("group", (await roblox.groups.get(7)).name);
+  )", R"(["net.fetch","account.read"])", true, kRobloxHosts);
+  HostOptions options = RobloxOptions(Options(), server);
+  options.account_user_id = 1234;
+  PluginHost host(std::move(options));
+  host.Start();
+  const auto wait = milliseconds(8000);
+  EXPECT_TRUE(WaitForLine("social: me 1234 user1234 User 42", wait)) << Lines();
+  EXPECT_TRUE(WaitForLine("social: find 100:builderman,101:shedletsky", wait)) << Lines();
+  EXPECT_TRUE(WaitForLine("social: count 234 7", wait)) << Lines();
+  EXPECT_TRUE(WaitForLine("social: presence 7:in-game:1818:13058,5:offline:null:null", wait))
+      << Lines();
+  EXPECT_TRUE(WaitForLine("social: game Game 13058 130580", wait)) << Lines();
+  EXPECT_TRUE(WaitForLine("social: heads 1=https://tr.rbxcdn.com/1/150x150/Png,"
+                          "2=https://tr.rbxcdn.com/2/150x150/Png", wait))
+      << Lines();
+  EXPECT_TRUE(WaitForLine("social: icons 1818=https://tr.rbxcdn.com/1818/512x512/Png", wait))
+      << Lines();
+  EXPECT_TRUE(WaitForLine("social: groups Roblox/Member", wait)) << Lines();
+  EXPECT_TRUE(WaitForLine("social: group Group 7", wait)) << Lines();
+}
+
+TEST_F(PluginCapabilitiesTest, RobloxHelpersExplainWhatWentWrong) {
+  TlsServer server;
+  if (!server.Start(root_, MOCKTAIL_ROBLOX_SERVER)) {
+    GTEST_SKIP() << "openssl or python3 is not available";
+  }
+  AddPlugin("careless", std::string(kReport) + R"(
+    import { roblox } from "nightcap:plugin";
+    await roblox.users.get().catch(report("signed-out"));
+    await roblox.users.get("1").catch(report("text-id"));
+    await roblox.games.get([]).catch(report("no-ids"));
+    await roblox.groups.get(404).catch(report("missing"));
+    await roblox.friends.count(1).catch(report("unlisted"));
+    console.log("done");
+  )", R"(["net.fetch","account.read"])", true,
+            R"("network":["users.roblox.com","games.roblox.com","groups.roblox.com"])");
+  PluginHost host(RobloxOptions(Options(), server));
+  host.Start();
+  ASSERT_TRUE(WaitForLine("careless: done", milliseconds(8000))) << Lines();
+  for (const char* line :
+       {"careless: signed-out failed: RequestError: roblox.users.get: no Roblox "
+        "account is signed in",
+        "careless: text-id failed: TypeError: roblox.users.get: \"1\" is not a "
+        "Roblox ID",
+        "careless: no-ids failed: TypeError: roblox.games.get: give 1 to 100 IDs",
+        "careless: missing failed: RequestError: roblox.groups.get: Roblox "
+        "answered 404",
+        "careless: unlisted failed: RequestError: net.fetch: friends.roblox.com "
+        "is not in \"network\""}) {
+    EXPECT_TRUE(WaitForLine(line)) << Lines();
+  }
 }
 
 TEST_F(PluginCapabilitiesTest, PluginsHearEachOthersEvents) {
@@ -558,8 +649,7 @@ TEST_F(PluginCapabilitiesTest, PluginsSendNoCredentials) {
   options.fetch_allow_loopback = true;
   options.fetch_allow_any_port = true;
   options.fetch_ca_file = server.cert().string();
-  options.fetch_resolve = {"users.roblox.com:" + std::to_string(server.port()) +
-                           ":127.0.0.1"};
+  options.fetch_connect_to = {server.ConnectTo("users.roblox.com", server.port())};
   PluginHost host(std::move(options));
   host.Start();
   EXPECT_TRUE(WaitForLine("friends: plain 200", milliseconds(8000))) << Lines();

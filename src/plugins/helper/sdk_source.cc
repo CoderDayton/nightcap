@@ -283,6 +283,127 @@ export const net = Object.freeze({
   },
 });
 
+// Roblox's public APIs, the ones that answer without signing in. Each needs
+// net.fetch and its host in "network"; leaving out the user ID means the
+// signed-in account, which needs account.read.
+function robloxId(id, where) {
+  if (!Number.isSafeInteger(id) || id <= 0) {
+    throw new TypeError(`roblox.${where}: ${JSON.stringify(id)} is not a Roblox ID`);
+  }
+  return id;
+}
+
+function robloxIds(ids, where) {
+  if (!Array.isArray(ids) || ids.length < 1 || ids.length > 100) {
+    throw new TypeError(`roblox.${where}: give 1 to 100 IDs`);
+  }
+  for (const id of ids) robloxId(id, where);
+  return ids;
+}
+
+async function robloxUser(id, where) {
+  if (id !== undefined) return robloxId(id, where);
+  const me = await account.get();
+  if (!me) throw new RequestError(`roblox.${where}: no Roblox account is signed in`);
+  return me.userId;
+}
+
+async function robloxJson(where, link, body) {
+  const init = body === undefined ? {} : {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  };
+  const response = await net.fetch(link, init);
+  if (!response.ok) {
+    throw new RequestError(`roblox.${where}: Roblox answered ${response.status}`);
+  }
+  return response.json();
+}
+
+const presenceStatus = ["offline", "online", "in-game", "in-studio", "invisible"];
+const thumbnail = ({ targetId, state, imageUrl }) =>
+  ({ id: targetId, state, url: imageUrl });
+
+export const roblox = Object.freeze({
+  users: Object.freeze({
+    async get(id) {
+      const user = await robloxUser(id, "users.get");
+      return robloxJson("users.get", `https://users.roblox.com/v1/users/${user}`);
+    },
+    async find(names) {
+      if (!Array.isArray(names) || names.length < 1 || names.length > 100 ||
+          !names.every((name) => typeof name === "string")) {
+        throw new TypeError("roblox.users.find: give 1 to 100 usernames");
+      }
+      const answer = await robloxJson("users.find",
+          "https://users.roblox.com/v1/usernames/users",
+          { usernames: names, excludeBannedUsers: false });
+      return answer.data.map(({ id, name, displayName, requestedUsername }) =>
+          ({ id, name, displayName, requestedUsername }));
+    },
+  }),
+  friends: Object.freeze({
+    async count(id) {
+      const user = await robloxUser(id, "friends.count");
+      const answer = await robloxJson("friends.count",
+          `https://friends.roblox.com/v1/users/${user}/friends/count`);
+      return answer.count;
+    },
+  }),
+  presence: Object.freeze({
+    // Without signing in, Roblox may leave out where someone is.
+    async get(ids) {
+      const answer = await robloxJson("presence.get",
+          "https://presence.roblox.com/v1/presence/users",
+          { userIds: robloxIds(ids, "presence.get") });
+      return answer.userPresences.map((p) => ({
+        userId: p.userId,
+        status: presenceStatus[p.userPresenceType] ?? "unknown",
+        placeId: p.placeId ?? null,
+        universeId: p.universeId ?? null,
+        lastLocation: p.lastLocation,
+      }));
+    },
+  }),
+  games: Object.freeze({
+    async get(universeIds) {
+      const list = robloxIds(universeIds, "games.get").join(",");
+      const answer = await robloxJson("games.get",
+          `https://games.roblox.com/v1/games?universeIds=${list}`);
+      return answer.data;
+    },
+  }),
+  thumbnails: Object.freeze({
+    async headshots(userIds, size = "150x150") {
+      const list = robloxIds(userIds, "thumbnails.headshots").join(",");
+      const answer = await robloxJson("thumbnails.headshots",
+          "https://thumbnails.roblox.com/v1/users/avatar-headshot?userIds=" +
+          `${list}&size=${encodeURIComponent(size)}&format=Png`);
+      return answer.data.map(thumbnail);
+    },
+    async placeIcons(placeIds, size = "150x150") {
+      const list = robloxIds(placeIds, "thumbnails.placeIcons").join(",");
+      const answer = await robloxJson("thumbnails.placeIcons",
+          "https://thumbnails.roblox.com/v1/places/gameicons?placeIds=" +
+          `${list}&size=${encodeURIComponent(size)}&format=Png`);
+      return answer.data.map(thumbnail);
+    },
+  }),
+  groups: Object.freeze({
+    async ofUser(id) {
+      const user = await robloxUser(id, "groups.ofUser");
+      const answer = await robloxJson("groups.ofUser",
+          `https://groups.roblox.com/v2/users/${user}/groups/roles`);
+      return answer.data;
+    },
+    async get(groupId) {
+      const group = robloxId(groupId, "groups.get");
+      return robloxJson("groups.get", `https://groups.roblox.com/v1/groups/${group}`);
+    },
+  }),
+});
+
 const eventName = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 const pluginEvent = /^[a-z0-9]+(-[a-z0-9]+)*\/[a-z0-9][a-z0-9._-]{0,63}$/;
 const subscribed = new Set();

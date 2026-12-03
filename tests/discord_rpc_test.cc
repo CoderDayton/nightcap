@@ -1,4 +1,5 @@
 #include "runtime/discord_rpc.h"
+#include "runtime/roblox_universe.h"
 
 #include <gtest/gtest.h>
 #include <sys/socket.h>
@@ -492,6 +493,20 @@ TEST(DiscordRpcTest, PublishesLifecycleActivitiesOverDiscordIpc) {
   (void)close(listener);
   std::error_code ignored;
   std::filesystem::remove_all(directory, ignored);
+}
+
+TEST(RobloxUniverseTest, ParsesOnlyAPositive64BitId) {
+  EXPECT_EQ(ParseUniverseId(nlohmann::json{{"universeId", 13058}}), 13058);
+  EXPECT_EQ(ParseUniverseId(nlohmann::json{{"universeId", 9223372036854775807ULL}}),
+            9223372036854775807LL);
+  for (const auto& bad : {nlohmann::json{{"universeId", 9223372036854775808ULL}},
+                          nlohmann::json{{"universeId", 0}},
+                          nlohmann::json{{"universeId", -5}},
+                          nlohmann::json{{"universeId", "13058"}},
+                          nlohmann::json{{"universeId", nullptr}},
+                          nlohmann::json::object(), nlohmann::json::array()}) {
+    EXPECT_EQ(ParseUniverseId(bad), std::nullopt) << bad.dump();
+  }
 }
 
 }  // namespace

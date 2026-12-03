@@ -194,6 +194,16 @@ target_compile_definitions(plugin_helper_test PRIVATE
 add_dependencies(plugin_helper_test nightcap_plugins)
 mocktail_apply_compile_options(plugin_helper_test)
 gtest_discover_tests(plugin_helper_test)
+add_executable(game_phase_feed_test game_phase_feed_test.cc
+  ${PROJECT_SOURCE_DIR}/src/plugins/nightcap/game_phase_feed.cc)
+target_include_directories(game_phase_feed_test PRIVATE ${PROJECT_SOURCE_DIR}/src)
+target_link_libraries(game_phase_feed_test PRIVATE
+  nlohmann_json::nlohmann_json
+  Threads::Threads
+  GTest::gtest_main
+)
+mocktail_apply_compile_options(game_phase_feed_test)
+gtest_discover_tests(game_phase_feed_test)
 add_executable(plugin_lockdown_probe plugin_lockdown_probe.cc
   ${PROJECT_SOURCE_DIR}/src/plugins/helper/lockdown.cc)
 target_include_directories(plugin_lockdown_probe PRIVATE
@@ -222,7 +232,8 @@ target_link_libraries(plugin_capabilities_test PRIVATE
   GTest::gtest_main
 )
 target_compile_definitions(plugin_capabilities_test PRIVATE
-  NIGHTCAP_PLUGINS_HELPER="$<TARGET_FILE:nightcap_plugins>")
+  NIGHTCAP_PLUGINS_HELPER="$<TARGET_FILE:nightcap_plugins>"
+  MOCKTAIL_ROBLOX_SERVER="${CMAKE_CURRENT_SOURCE_DIR}/plugin_roblox_server.py")
 add_dependencies(plugin_capabilities_test nightcap_plugins)
 mocktail_apply_compile_options(plugin_capabilities_test)
 gtest_discover_tests(plugin_capabilities_test)

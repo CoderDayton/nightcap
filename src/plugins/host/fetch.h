@@ -44,7 +44,8 @@ struct FetchOptions {
   // Tests only.
   bool allow_loopback = false;
   bool allow_any_port = false;
-  std::vector<std::string> resolve;
+  // curl CONNECT_TO entries: "host:port:connect-host:connect-port".
+  std::vector<std::string> connect_to;
   std::string ca_file;
   const std::atomic<bool>* cancel = nullptr;
 };

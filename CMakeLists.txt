@@ -289,6 +289,7 @@ add_library(mocktail_runtime STATIC
   src/runtime/crash_report_policy.cc
   src/runtime/discord_rpc.cc
   src/runtime/https_json.cc
+  src/runtime/roblox_universe.cc
   src/runtime/linuxulator_alsa.cc
   src/runtime/linuxulator_home.cc
   src/runtime/device_profile.cc
@@ -722,6 +723,7 @@ mocktail_apply_compile_options(mocktail_jni_onload_watchdog)
 
 add_library(mocktail_legacy_runtime STATIC
   src/legacy/legacy_runtime.cc
+  src/plugins/nightcap/game_phase_feed.cc
   src/plugins/nightcap/nightcap_plugins.cc
   src/runtime/roblox_text_input_jni_bridge.cc
 )

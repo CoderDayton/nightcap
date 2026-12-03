@@ -27,6 +27,7 @@
 
 #include "runtime/https_json.h"
 #include "runtime/owned_pthread.h"
+#include "runtime/roblox_universe.h"
 
 namespace mocktail {
 namespace runtime {
@@ -428,30 +429,11 @@ ResolvedPlaceMetadata ResolvePlaceMetadata(int64_t place_id,
   if (place_id <= 0) {
     return metadata;
   }
-  const std::optional<Json> universe =
-      GetHttpsJson("https://apis.roblox.com/universes/v1/places/" +
-                       std::to_string(place_id) + "/universe",
-                   cancel);
-  if (!universe.has_value() || !universe->contains("universeId")) {
+  const std::optional<int64_t> universe = LookUpUniverseId(place_id, cancel);
+  if (!universe.has_value()) {
     return metadata;
   }
-  const Json& identifier = (*universe)["universeId"];
-  int64_t universe_id = 0;
-  if (identifier.is_number_unsigned()) {
-    const uint64_t unsigned_id = identifier.get<uint64_t>();
-    if (unsigned_id >
-        static_cast<uint64_t>(std::numeric_limits<int64_t>::max())) {
-      return metadata;
-    }
-    universe_id = static_cast<int64_t>(unsigned_id);
-  } else if (identifier.is_number_integer()) {
-    universe_id = identifier.get<int64_t>();
-  } else {
-    return metadata;
-  }
-  if (universe_id <= 0) {
-    return metadata;
-  }
+  const int64_t universe_id = *universe;
   const std::optional<Json> game =
       GetHttpsJson("https://games.roblox.com/v1/games?universeIds=" +
                        std::to_string(universe_id),

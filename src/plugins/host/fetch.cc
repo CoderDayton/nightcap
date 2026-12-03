@@ -316,11 +316,11 @@ FetchResponse Fetch(FetchRequest request, const std::vector<std::string>& networ
     }
     Transfer transfer;
     transfer.options = &options;
-    curl_slist* resolve = nullptr;
-    for (const std::string& entry : options.resolve) {
-      resolve = curl_slist_append(resolve, entry.c_str());
+    curl_slist* connect_to = nullptr;
+    for (const std::string& entry : options.connect_to) {
+      connect_to = curl_slist_append(connect_to, entry.c_str());
     }
-    if (resolve != nullptr) curl_easy_setopt(curl, CURLOPT_RESOLVE, resolve);
+    if (connect_to != nullptr) curl_easy_setopt(curl, CURLOPT_CONNECT_TO, connect_to);
     curl_slist* headers = curl_slist_append(nullptr, "Expect:");
     for (const auto& [name, value] : request.headers) {
       headers = curl_slist_append(headers, (name + ": " + value).c_str());
@@ -361,7 +361,7 @@ FetchResponse Fetch(FetchRequest request, const std::vector<std::string>& networ
     curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &status);
     curl_easy_cleanup(curl);
     curl_slist_free_all(headers);
-    curl_slist_free_all(resolve);
+    curl_slist_free_all(connect_to);
 
     if (transfer.blocked_address) {
       response.error = checked->host + " resolves to " + transfer.address +

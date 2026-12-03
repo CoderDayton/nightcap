@@ -53,7 +53,7 @@ struct HostOptions {
   bool fetch_allow_loopback = false;
   bool fetch_allow_any_port = false;
   std::string fetch_ca_file;
-  std::vector<std::string> fetch_resolve;
+  std::vector<std::string> fetch_connect_to;
 };
 
 // The game's side: starts the helper, checks every request against the

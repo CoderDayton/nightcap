@@ -134,8 +134,7 @@ class PluginFetchServerTest : public ::testing::Test {
     options_.allow_any_port = true;
     options_.ca_file = server_.cert().string();
     options_.timeout = std::chrono::milliseconds(5000);
-    options_.resolve = {"users.roblox.com:" + std::to_string(server_.port()) +
-                        ":127.0.0.1"};
+    options_.connect_to = {server_.ConnectTo("users.roblox.com", server_.port())};
     url_ = "https://users.roblox.com:" + std::to_string(server_.port()) + "/";
   }
   void TearDown() override { fs::remove_all(dir_); }
