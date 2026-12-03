@@ -12,8 +12,10 @@ Release notes on GitHub are taken from the matching section here.
   enables it, and can use only the capabilities granted there. Enabled plugins can set FastFlags for the
   next launch, from a shipped `flags.json` or, with `flags.write`, while running; your `fflags.json` wins.
   With `panels`, a plugin can show up to two HUD panels over the game, styled and placed as it likes.
-  With `media.read`, it can see the song playing in Spotify or another media player; the
-  `examples/plugins/now-playing` plugin shows it. `net.fetch` can also read from `discord.com`.
+  Every plugin hears which Roblox version is running, and when Roblox has drawn its first frame.
+  With `media.read`, it can see the song playing in Spotify or another media player. `net.fetch` can
+  also read from `discord.com`. [docs/plugins](docs/plugins/README.md) explains how to write one, with
+  a Now Playing example and a TypeScript starter.
 
 ### Fixed
 

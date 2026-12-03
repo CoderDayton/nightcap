@@ -48,8 +48,8 @@ side by side.
 - **Settings window.** Every option in one place.
 
 More: [custom textures](textures/README.md) ·
-[performance](docs/PERFORMANCE.md) · [FFlags](docs/FFLAGS.md) · [FAQ](FAQ.md) ·
-[changelog](CHANGELOG.md) · [roadmap](docs/ROADMAP.md)
+[performance](docs/PERFORMANCE.md) · [FFlags](docs/FFLAGS.md) · [plugins](docs/plugins/README.md) ·
+[FAQ](FAQ.md) · [changelog](CHANGELOG.md) · [roadmap](docs/ROADMAP.md)
 
 ## Install with AppImage
 
