@@ -128,7 +128,9 @@ TEST(PluginWireTest, RoundTripsTheHelperControlMessages) {
   start.edition = "nightcap";
   start.version = "0.6.0";
   start.dev = true;
+  start.prefs = {{"position", "top_right"}, {"size", 3}};
   const Start start_back = RoundTrip(start);
+  EXPECT_EQ(start_back.prefs, start.prefs);
   EXPECT_EQ(start_back.edition, "nightcap");
   EXPECT_EQ(start_back.version, "0.6.0");
   EXPECT_TRUE(start_back.dev);

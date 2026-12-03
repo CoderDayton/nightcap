@@ -3,6 +3,7 @@
 #include <chrono>
 #include <cstdio>
 
+#include "runtime/desktop_notification.h"
 #include "runtime/helper_environment.h"
 #include "runtime/helper_program.h"
 
@@ -13,15 +14,35 @@
 extern char** environ;
 
 namespace nightcap::plugins {
+namespace {
+
+using mocktail::runtime::RobloxExperiencePresencePhase;
+
+const char* PhaseName(RobloxExperiencePresencePhase phase) {
+  switch (phase) {
+    case RobloxExperiencePresencePhase::kJoining: return "joining";
+    case RobloxExperiencePresencePhase::kPlaying: return "playing";
+    case RobloxExperiencePresencePhase::kBrowsing: break;
+  }
+  return "browsing";
+}
+
+}
 
 NightcapPlugins::NightcapPlugins(const mocktail::runtime::Environment& environment,
-                                 const std::filesystem::path& config_root) {
+                                 const std::filesystem::path& config_root,
+                                 const std::filesystem::path& data_root,
+                                 std::int64_t account_user_id,
+                                 mocktail::runtime::DiscordRpcSession& discord)
+    : discord_(discord) {
   std::error_code missing;
   const std::filesystem::path dir = config_root / "plugins";
   // No folder, no plugins: nothing starts and nothing is logged.
   if (!std::filesystem::is_directory(dir, missing)) return;
   HostOptions options;
   options.plugins_dir = dir;
+  options.storage_dir = data_root / "plugins" / "storage";
+  options.account_user_id = account_user_id;
   options.helper = mocktail::runtime::FindHelperProgram(
       environment, "NIGHTCAP_PLUGINS_HELPER", "nightcap_plugins");
   if (options.helper.empty()) {
@@ -34,6 +55,7 @@ NightcapPlugins::NightcapPlugins(const mocktail::runtime::Environment& environme
   options.edition = "nightcap";
   options.version = MOCKTAIL_PROJECT_VERSION;
   options.use_bwrap = true;
+  options.service = [this](const ServiceCall& call) { return Serve(call); };
   host_ = std::make_unique<PluginHost>(std::move(options));
   host_->Start();
 }
@@ -45,6 +67,54 @@ NightcapPlugins::~NightcapPlugins() {
 void NightcapPlugins::Publish(std::string_view event,
                               const nlohmann::json& payload) {
   if (host_) host_->Publish(event, payload);
+}
+
+mocktail::runtime::RobloxExperiencePresenceObserver NightcapPlugins::observer(
+    mocktail::runtime::RobloxExperiencePresenceObserver next) {
+  next_ = next;
+  return {this, &NightcapPlugins::Notify};
+}
+
+void NightcapPlugins::Notify(void* context, RobloxExperiencePresencePhase phase,
+                             const mocktail::runtime::RobloxExperienceLaunchRequest* request) {
+  auto* self = static_cast<NightcapPlugins*>(context);
+  // Only the place and the server: never access, link or reserved-server
+  // codes, nor the launch data.
+  nlohmann::json payload = {{"phase", PhaseName(phase)}};
+  if (request != nullptr && request->place_id > 0) {
+    payload["placeId"] = request->place_id;
+  }
+  if (request != nullptr && !request->game_instance_id.empty()) {
+    payload["jobId"] = request->game_instance_id;
+  }
+  self->Publish("game.phase", payload);
+  if (self->next_.valid()) self->next_.notify(self->next_.context, phase, request);
+}
+
+ServiceReply NightcapPlugins::Serve(const ServiceCall& call) {
+  const nlohmann::json& params = call.params;
+  if (call.method == "notify.send") {
+    // Named after the plugin, so it can't pass as Nightcap's own.
+    mocktail::runtime::ShowDesktopNotification(
+        call.plugin_name + ": " + params.value("title", ""),
+        params.value("body", ""));
+    return {};
+  }
+  std::optional<mocktail::runtime::DiscordRpcActivity> activity;
+  if (call.method == "presence.set") {
+    activity.emplace();
+    activity->details = params.value("details", "");
+    activity->state = params.value("state", "");
+    activity->large_image = params.value("image", "");
+    if (params.contains("startedAt")) {
+      activity->start_timestamp = params["startedAt"].get<std::int64_t>() / 1000;
+    }
+  }
+  std::string error;
+  if (!discord_.SetPluginActivity(std::move(activity), &error)) {
+    return {error, nullptr};
+  }
+  return {};
 }
 
 }

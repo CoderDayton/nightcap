@@ -438,6 +438,7 @@ add_library(nightcap_plugin_core STATIC
   src/plugins/core/capability.cc
   src/plugins/core/files.cc
   src/plugins/core/manifest.cc
+  src/plugins/core/prefs.cc
   src/plugins/core/state_store.cc
   src/plugins/core/wire.cc
 )
@@ -447,13 +448,15 @@ target_link_libraries(nightcap_plugin_core PUBLIC nlohmann_json::nlohmann_json)
 mocktail_apply_compile_options(nightcap_plugin_core)
 
 add_library(nightcap_plugin_host STATIC
+  src/plugins/host/fetch.cc
   src/plugins/host/host.cc
   src/plugins/host/launch.cc
+  src/plugins/host/plugin_files.cc
 )
 add_library(Nightcap::PluginHost ALIAS nightcap_plugin_host)
 target_include_directories(nightcap_plugin_host PRIVATE src)
 target_link_libraries(nightcap_plugin_host PUBLIC Nightcap::PluginCore
-  Threads::Threads)
+  Threads::Threads PRIVATE CURL::libcurl)
 mocktail_apply_compile_options(nightcap_plugin_host)
 
 add_executable(nightcap_plugins

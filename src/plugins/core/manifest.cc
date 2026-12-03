@@ -1,6 +1,8 @@
 #include "plugins/manifest.h"
 
 #include <algorithm>
+#include <functional>
+#include <set>
 
 #include "plugins/core/files.h"
 
@@ -20,13 +22,6 @@ ManifestResult Refuse(std::string message) {
   ManifestResult result;
   result.error = "plugin.json: " + std::move(message);
   return result;
-}
-
-bool IsPlainText(std::string_view text) {
-  return std::none_of(text.begin(), text.end(), [](char c) {
-    const auto byte = static_cast<unsigned char>(c);
-    return byte < 0x20 || byte == 0x7f;
-  });
 }
 
 bool IsNumber(std::string_view part) {
@@ -113,7 +108,118 @@ bool ReadStringArray(const nlohmann::json& object, const char* key,
   return true;
 }
 
+// "./src/./main.js" as "src/main.js": the helper keys modules by plain path.
+std::string WithoutDotSegments(std::string_view path) {
+  std::string out;
+  std::size_t start = 0;
+  for (;;) {
+    const std::size_t slash = path.find('/', start);
+    const std::string_view part = path.substr(start, slash - start);
+    if (part != ".") {
+      if (!out.empty()) out += '/';
+      out += part;
+    }
+    if (slash == std::string_view::npos) return out;
+    start = slash + 1;
+  }
+}
+
+// A DNS name of at least two labels, ending in a label with a letter, so an
+// IPv4 address never passes. Local-only names are refused.
+bool IsPublicHostName(std::string_view host) {
+  if (host.empty() || host.size() > 253) return false;
+  std::size_t labels = 0;
+  bool letter_in_label = false;
+  std::size_t start = 0;
+  for (std::size_t at = 0; at <= host.size(); ++at) {
+    if (at < host.size() && host[at] != '.') {
+      const char c = host[at];
+      const bool letter = c >= 'a' && c <= 'z';
+      if (!letter && !(c >= '0' && c <= '9') && c != '-') return false;
+      letter_in_label = letter_in_label || letter;
+      continue;
+    }
+    const std::string_view label = host.substr(start, at - start);
+    if (label.empty() || label.size() > 63 || label.front() == '-' ||
+        label.back() == '-') {
+      return false;
+    }
+    ++labels;
+    if (at == host.size() && !letter_in_label) return false;
+    letter_in_label = false;
+    start = at + 1;
+  }
+  const auto ends_with = [&](std::string_view tail) {
+    return host == tail.substr(1) ||
+           (host.size() > tail.size() &&
+            host.substr(host.size() - tail.size()) == tail);
+  };
+  return labels >= 2 && !ends_with(".localhost") && !ends_with(".local");
+}
+
 }  // namespace
+
+bool IsPlainText(std::string_view text) {
+  return std::none_of(text.begin(), text.end(), [](char c) {
+    const auto byte = static_cast<unsigned char>(c);
+    return byte < 0x20 || byte == 0x7f;
+  });
+}
+
+std::string Lowercase(std::string text) {
+  for (char& c : text) {
+    if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+  }
+  return text;
+}
+
+bool IsAllowedHost(std::string_view entry) {
+  for (std::string_view allowed : kAllowedHosts) {
+    if (entry == allowed) return true;
+  }
+  if (entry.rfind("*.", 0) == 0) return false;
+  static const std::vector<std::string> list(std::begin(kAllowedHosts),
+                                             std::end(kAllowedHosts));
+  return NetworkAllows(list, entry);
+}
+
+bool NetworkAllows(const std::vector<std::string>& network,
+                   std::string_view host) {
+  const std::string wanted = Lowercase(std::string(host));
+  if (wanted.empty()) return false;
+  for (const std::string& pattern : network) {
+    if (pattern.rfind("*.", 0) == 0) {
+      const std::string_view suffix = std::string_view(pattern).substr(1);
+      if (wanted.size() > suffix.size() &&
+          wanted.compare(wanted.size() - suffix.size(), suffix.size(),
+                         suffix) == 0) {
+        return true;
+      }
+    } else if (wanted == pattern) {
+      return true;
+    }
+  }
+  return false;
+}
+
+std::vector<std::string> StartOrder(
+    const std::map<std::string, std::vector<std::string>>& requires_by_id) {
+  std::vector<std::string> order;
+  std::set<std::string> placed;
+  std::set<std::string> visiting;
+  std::function<void(const std::string&)> place = [&](const std::string& id) {
+    if (placed.count(id) != 0 || visiting.count(id) != 0) return;
+    visiting.insert(id);
+    for (const std::string& other : requires_by_id.at(id)) {
+      if (requires_by_id.count(other) != 0) place(other);
+    }
+    visiting.erase(id);
+    placed.insert(id);
+    order.push_back(id);
+  };
+  for (const auto& [id, required] : requires_by_id) place(id);
+  return order;
+}
 
 bool IsModulePath(std::string_view path) {
   if (path.empty() || path.front() == '/' || path.size() > 256) return false;
@@ -192,7 +298,7 @@ ManifestResult ParseManifest(std::string_view text,
           "\"entry\" must be a relative path to a .js file inside the plugin "
           "folder, without \"..\"");
     }
-    manifest.entry = entry->get<std::string>();
+    manifest.entry = WithoutDotSegments(entry->get_ref<const std::string&>());
     if (manifest.version.empty()) {
       return Refuse("\"version\" is required when there is an \"entry\"");
     }
@@ -230,10 +336,51 @@ ManifestResult ParseManifest(std::string_view text,
     }
   }
 
+  std::vector<std::string> network;
+  if (!ReadStringArray(document, "network", &network, &error)) {
+    return Refuse(error);
+  }
+  if (network.size() > kMaxNetworkHosts) {
+    return Refuse("\"network\" lists " + std::to_string(network.size()) +
+                  " hosts; the limit is 32");
+  }
+  for (std::string& host : network) {
+    host = Lowercase(std::move(host));
+    const std::string_view name = host.rfind("*.", 0) == 0
+                                      ? std::string_view(host).substr(2)
+                                      : std::string_view(host);
+    if (!IsPublicHostName(name)) {
+      return Refuse("\"network\" lists " + Quoted(host) +
+                    "; list host names such as \"api.example.com\" or "
+                    "\"*.example.com\", without a scheme, port or path. "
+                    "Addresses and local names are not allowed");
+    }
+  }
+  const bool fetches =
+      std::find(manifest.capabilities.begin(), manifest.capabilities.end(),
+                Capability::kNetFetch) != manifest.capabilities.end();
+  if (fetches && network.empty()) {
+    return Refuse(
+        "\"net.fetch\" needs a \"network\" list of the hosts it talks to, "
+        "such as [\"api.example.com\"]");
+  }
+  if (!fetches && !network.empty()) {
+    return Refuse("\"network\" needs \"net.fetch\" in \"capabilities\"");
+  }
+  for (const std::string& host : network) {
+    if (!IsAllowedHost(host)) {
+      return Refuse("\"network\" lists " + Quoted(host) +
+                    ", which plugins can't reach. Plugins may use only "
+                    "Roblox's public APIs, such as users.roblox.com");
+    }
+  }
+  manifest.network = std::move(network);
+
   if (const auto preferences = document.find("preferences");
       preferences != document.end()) {
-    if (!preferences->is_array()) return Refuse("\"preferences\" must be an array");
-    manifest.preferences = *preferences;
+    if (!ParsePreferences(*preferences, &manifest.preferences, &error)) {
+      return Refuse(error);
+    }
   }
   if (const auto panel = document.find("panel"); panel != document.end()) {
     if (!panel->is_object()) return Refuse("\"panel\" must be an object");
@@ -242,7 +389,8 @@ ManifestResult ParseManifest(std::string_view text,
 
   static constexpr std::string_view kKnownKeys[] = {
       "id",           "name",     "version",     "author", "description",
-      "entry",        "requires", "preferences", "panel",  "capabilities"};
+      "entry",        "requires", "preferences", "panel",  "capabilities",
+      "network"};
   for (const auto& item : document.items()) {
     if (std::find(std::begin(kKnownKeys), std::end(kKnownKeys), item.key()) ==
         std::end(kKnownKeys)) {

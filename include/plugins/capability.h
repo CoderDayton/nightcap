@@ -15,16 +15,18 @@ enum class Capability : std::uint8_t {
   kGameRead,
   kPresenceSet,
   kNotifySend,
-  kUrlOpen,
   kPanels,
   kFlagsRead,
   kFlagsWrite,
   kData,
   kEventsPublish,
   kEventsSubscribe,
+  kStorage,
+  kNetFetch,
+  kAccountRead,
 };
 
-inline constexpr std::size_t kCapabilityCount = 10;
+inline constexpr std::size_t kCapabilityCount = 12;
 
 enum class Applies : std::uint8_t { kNow, kNextLaunch };
 
@@ -37,7 +39,8 @@ struct CapabilityInfo {
 
 struct MethodInfo {
   std::string_view method;
-  Capability capability;
+  // nullopt: any plugin may call it.
+  std::optional<Capability> capability;
 };
 
 struct EventInfo {
@@ -52,8 +55,8 @@ const std::vector<EventInfo>& Events();
 
 const CapabilityInfo& Describe(Capability capability);
 std::optional<Capability> CapabilityNamed(std::string_view name);
-// nullopt for a method that does not exist.
-std::optional<Capability> CapabilityForMethod(std::string_view method);
+// nullptr for a method that does not exist.
+const MethodInfo* FindMethod(std::string_view method);
 
 }
 

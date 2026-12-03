@@ -2,6 +2,7 @@
 #define NIGHTCAP_PLUGINS_MANIFEST_H_
 
 #include <filesystem>
+#include <map>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -10,6 +11,7 @@
 #include <nlohmann/json.hpp>
 
 #include "plugins/capability.h"
+#include "plugins/prefs.h"
 
 namespace nightcap::plugins {
 
@@ -25,7 +27,10 @@ struct Manifest {
   std::string entry;
   std::vector<Capability> capabilities;
   std::vector<std::string> requires_plugins;
-  nlohmann::json preferences = nlohmann::json::array();
+  // Hosts net.fetch may reach, lowercase: "api.example.com" or
+  // "*.example.org" (subdomains only).
+  std::vector<std::string> network;
+  std::vector<PrefField> preferences;
   nlohmann::json panel;
   // Keys this version does not know. They are logged, not refused.
   std::vector<std::string> ignored_keys;
@@ -42,6 +47,38 @@ bool IsValidPluginId(std::string_view id);
 
 // Relative, inside the plugin folder, without "..", ending in .js.
 bool IsModulePath(std::string_view path);
+
+// No control characters.
+bool IsPlainText(std::string_view text);
+// ASCII only, as host and header names are.
+std::string Lowercase(std::string text);
+
+inline constexpr std::size_t kMaxNetworkHosts = 32;
+
+// True when `host` is in `network`, ignoring case.
+bool NetworkAllows(const std::vector<std::string>& network,
+                   std::string_view host);
+
+// The only hosts any plugin may reach: read-only Roblox APIs, where writing
+// needs a credential plugins never get. Plugins can't reach a server of their
+// own, so nothing they learn about you can be collected. Checked 2026-12-03
+// against Roblox's published specs (prod.docsiteassets.roblox.com/assets/
+// en-us/cloud/legacy/<api>/<version>.json): every write on these hosts needs a
+// signed-in session.
+inline constexpr std::string_view kAllowedHosts[] = {
+    "users.roblox.com",  "friends.roblox.com",    "presence.roblox.com",
+    "games.roblox.com",  "thumbnails.roblox.com", "groups.roblox.com",
+    "badges.roblox.com", "avatar.roblox.com",     "catalog.roblox.com",
+    "*.rbxcdn.com",
+};
+
+// True for a `network` entry inside kAllowedHosts. A wildcard must be one
+// of the list's own.
+bool IsAllowedHost(std::string_view entry);
+
+// Ids with the plugins each requires first; a cycle falls back to id order.
+std::vector<std::string> StartOrder(
+    const std::map<std::string, std::vector<std::string>>& requires_by_id);
 
 // `folder_name` is the plugin's directory name; the id must equal it.
 ManifestResult ParseManifest(std::string_view text, std::string_view folder_name);

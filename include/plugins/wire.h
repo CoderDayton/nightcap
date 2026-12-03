@@ -16,7 +16,8 @@
 // Frames: a 4-byte little-endian length, then that many bytes of JSON.
 namespace nightcap::plugins {
 
-inline constexpr std::size_t kMaxFrameBytes = 1024 * 1024 + 64 * 1024;
+// Fits a 4 MiB file or response once base64-encoded.
+inline constexpr std::size_t kMaxFrameBytes = 8 * 1024 * 1024;
 inline constexpr std::size_t kMaxEventPayloadBytes = 16 * 1024;
 
 struct Request {
@@ -57,6 +58,8 @@ struct Start {
   std::string version;
   // Dev mode shows console.debug.
   bool dev = false;
+  // The plugin's preferences, complete and valid.
+  nlohmann::json prefs = nlohmann::json::object();
 };
 
 struct Stop {
@@ -69,7 +72,7 @@ struct Started {
   std::uint64_t memory_bytes = 0;
 };
 
-enum class ExitReason { kStopped, kError, kMemoryLimit, kRunLimit };
+enum class ExitReason { kStopped, kError, kMemoryLimit, kRunLimit, kCpuLimit };
 
 struct Exited {
   std::string plugin;

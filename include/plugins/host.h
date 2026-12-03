@@ -16,20 +16,44 @@ namespace nightcap::plugins {
 
 inline constexpr std::size_t kEventQueueDepth = 256;
 
+struct ServiceCall {
+  std::string plugin;
+  std::string plugin_name;
+  std::string method;
+  nlohmann::json params;
+};
+
+struct ServiceReply {
+  std::string error;
+  nlohmann::json result;
+};
+
+using Service = std::function<ServiceReply(const ServiceCall&)>;
+
 struct HostOptions {
   std::filesystem::path plugins_dir;
   std::filesystem::path helper;
+  std::filesystem::path storage_dir;
+  std::uint64_t storage_limit_bytes = 50ull << 20;
+  // The account Nightcap started with; 0 or less: signed out.
+  std::int64_t account_user_id = 0;
   std::vector<std::string> environment;
   std::string edition;
   std::string version;
   bool use_bwrap = false;
-  std::uint64_t memory_limit_bytes = 32u << 20;
-  std::uint32_t run_limit_ms = 250;
+  std::uint64_t memory_limit_bytes = 64u << 20;
+  std::uint32_t run_limit_ms = 1000;
   std::chrono::milliseconds restart_min{2000};
   std::chrono::milliseconds restart_max{60000};
   std::function<void(std::string_view)> log;
+  // Runs on a host worker thread, never the I/O thread. May block.
+  Service service;
   // Tests: the helper's process id, each time it starts.
   std::function<void(int pid)> on_helper_start;
+  bool fetch_allow_loopback = false;
+  bool fetch_allow_any_port = false;
+  std::string fetch_ca_file;
+  std::vector<std::string> fetch_resolve;
 };
 
 // The game's side: starts the helper, checks every request against the
@@ -44,11 +68,12 @@ class PluginHost {
   void Start();
 
   // Queues `event` for every running plugin allowed to see it. A full queue
-  // drops the event and counts it.
+  // drops the event and counts it. The latest game.phase is kept, and each
+  // plugin that can see it gets it first when it starts.
   void Publish(std::string_view event, const nlohmann::json& payload);
 
   // Sends session.stop, waits up to `drain` for it to go out, then ends the
-  // helper.
+  // helper and saves every plugin's data.
   void Shutdown(std::chrono::milliseconds drain);
 
   nlohmann::json Status() const;

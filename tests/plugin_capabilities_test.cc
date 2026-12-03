@@ -1,0 +1,588 @@
+#include <stdlib.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+#include <chrono>
+#include <condition_variable>
+#include <filesystem>
+#include <fstream>
+#include <mutex>
+#include <string>
+#include <vector>
+
+#include <gtest/gtest.h>
+
+#include "plugins/host.h"
+#include "plugin_tls_server.h"
+
+// Each capability: the allowed path, the refused path and the limit, run
+// through the real helper.
+namespace nightcap::plugins {
+namespace {
+
+namespace fs = std::filesystem;
+using std::chrono::milliseconds;
+
+void WriteFile(const fs::path& path, const std::string& text) {
+  fs::create_directories(path.parent_path());
+  std::ofstream(path) << text;
+}
+
+std::string ReadFile(const fs::path& path) {
+  std::ifstream in(path);
+  return std::string(std::istreambuf_iterator<char>(in), {});
+}
+
+class PluginCapabilitiesTest : public ::testing::Test {
+ protected:
+  void SetUp() override {
+    char pattern[] = "/tmp/nightcap-plugin-caps-XXXXXX";
+    ASSERT_NE(mkdtemp(pattern), nullptr);
+    root_ = pattern;
+    dir_ = root_ / "plugins";
+    fs::create_directories(dir_);
+  }
+
+  void TearDown() override {
+    std::error_code ignored;
+    fs::remove_all(root_, ignored);
+  }
+
+  // `extra` is more plugin.json, such as `"network":["users.roblox.com"]`.
+  void AddPlugin(const std::string& id, const std::string& code,
+                 const std::string& capabilities, bool granted = true,
+                 const std::string& extra = "") {
+    WriteFile(dir_ / id / "plugin.json",
+              R"({"id":")" + id + R"(","name":"Plugin )" + id +
+                  R"(","version":"1.0.0","entry":"main.js","capabilities":)" +
+                  capabilities + (extra.empty() ? "" : "," + extra) + "}");
+    WriteFile(dir_ / id / "main.js", code);
+    state_[id] = {{"enabled", true},
+                  {"granted", granted ? nlohmann::json::parse(capabilities)
+                                      : nlohmann::json::array()}};
+    WriteFile(dir_ / "state.json",
+              nlohmann::json({{"version", 1}, {"plugins", state_}}).dump());
+  }
+
+  HostOptions Options() {
+    HostOptions options;
+    options.plugins_dir = dir_;
+    options.storage_dir = root_ / "storage";
+    options.helper = NIGHTCAP_PLUGINS_HELPER;
+    for (char** item = environ; *item != nullptr; ++item) {
+      options.environment.emplace_back(*item);
+    }
+    options.edition = "nightcap";
+    options.version = "1.2.3";
+    options.restart_min = milliseconds(50);
+    options.log = [this](std::string_view line) {
+      std::lock_guard<std::mutex> lock(mutex_);
+      lines_.emplace_back(line);
+      logged_.notify_all();
+    };
+    return options;
+  }
+
+  bool WaitForLine(const std::string& text,
+                   milliseconds timeout = milliseconds(5000)) {
+    std::unique_lock<std::mutex> lock(mutex_);
+    return logged_.wait_for(lock, timeout, [&] {
+      for (const std::string& line : lines_) {
+        if (line.find(text) != std::string::npos) return true;
+      }
+      return false;
+    });
+  }
+
+  std::string Lines() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    std::string out;
+    for (const std::string& line : lines_) out += line + "\n";
+    return out;
+  }
+
+  fs::path root_;
+  fs::path dir_;
+  nlohmann::json state_ = nlohmann::json::object();
+  std::mutex mutex_;
+  std::condition_variable logged_;
+  std::vector<std::string> lines_;
+};
+
+const char kReport[] = R"(
+const report = (label) => (e) => console.log(label, "failed:", e.name + ":", e.message);
+)";
+
+TEST_F(PluginCapabilitiesTest, GameGivesTheCurrentPhaseFirstAndOnRequest) {
+  AddPlugin("watcher", std::string(R"(
+    import { game } from "nightcap:plugin";
+    game.on("phase", (p, info) => console.log("phase", p.phase, p.placeId ?? "-", info.seq));
+    setTimeout(async () => {
+      const now = await game.state();
+      console.log("state", now.phase, now.placeId, now.jobId);
+    }, 300);
+  )"), R"(["game.read"])");
+  PluginHost host(Options());
+  host.Publish("game.phase", {{"phase", "joining"}, {"placeId", 1818}});
+  host.Start();
+  EXPECT_TRUE(WaitForLine("watcher: phase joining 1818 1")) << Lines();
+  host.Publish("game.phase",
+               {{"phase", "playing"}, {"placeId", 1818}, {"jobId", "abc"}});
+  EXPECT_TRUE(WaitForLine("watcher: phase playing 1818 2")) << Lines();
+  EXPECT_TRUE(WaitForLine("watcher: state playing 1818 abc")) << Lines();
+}
+
+TEST_F(PluginCapabilitiesTest, DataIsKeptSavedAndCapped) {
+  AddPlugin("keeper", std::string(kReport) + R"(
+    import { data } from "nightcap:plugin";
+    await data.set("best", 42);
+    await data.set("names", ["a", "b"]);
+    await data.delete("names");
+    console.log("best", await data.get("best"), JSON.stringify(await data.all()));
+    console.log("missing", await data.get("nope"));
+    await data.set("big", "x".repeat(1100000)).catch(report("big"));
+    try { data.set("x", undefined); } catch (e) { console.log("undefined", e.name); }
+  )", R"(["data"])");
+  {
+    PluginHost host(Options());
+    host.Start();
+    EXPECT_TRUE(WaitForLine("keeper: best 42 {\"best\":42}")) << Lines();
+    EXPECT_TRUE(WaitForLine("keeper: missing null")) << Lines();
+    EXPECT_TRUE(WaitForLine("keeper: big failed: RequestError: data.set: the "
+                            "data would be over 1 MiB"))
+        << Lines();
+    EXPECT_TRUE(WaitForLine("keeper: undefined TypeError")) << Lines();
+    host.Shutdown(milliseconds(300));
+  }
+  EXPECT_EQ(nlohmann::json::parse(ReadFile(dir_ / "data" / "keeper.json")),
+            nlohmann::json({{"best", 42}}));
+  struct stat info {};
+  ASSERT_EQ(stat((dir_ / "data" / "keeper.json").c_str(), &info), 0);
+  EXPECT_EQ(info.st_mode & 0777, 0600u);
+}
+
+TEST_F(PluginCapabilitiesTest, DataNeedsItsCapability) {
+  AddPlugin("nodata", std::string(kReport) + R"(
+    import { data } from "nightcap:plugin";
+    data.get("a").catch(report("get"));
+  )", R"(["data"])", /*granted=*/false);
+  PluginHost host(Options());
+  host.Start();
+  EXPECT_TRUE(WaitForLine("nodata: get failed: PermissionError: data.get needs "
+                          "the \"data\" capability"))
+      << Lines();
+}
+
+TEST_F(PluginCapabilitiesTest, FilesReadsOnlyThePluginsOwnFiles) {
+  AddPlugin("shipper", std::string(kReport) + R"(
+    import { files } from "nightcap:plugin";
+    const config = await files.json("assets/config.json");
+    console.log("config", config.speed);
+    console.log("text", await files.read("assets/hello.txt"));
+    console.log("bytes", (await files.bytes("assets/hello.txt")).length);
+    console.log("none", await files.read("assets/none.txt"),
+                await files.json("assets/none.json"), await files.bytes("none.bin"));
+    await files.read("../state.json").catch(report("escape"));
+  )", "[]");
+  WriteFile(dir_ / "shipper" / "assets" / "config.json", R"({"speed": 3})");
+  WriteFile(dir_ / "shipper" / "assets" / "hello.txt", "héllo");
+  PluginHost host(Options());
+  host.Start();
+  EXPECT_TRUE(WaitForLine("shipper: config 3")) << Lines();
+  EXPECT_TRUE(WaitForLine("shipper: text héllo")) << Lines();
+  EXPECT_TRUE(WaitForLine("shipper: bytes 6")) << Lines();
+  EXPECT_TRUE(WaitForLine("shipper: none null null null")) << Lines();
+  EXPECT_TRUE(WaitForLine("shipper: escape failed: RequestError: files.read: "
+                          "the path must be relative"))
+      << Lines();
+}
+
+TEST_F(PluginCapabilitiesTest, StorageKeepsFilesWithinItsLimit) {
+  AddPlugin("saver", std::string(kReport) + R"(
+    import { storage } from "nightcap:plugin";
+    await storage.write("runs/1.json", JSON.stringify({ score: 7 }));
+    await storage.write("blob.bin", new Uint8Array([0, 255, 7]));
+    console.log("json", (await storage.json("runs/1.json")).score);
+    console.log("bytes", Array.from(await storage.bytes("blob.bin")).join(","));
+    console.log("missing", await storage.read("nope.txt"));
+    console.log("list", JSON.stringify(await storage.list()));
+    await storage.delete("runs");
+    console.log("after", JSON.stringify((await storage.list()).map((e) => e.name)));
+    await storage.write("huge.bin", new Uint8Array(1100)).catch(report("huge"));
+    await storage.write("../x", "x").catch(report("escape"));
+    try { await storage.write("obj", { a: 1 }); } catch (e) { console.log("object", e.name); }
+  )", R"(["storage"])");
+  HostOptions options = Options();
+  options.storage_limit_bytes = 1024;
+  PluginHost host(std::move(options));
+  host.Start();
+  EXPECT_TRUE(WaitForLine("saver: json 7")) << Lines();
+  EXPECT_TRUE(WaitForLine("saver: bytes 0,255,7")) << Lines();
+  EXPECT_TRUE(WaitForLine("saver: missing null")) << Lines();
+  EXPECT_TRUE(WaitForLine(
+      R"(saver: list [{"directory":false,"name":"blob.bin","size":3},)"
+      R"({"directory":true,"name":"runs","size":0}])"))
+      << Lines();
+  EXPECT_TRUE(WaitForLine(R"(saver: after ["blob.bin"])")) << Lines();
+  EXPECT_TRUE(WaitForLine("saver: huge failed: RequestError: storage.write: "
+                          "storage is limited to"))
+      << Lines();
+  EXPECT_TRUE(WaitForLine("saver: escape failed: RequestError: storage.write: "
+                          "\"../x\" must be a relative path"))
+      << Lines();
+  EXPECT_TRUE(WaitForLine("saver: object TypeError")) << Lines();
+  EXPECT_FALSE(fs::exists(root_ / "x"));
+  EXPECT_TRUE(fs::exists(root_ / "storage" / "saver" / "blob.bin"));
+}
+
+// Records what the edition is asked to do.
+struct FakeService {
+  std::mutex mutex;
+  std::vector<ServiceCall> calls;
+  std::string fail_with;
+
+  Service service() {
+    return [this](const ServiceCall& call) {
+      std::lock_guard<std::mutex> lock(mutex);
+      calls.push_back(call);
+      return ServiceReply{fail_with, nullptr};
+    };
+  }
+  std::vector<ServiceCall> Calls() {
+    std::lock_guard<std::mutex> lock(mutex);
+    return calls;
+  }
+};
+
+TEST_F(PluginCapabilitiesTest, NotificationsAreCheckedAndRateLimited) {
+  AddPlugin("pinger", std::string(kReport) + R"(
+    import { notify } from "nightcap:plugin";
+    for (let i = 1; i <= 4; ++i) {
+      await notify.send({ title: "Round " + i, body: "done" }).then(
+        () => console.log("sent", i), report("send " + i));
+    }
+    await notify.send({ title: "" }).catch(report("empty"));
+  )", R"(["notify.send"])");
+  FakeService fake;
+  HostOptions options = Options();
+  options.service = fake.service();
+  PluginHost host(std::move(options));
+  host.Start();
+  EXPECT_TRUE(WaitForLine("pinger: sent 3")) << Lines();
+  EXPECT_TRUE(WaitForLine("pinger: send 4 failed: RequestError: notify.send: "
+                          "at most 3 at once"))
+      << Lines();
+  EXPECT_TRUE(WaitForLine("pinger: empty failed: RequestError: notify.send: "
+                          "title must be text"))
+      << Lines();
+  const auto calls = fake.Calls();
+  ASSERT_EQ(calls.size(), 3u);
+  EXPECT_EQ(calls[0].method, "notify.send");
+  EXPECT_EQ(calls[0].plugin_name, "Plugin pinger");
+  EXPECT_EQ(calls[0].params, nlohmann::json({{"title", "Round 1"}, {"body", "done"}}));
+}
+
+TEST_F(PluginCapabilitiesTest, PluginsCannotOpenLinks) {
+  AddPlugin("asker", "console.log('ran');", R"(["url.open"])");
+  AddPlugin("linker", std::string(kReport) + R"(
+    import * as sdk from "nightcap:plugin";
+    console.log("sdk", "url" in sdk);
+  )", "[]");
+  FakeService fake;
+  HostOptions options = Options();
+  options.service = fake.service();
+  PluginHost host(std::move(options));
+  host.Start();
+  EXPECT_TRUE(WaitForLine("unknown capability \"url.open\"")) << Lines();
+  EXPECT_TRUE(WaitForLine("linker: sdk false")) << Lines();
+  EXPECT_FALSE(WaitForLine("asker: ran", milliseconds(300)));
+  EXPECT_TRUE(fake.Calls().empty());
+}
+
+TEST_F(PluginCapabilitiesTest, PresenceIsClearedWhenThePluginStops) {
+  AddPlugin("status", std::string(kReport) + R"(
+    import { presence } from "nightcap:plugin";
+    await presence.set({ details: "Racing", state: "Lap 2", image: "car_1",
+                         startedAt: 1700000000000 });
+    console.log("set");
+    await presence.set({}).catch(report("empty"));
+    await presence.set({ details: "x", image: "http://x.com/a.png" }).catch(report("image"));
+  )", R"(["presence.set"])");
+  FakeService fake;
+  HostOptions options = Options();
+  options.service = fake.service();
+  {
+    PluginHost host(std::move(options));
+    host.Start();
+    EXPECT_TRUE(WaitForLine("status: set")) << Lines();
+    EXPECT_TRUE(WaitForLine("status: empty failed: RequestError: presence.set: "
+                            "give details, state, or both"))
+        << Lines();
+    EXPECT_TRUE(WaitForLine("status: image failed: RequestError: presence.set: "
+                            "image must be"))
+        << Lines();
+    host.Shutdown(milliseconds(300));
+  }
+  const auto calls = fake.Calls();
+  ASSERT_EQ(calls.size(), 2u) << Lines();
+  EXPECT_EQ(calls[0].params,
+            nlohmann::json({{"details", "Racing"}, {"state", "Lap 2"},
+                            {"image", "car_1"}, {"startedAt", 1700000000000}}));
+  EXPECT_EQ(calls[1].method, "presence.clear");
+}
+
+TEST_F(PluginCapabilitiesTest, OnlyTheLastPluginToSetTheStatusClearsIt) {
+  AddPlugin("first", R"(
+    import { presence } from "nightcap:plugin";
+    await presence.set({ details: "first" });
+    setTimeout(async () => { await presence.clear(); console.log("cleared"); }, 600);
+  )", R"(["presence.set"])");
+  AddPlugin("second", R"(
+    import { presence } from "nightcap:plugin";
+    setTimeout(async () => { await presence.set({ details: "second" }); console.log("set"); }, 300);
+  )", R"(["presence.set"])");
+  FakeService fake;
+  HostOptions options = Options();
+  options.service = fake.service();
+  {
+    PluginHost host(std::move(options));
+    host.Start();
+    ASSERT_TRUE(WaitForLine("second: set")) << Lines();
+    ASSERT_TRUE(WaitForLine("first: cleared")) << Lines();
+    host.Shutdown(milliseconds(300));
+  }
+  const auto calls = fake.Calls();
+  ASSERT_EQ(calls.size(), 3u) << Lines();
+  EXPECT_EQ(calls[0].plugin, "first");
+  EXPECT_EQ(calls[1].plugin, "second");
+  EXPECT_EQ(calls[2].method, "presence.clear");
+  EXPECT_EQ(calls[2].plugin, "second");
+}
+
+TEST_F(PluginCapabilitiesTest, AnEditionRefusalReachesThePlugin) {
+  AddPlugin("status", std::string(kReport) + R"(
+    import { presence } from "nightcap:plugin";
+    await presence.set({ details: "x" }).catch(report("set"));
+  )", R"(["presence.set"])");
+  FakeService fake;
+  fake.fail_with = "Nightcap's own Discord status is on";
+  HostOptions options = Options();
+  options.service = fake.service();
+  PluginHost host(std::move(options));
+  host.Start();
+  EXPECT_TRUE(WaitForLine("status: set failed: RequestError: presence.set: "
+                          "Nightcap's own Discord status is on"))
+      << Lines();
+}
+
+// The set is still queued for the edition when the clear arrives.
+TEST_F(PluginCapabilitiesTest, AClearRightAfterASetStillClears) {
+  AddPlugin("status", R"(
+    import { presence } from "nightcap:plugin";
+    presence.set({ details: "x" });
+    await presence.clear();
+    console.log("cleared");
+  )", R"(["presence.set"])");
+  FakeService fake;
+  HostOptions options = Options();
+  options.service = fake.service();
+  PluginHost host(std::move(options));
+  host.Start();
+  ASSERT_TRUE(WaitForLine("status: cleared")) << Lines();
+  const auto calls = fake.Calls();
+  ASSERT_EQ(calls.size(), 2u) << Lines();
+  EXPECT_EQ(calls[0].method, "presence.set");
+  EXPECT_EQ(calls[1].method, "presence.clear");
+}
+
+TEST_F(PluginCapabilitiesTest, AStartTimeBeyondAnyClockIsRefused) {
+  AddPlugin("status", std::string(kReport) + R"(
+    import { presence } from "nightcap:plugin";
+    await presence.set({ details: "x", startedAt: 1e300 }).catch(report("huge"));
+  )", R"(["presence.set"])");
+  FakeService fake;
+  HostOptions options = Options();
+  options.service = fake.service();
+  PluginHost host(std::move(options));
+  host.Start();
+  EXPECT_TRUE(WaitForLine("status: huge failed: RequestError: presence.set: "
+                          "startedAt must be"))
+      << Lines();
+  EXPECT_TRUE(fake.Calls().empty());
+}
+
+TEST_F(PluginCapabilitiesTest, FetchReachesOnlyListedHosts) {
+  TlsServer server;
+  if (!server.Start(root_)) GTEST_SKIP() << "openssl s_server is not available";
+  const std::string base =
+      "https://users.roblox.com:" + std::to_string(server.port()) + "/";
+  AddPlugin("fetcher", std::string(kReport) + R"(
+    import { net } from "nightcap:plugin";
+    const response = await net.fetch(")" + base + R"(");
+    const text = await response.text();
+    console.log("got", response.status, response.ok, text.includes("s_server"),
+                typeof response.headers);
+    await net.fetch("https://games.roblox.com/").catch(report("other"));
+    await net.fetch("http://users.roblox.com/").catch(report("http"));
+    await net.fetch(")" + base + R"(", { body: { a: 1 }, method: "POST" }).catch(report("object"));
+  )", R"(["net.fetch"])", true, R"("network":["users.roblox.com"])");
+  HostOptions options = Options();
+  options.fetch_allow_loopback = true;
+  options.fetch_allow_any_port = true;
+  options.fetch_ca_file = server.cert().string();
+  options.fetch_resolve = {"users.roblox.com:" + std::to_string(server.port()) +
+                           ":127.0.0.1"};
+  PluginHost host(std::move(options));
+  host.Start();
+  EXPECT_TRUE(WaitForLine("fetcher: got 200 true true object", milliseconds(8000)))
+      << Lines();
+  EXPECT_TRUE(WaitForLine("fetcher: other failed: RequestError: net.fetch: "
+                          "games.roblox.com is not in \"network\""))
+      << Lines();
+  EXPECT_TRUE(WaitForLine("fetcher: http failed: RequestError: net.fetch: only https"))
+      << Lines();
+  EXPECT_TRUE(WaitForLine("fetcher: object failed: TypeError: net.fetch: give text"))
+      << Lines();
+}
+
+TEST_F(PluginCapabilitiesTest, PluginsHearEachOthersEvents) {
+  // The listener subscribes before the scorer has published anything.
+  AddPlugin("listener", std::string(kReport) + R"(
+    import { events } from "nightcap:plugin";
+    events.on("scorer/score", (p, info) => console.log("heard", p.points, info.seq));
+    try { events.on("score", () => {}); } catch (e) { console.log("bad", e.name); }
+  )", R"(["events.subscribe"])");
+  AddPlugin("scorer", std::string(kReport) + R"(
+    import { events } from "nightcap:plugin";
+    setTimeout(() => events.publish("score", { points: 3 }), 300);
+    try { events.publish("Bad Name", {}); } catch (e) { console.log("bad", e.name); }
+    await events.publish("big", "x".repeat(20000)).catch(report("big"));
+  )", R"(["events.publish"])");
+  AddPlugin("deaf", std::string(kReport) + R"(
+    import { events } from "nightcap:plugin";
+    events.on("scorer/score", () => console.log("heard anyway"));
+  )", R"(["events.subscribe"])", /*granted=*/false);
+  PluginHost host(Options());
+  host.Start();
+  EXPECT_TRUE(WaitForLine("listener: heard 3 1")) << Lines();
+  EXPECT_TRUE(WaitForLine("listener: bad TypeError")) << Lines();
+  EXPECT_TRUE(WaitForLine("scorer: bad TypeError")) << Lines();
+  EXPECT_TRUE(WaitForLine("scorer: big failed: RequestError: events.publish: "
+                          "the payload is over 16 KiB"))
+      << Lines();
+  EXPECT_TRUE(WaitForLine("deaf: error: PermissionError: events.subscribe needs"))
+      << Lines();
+  EXPECT_FALSE(WaitForLine("deaf: heard anyway", milliseconds(300)));
+}
+
+TEST_F(PluginCapabilitiesTest, PreferencesAreCompleteAndFollowChanges) {
+  AddPlugin("tuned", R"(
+    import { prefs } from "nightcap:plugin";
+    console.log("start", prefs.get("size"), prefs.get("corner"));
+    prefs.on("change", ({ key, value }) =>
+      console.log("changed", key, value, prefs.get(key)));
+    try { prefs.get("colour"); } catch (e) { console.log("typo", e.message); }
+  )", "[]", true, R"("preferences":[
+      {"key":"size","type":"int","title":"Size","default":3,"minimum":1,"maximum":9},
+      {"key":"corner","type":"choice","title":"Corner","default":"top",
+       "options":[{"value":"top","label":"Top"},{"value":"bottom","label":"Bottom"}]}])");
+  WriteFile(dir_ / "prefs" / "tuned.json", R"({"size": 5, "corner": "middle"})");
+  PluginHost host(Options());
+  host.Start();
+  EXPECT_TRUE(WaitForLine("tuned: start 5 top")) << Lines();
+  EXPECT_TRUE(WaitForLine("tuned: preference \"corner\" no longer fits")) << Lines();
+  EXPECT_TRUE(WaitForLine("tuned: typo prefs.get: no preference named \"colour\". "
+                          "The preferences are: corner, size"))
+      << Lines();
+  // Settings rewrites the file; the plugin hears only what changed.
+  usleep(20000);
+  WriteFile(dir_ / "prefs" / "tuned.json", R"({"size": 7, "corner": "middle"})");
+  EXPECT_TRUE(WaitForLine("tuned: changed size 7 7", milliseconds(4000))) << Lines();
+  EXPECT_FALSE(WaitForLine("tuned: changed corner", milliseconds(0)));
+}
+
+TEST_F(PluginCapabilitiesTest, TooManyRequestsAreRefused) {
+  AddPlugin("flood", R"(
+    import { game } from "nightcap:plugin";
+    const results = await Promise.allSettled(
+      Array.from({ length: 150 }, () => game.state()));
+    const refused = results.filter((r) => r.status === "rejected");
+    console.log("refused", refused.length > 0, refused.length < 100,
+                refused[0]?.reason?.message);
+  )", R"(["game.read"])");
+  PluginHost host(Options());
+  host.Start();
+  EXPECT_TRUE(WaitForLine("flood: refused true true game.state: too many requests"))
+      << Lines();
+}
+
+TEST_F(PluginCapabilitiesTest, AccountIsOnlyTheUserIdAndNeedsItsGrant) {
+  const std::string code = std::string(kReport) + R"(
+    import { account } from "nightcap:plugin";
+    account.get().then((a) => console.log("account", JSON.stringify(a)), report("get"));
+  )";
+  AddPlugin("friends", code, R"(["account.read"])");
+  AddPlugin("nosy", code, R"(["account.read"])", /*granted=*/false);
+  HostOptions options = Options();
+  options.account_user_id = 1818;
+  {
+    PluginHost host(std::move(options));
+    host.Start();
+    EXPECT_TRUE(WaitForLine(R"(friends: account {"userId":1818})")) << Lines();
+    EXPECT_TRUE(WaitForLine("nosy: get failed: PermissionError: account.get "
+                            "needs the \"account.read\" capability"))
+        << Lines();
+    host.Shutdown(milliseconds(300));
+  }
+  PluginHost signed_out(Options());
+  signed_out.Start();
+  EXPECT_TRUE(WaitForLine("friends: account null")) << Lines();
+}
+
+// Roblox writes need a credential; without one Roblox can't be a mailbox.
+TEST_F(PluginCapabilitiesTest, PluginsSendNoCredentials) {
+  TlsServer server;
+  if (!server.Start(root_)) GTEST_SKIP() << "openssl s_server is not available";
+  const std::string base =
+      "https://users.roblox.com:" + std::to_string(server.port()) + "/";
+  AddPlugin("friends", std::string(kReport) + R"(
+    import { net } from "nightcap:plugin";
+    const plain = await net.fetch(")" + base + R"(", {
+      headers: { Accept: "application/json", "Content-Type": "application/json" } });
+    console.log("plain", plain.status);
+    for (const name of ["x-api-key", "Authorization", "Cookie", "x-csrf-token", "X-Other"]) {
+      await net.fetch(")" + base + R"(", { headers: { [name]: "k" } }).catch(report(name));
+    }
+  )", R"(["net.fetch"])", true, R"("network":["users.roblox.com"])");
+  HostOptions options = Options();
+  options.fetch_allow_loopback = true;
+  options.fetch_allow_any_port = true;
+  options.fetch_ca_file = server.cert().string();
+  options.fetch_resolve = {"users.roblox.com:" + std::to_string(server.port()) +
+                           ":127.0.0.1"};
+  PluginHost host(std::move(options));
+  host.Start();
+  EXPECT_TRUE(WaitForLine("friends: plain 200", milliseconds(8000))) << Lines();
+  for (const char* name : {"x-api-key", "Authorization", "Cookie", "x-csrf-token",
+                           "X-Other"}) {
+    EXPECT_TRUE(WaitForLine(std::string("friends: ") + name +
+                            " failed: RequestError: net.fetch: plugins can send "
+                            "only the Accept and Content-Type headers"))
+        << Lines();
+  }
+}
+
+TEST_F(PluginCapabilitiesTest, TextEncodingRoundTrips) {
+  AddPlugin("texter", R"(
+    const bytes = new TextEncoder().encode("héllo ✓");
+    console.log("bytes", bytes.length, new TextDecoder().decode(bytes));
+    console.log("bad", new TextDecoder().decode(new Uint8Array([0x61, 0xff, 0x62])).length);
+  )", "[]");
+  PluginHost host(Options());
+  host.Start();
+  EXPECT_TRUE(WaitForLine("texter: bytes 10 héllo ✓")) << Lines();
+  EXPECT_TRUE(WaitForLine("texter: bad 3")) << Lines();
+}
+
+}
+}

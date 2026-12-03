@@ -102,6 +102,22 @@ TEST(DiscordRpcTest, RequiresAReleaseApplicationIdWhenEnabled) {
   EXPECT_NE(detail.find("application ID"), std::string::npos);
 }
 
+TEST(DiscordRpcTest, PluginActivityOnlyWhileTheOwnStatusIsOff) {
+  DiscordRpcConfig config;
+  config.enabled = true;
+  config.application_id = "1";
+  DiscordRpcSession on(config);
+  std::string error;
+  EXPECT_FALSE(on.SetPluginActivity(DiscordRpcActivity{}, &error));
+  EXPECT_NE(error.find("own Discord status is on"), std::string::npos) << error;
+
+  config.enabled = false;
+  config.application_id.clear();
+  DiscordRpcSession unbundled(config);
+  EXPECT_FALSE(unbundled.SetPluginActivity(DiscordRpcActivity{}, &error));
+  EXPECT_NE(error.find("application ID"), std::string::npos) << error;
+}
+
 TEST(DiscordRpcTest, ShowsPlaceTimerAndPublicJoinWhenPlaying) {
   const DiscordRpcConfig config;
   const RobloxExperienceLaunchRequest request = PublicServer();

@@ -30,6 +30,16 @@ class Outbox {
 };
 
 inline constexpr std::size_t kInboxEvents = 256;
+inline constexpr std::chrono::nanoseconds kCpuBurst = std::chrono::milliseconds(2500);
+// Refills at 1/4 of wall time: a quarter of one core.
+inline constexpr int kCpuShareDivisor = 4;
+
+// Bytes the runtime holds, touched only on the runner's thread.
+struct MemoryBudget {
+  std::size_t used = 0;
+  std::size_t limit = 0;
+  bool refused = false;
+};
 
 // One plugin: its own QuickJS runtime on its own thread.
 class PluginRunner {
@@ -66,6 +76,9 @@ class PluginRunner {
   bool Dispatch(const char* kind, JSValue data);
 
   std::string ExceptionText(JSValue exception);
+  bool IsMemoryLimit(const std::string& text);
+  static std::chrono::nanoseconds ThreadCpuTime();
+  void ChargeCpu(std::chrono::nanoseconds used);
 
   static int Interrupt(JSContext* context, void* opaque);
   static char* Normalize(JSContext* context, const char* base, const char* name,
@@ -84,6 +97,10 @@ class PluginRunner {
                                   int argc, JSValueConst* argv);
   static JSValue NativeInfo(JSContext* context, JSValueConst self, int argc,
                             JSValueConst* argv);
+  static JSValue NativeUtf8Encode(JSContext* context, JSValueConst self,
+                                  int argc, JSValueConst* argv);
+  static JSValue NativeUtf8Decode(JSContext* context, JSValueConst self,
+                                  int argc, JSValueConst* argv);
   static JSValue NativeSetDispatcher(JSContext* context, JSValueConst self,
                                      int argc, JSValueConst* argv);
 
@@ -105,6 +122,9 @@ class PluginRunner {
   std::chrono::steady_clock::time_point deadline_{};
   bool armed_ = false;
   bool run_limit_hit_ = false;
+  MemoryBudget budget_;
+  std::chrono::nanoseconds cpu_left_ = kCpuBurst;
+  std::chrono::steady_clock::time_point cpu_refilled_at_;
   bool exited_ = false;
   bool booted_ = false;
 

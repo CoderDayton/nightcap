@@ -39,15 +39,23 @@ TEST(PluginCapabilityTest, MethodsAreUniqueAndResolve) {
   std::set<std::string_view> methods;
   for (const MethodInfo& method : Methods()) {
     EXPECT_TRUE(methods.insert(method.method).second) << method.method;
-    EXPECT_EQ(CapabilityForMethod(method.method), method.capability)
-        << method.method;
+    const MethodInfo* found = FindMethod(method.method);
+    ASSERT_NE(found, nullptr) << method.method;
+    EXPECT_EQ(found->capability, method.capability) << method.method;
   }
-  EXPECT_EQ(CapabilityForMethod("presence.set"), Capability::kPresenceSet);
+  EXPECT_EQ(FindMethod("presence.set")->capability, Capability::kPresenceSet);
+  EXPECT_EQ(FindMethod("net.fetch")->capability, Capability::kNetFetch);
+  EXPECT_EQ(FindMethod("storage.write")->capability, Capability::kStorage);
+  EXPECT_EQ(FindMethod("data.delete")->capability, Capability::kData);
+  EXPECT_EQ(FindMethod("data.all")->capability, Capability::kData);
+  // A plugin's own shipped files need no capability.
+  ASSERT_NE(FindMethod("files.read"), nullptr);
+  EXPECT_FALSE(FindMethod("files.read")->capability.has_value());
   // console is the log, and publishing declares: neither needs a method.
-  EXPECT_FALSE(CapabilityForMethod("log.write").has_value());
-  EXPECT_FALSE(CapabilityForMethod("events.declare").has_value());
-  EXPECT_FALSE(CapabilityForMethod("fs.read").has_value());
-  EXPECT_FALSE(CapabilityForMethod("").has_value());
+  EXPECT_EQ(FindMethod("log.write"), nullptr);
+  EXPECT_EQ(FindMethod("events.declare"), nullptr);
+  EXPECT_EQ(FindMethod("fs.read"), nullptr);
+  EXPECT_EQ(FindMethod(""), nullptr);
 }
 
 TEST(PluginCapabilityTest, EventsAreUnique) {

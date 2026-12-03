@@ -1,6 +1,7 @@
 #ifndef NIGHTCAP_PLUGINS_NIGHTCAP_PLUGINS_H_
 #define NIGHTCAP_PLUGINS_NIGHTCAP_PLUGINS_H_
 
+#include <cstdint>
 #include <filesystem>
 #include <memory>
 #include <string_view>
@@ -8,7 +9,9 @@
 #include <nlohmann/json.hpp>
 
 #include "plugins/host.h"
+#include "runtime/discord_rpc.h"
 #include "runtime/environment.h"
+#include "runtime/roblox_experience_presence.h"
 
 namespace nightcap::plugins {
 
@@ -17,14 +20,27 @@ namespace nightcap::plugins {
 class NightcapPlugins {
  public:
   NightcapPlugins(const mocktail::runtime::Environment& environment,
-                  const std::filesystem::path& config_root);
+                  const std::filesystem::path& config_root,
+                  const std::filesystem::path& data_root,
+                  std::int64_t account_user_id,
+                  mocktail::runtime::DiscordRpcSession& discord);
   ~NightcapPlugins();
   NightcapPlugins(const NightcapPlugins&) = delete;
   NightcapPlugins& operator=(const NightcapPlugins&) = delete;
 
   void Publish(std::string_view event, const nlohmann::json& payload);
 
+  // Publishes game.phase, then calls `next`.
+  mocktail::runtime::RobloxExperiencePresenceObserver observer(
+      mocktail::runtime::RobloxExperiencePresenceObserver next);
+
  private:
+  static void Notify(void* context, mocktail::runtime::RobloxExperiencePresencePhase phase,
+                     const mocktail::runtime::RobloxExperienceLaunchRequest* request);
+  ServiceReply Serve(const ServiceCall& call);
+
+  mocktail::runtime::DiscordRpcSession& discord_;
+  mocktail::runtime::RobloxExperiencePresenceObserver next_;
   std::unique_ptr<PluginHost> host_;
 };
 

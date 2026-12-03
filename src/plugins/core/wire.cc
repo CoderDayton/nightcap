@@ -60,7 +60,8 @@ nlohmann::json ToJson(const Start& start) {
           {"run_ms", start.run_limit_ms},
           {"edition", start.edition},
           {"version", start.version},
-          {"dev", start.dev}};
+          {"dev", start.dev},
+          {"prefs", start.prefs}};
 }
 
 nlohmann::json ToJson(const Stop& stop) {
@@ -78,6 +79,7 @@ constexpr std::pair<ExitReason, std::string_view> kExitReasons[] = {
     {ExitReason::kError, "error"},
     {ExitReason::kMemoryLimit, "memory"},
     {ExitReason::kRunLimit, "run-time"},
+    {ExitReason::kCpuLimit, "cpu"},
 };
 
 constexpr std::pair<ConsoleLevel, std::string_view> kConsoleLevels[] = {
@@ -236,6 +238,13 @@ std::optional<Message> DecodeStart(const nlohmann::json& in,
       return std::nullopt;
     }
     start.dev = dev->get<bool>();
+  }
+  if (const auto prefs = in.find("prefs"); prefs != in.end()) {
+    if (!prefs->is_object()) {
+      Fail(error, "\"prefs\" must be an object");
+      return std::nullopt;
+    }
+    start.prefs = *prefs;
   }
   if (start.memory_limit_bytes == 0 || start.run_limit_ms == 0) {
     Fail(error, "\"memory\" and \"run_ms\" must be above 0");

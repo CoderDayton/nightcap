@@ -5,6 +5,12 @@ Release notes on GitHub are taken from the matching section here.
 
 ## [Unreleased]
 
+### Added
+
+- Early plugin support: JavaScript plugins in a `plugins` folder beside `config.yaml` run in a sandboxed
+  helper, each with its own memory, run-time and CPU limits. A plugin runs only once `plugins/state.json`
+  enables it, and can use only the capabilities granted there.
+
 ### Fixed
 
 - Crash reports are complete more often. When two threads crash at once, the second waits for the first

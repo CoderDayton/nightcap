@@ -1,23 +1,31 @@
 #include "plugins/host.h"
 
+#include <curl/curl.h>
 #include <fcntl.h>
 #include <poll.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cerrno>
 #include <condition_variable>
 #include <cstdio>
 #include <deque>
 #include <map>
 #include <mutex>
+#include <optional>
 #include <set>
 #include <thread>
 
 #include "plugins/capability.h"
 #include "plugins/core/files.h"
+#include "plugins/host/base64.h"
+#include "plugins/host/fetch.h"
 #include "plugins/host/launch.h"
+#include "plugins/host/plugin_files.h"
+#include "plugins/host/work_queue.h"
 #include "plugins/manifest.h"
 #include "plugins/state_store.h"
 #include "plugins/wire.h"
@@ -35,13 +43,38 @@ constexpr std::chrono::milliseconds kStatusInterval{1000};
 // with, not enough to fill a slow disk.
 constexpr double kConsoleBurst = 100;
 constexpr double kConsolePerSecond = 20;
+constexpr double kRequestBurst = 100;
+constexpr double kRequestsPerSecond = 20;
+constexpr double kNotifyBurst = 3;
+constexpr double kNotifiesPerSecond = 1.0 / 5;
+constexpr int kMaxFetchesInFlight = 4;
+constexpr std::size_t kMaxDataBytes = 1024 * 1024;
+constexpr std::size_t kMaxFileReadBytes = 4 * 1024 * 1024;
+constexpr std::size_t kMaxPrefsFileBytes = 256 * 1024;
+
+// A token bucket: `burst` at once, refilled at `per_second`.
+struct Bucket {
+  double tokens;
+  Clock::time_point refill = Clock::now();
+
+  bool Take(double burst, double per_second) {
+    const Clock::time_point now = Clock::now();
+    tokens = std::min(burst, tokens + std::chrono::duration<double>(now - refill)
+                                          .count() * per_second);
+    refill = now;
+    if (tokens < 1) return false;
+    tokens -= 1;
+    return true;
+  }
+};
 
 struct Plugin {
   Manifest manifest;
+  std::filesystem::path folder;
   std::set<Capability> grant;
   std::map<std::string, std::string> modules;
   // waiting, starting, running, stopped, error, memory-limit, run-time-limit,
-  // disabled, data, invalid.
+  // cpu-limit, disabled, data, invalid.
   std::string state;
   std::string detail;
   std::uint64_t memory_bytes = 0;
@@ -52,6 +85,13 @@ struct Plugin {
   Clock::time_point console_refill = Clock::now();
   std::uint64_t console_dropped = 0;
   std::uint64_t console_unreported = 0;
+  Bucket requests{kRequestBurst};
+  Bucket notifies{kNotifyBurst};
+  int fetches = 0;
+  std::set<std::string> subscriptions;
+  nlohmann::json prefs = nlohmann::json::object();
+  // mtime and size of prefs/<id>.json, to notice the Settings window's writes.
+  std::pair<std::int64_t, std::int64_t> prefs_stamp{-1, -1};
 
   bool runnable() const {
     return state == "starting" || state == "running" || state == "waiting";
@@ -63,6 +103,7 @@ std::string_view ExitState(ExitReason reason) {
     case ExitReason::kStopped: return "stopped";
     case ExitReason::kMemoryLimit: return "memory-limit";
     case ExitReason::kRunLimit: return "run-time-limit";
+    case ExitReason::kCpuLimit: return "cpu-limit";
     case ExitReason::kError: break;
   }
   return "error";
@@ -106,6 +147,136 @@ bool ReadModules(const std::filesystem::path& folder,
   return true;
 }
 
+bool IsPlainText(const nlohmann::json& value, std::size_t max_bytes,
+                 bool allow_empty = false) {
+  if (!value.is_string()) return false;
+  const std::string& text = value.get_ref<const std::string&>();
+  if (text.size() > max_bytes || (!allow_empty && text.empty())) return false;
+  return plugins::IsPlainText(std::string_view(text));
+}
+
+// "score" or "round.end": what follows "<plugin id>/".
+bool IsEventName(std::string_view name) {
+  if (name.empty() || name.size() > 64) return false;
+  for (std::size_t i = 0; i < name.size(); ++i) {
+    const char c = name[i];
+    const bool ok = (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') ||
+                    (i > 0 && (c == '.' || c == '_' || c == '-'));
+    if (!ok) return false;
+  }
+  return true;
+}
+
+bool IsHttpsUrl(const std::string& url) {
+  if (url.size() > 2048) return false;
+  CURLU* parsed = curl_url();
+  bool ok = curl_url_set(parsed, CURLUPART_URL, url.c_str(), 0) == CURLUE_OK;
+  char* scheme = nullptr;
+  char* host = nullptr;
+  char* user = nullptr;
+  ok = ok && curl_url_get(parsed, CURLUPART_SCHEME, &scheme, 0) == CURLUE_OK &&
+       std::string_view(scheme) == "https" &&
+       curl_url_get(parsed, CURLUPART_HOST, &host, 0) == CURLUE_OK &&
+       curl_url_get(parsed, CURLUPART_USER, &user, 0) != CURLUE_OK;
+  curl_free(scheme);
+  curl_free(host);
+  curl_free(user);
+  curl_url_cleanup(parsed);
+  return ok;
+}
+
+// The params the edition gets, or an error for the plugin.
+std::optional<nlohmann::json> NormaliseServiceParams(
+    const std::string& method, const nlohmann::json& in, std::string* error) {
+  if (method == "notify.send") {
+    if (!IsPlainText(in.value("title", nlohmann::json()), 128)) {
+      *error = "notify.send: title must be text of 1 to 128 characters";
+      return std::nullopt;
+    }
+    nlohmann::json out = {{"title", in["title"]}, {"body", ""}};
+    if (in.contains("body")) {
+      if (!in["body"].is_string() || in["body"].get_ref<const std::string&>().size() > 1024) {
+        *error = "notify.send: body must be text of at most 1024 characters";
+        return std::nullopt;
+      }
+      out["body"] = in["body"];
+    }
+    return out;
+  }
+  if (method == "presence.set") {
+    nlohmann::json out = nlohmann::json::object();
+    for (const char* key : {"details", "state"}) {
+      if (!in.contains(key)) continue;
+      if (!IsPlainText(in[key], 128)) {
+        *error = std::string("presence.set: ") + key +
+                 " must be text of 1 to 128 characters";
+        return std::nullopt;
+      }
+      out[key] = in[key];
+    }
+    if (out.empty()) {
+      *error = "presence.set: give details, state, or both";
+      return std::nullopt;
+    }
+    if (in.contains("image")) {
+      const nlohmann::json& image = in["image"];
+      bool key = image.is_string() && !image.get_ref<const std::string&>().empty() &&
+                 image.get_ref<const std::string&>().size() <= 32;
+      if (key) {
+        for (const char c : image.get_ref<const std::string&>()) {
+          key = key && ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_');
+        }
+      }
+      if (!key && !(image.is_string() && image.get_ref<const std::string&>().size() <= 256 &&
+                    IsHttpsUrl(image.get<std::string>()))) {
+        *error = "presence.set: image must be a Discord asset key or an https link";
+        return std::nullopt;
+      }
+      out["image"] = image;
+    }
+    if (in.contains("startedAt")) {
+      // Up to Number.MAX_SAFE_INTEGER, so the cast below stays defined.
+      if (!in["startedAt"].is_number() || in["startedAt"].get<double>() < 0 ||
+          in["startedAt"].get<double>() > 9007199254740991.0) {
+        *error = "presence.set: startedAt must be a time in milliseconds, "
+                 "such as Date.now()";
+        return std::nullopt;
+      }
+      out["startedAt"] = static_cast<std::int64_t>(in["startedAt"].get<double>());
+    }
+    return out;
+  }
+  return nlohmann::json::object();
+}
+
+std::vector<std::string> StartOrderOf(const std::map<std::string, Plugin>& plugins) {
+  std::map<std::string, std::vector<std::string>> requires_by_id;
+  for (const auto& [id, plugin] : plugins) {
+    requires_by_id[id] = plugin.manifest.requires_plugins;
+  }
+  return StartOrder(requires_by_id);
+}
+
+std::pair<std::int64_t, std::int64_t> Stamp(const std::filesystem::path& path) {
+  struct stat info {};
+  if (stat(path.c_str(), &info) != 0) return {0, 0};
+  return {static_cast<std::int64_t>(info.st_mtim.tv_sec) * 1000000000 +
+              info.st_mtim.tv_nsec,
+          static_cast<std::int64_t>(info.st_size)};
+}
+
+// Every key is present. A stored value that fails its field's rules yields
+// the default, and its key goes in `fallbacks`.
+nlohmann::json ReadPrefs(const std::filesystem::path& path, const Manifest& manifest,
+                         std::vector<std::string>* fallbacks) {
+  nlohmann::json stored = nlohmann::json::object();
+  const auto read = files::ReadRegularFile(path, kMaxPrefsFileBytes);
+  if (read.status == files::ReadStatus::kOk) {
+    stored = nlohmann::json::parse(read.contents, nullptr, false);
+  }
+  return ResolvePreferences(manifest.preferences, stored, fallbacks);
+}
+
 std::map<std::string, Plugin> FindPlugins(const std::filesystem::path& dir,
                                           std::string* problem) {
   std::map<std::string, Plugin> found;
@@ -133,6 +304,7 @@ std::map<std::string, Plugin> FindPlugins(const std::filesystem::path& dir,
       continue;
     }
     plugin.manifest = std::move(*loaded.manifest);
+    plugin.folder = entry.path();
     const auto saved = state.plugins.find(id);
     const bool enabled =
         saved != state.plugins.end() && saved->second.enabled;
@@ -152,6 +324,11 @@ std::map<std::string, Plugin> FindPlugins(const std::filesystem::path& dir,
                !ReadModules(entry.path(), &plugin.modules, &error)) {
       plugin.state = "invalid";
       plugin.detail = error;
+    } else if (plugin.modules.count(plugin.manifest.entry) == 0) {
+      // ReadModules skips links, and the helper refuses a start without it.
+      plugin.state = "invalid";
+      plugin.detail = "\"entry\" " + plugin.manifest.entry +
+                      " must be a file, not a link";
     } else {
       plugin.state = "waiting";
     }
@@ -175,6 +352,26 @@ struct PluginHost::State {
   bool draining = false;
   bool drained = false;
   bool status_dirty = true;
+  // The latest game.phase; a starting plugin gets it first.
+  nlohmann::json game_state = {{"phase", "browsing"}};
+  // Bumped per helper start; replies from an older helper are dropped.
+  std::uint64_t generation = 0;
+  // The plugin whose Discord status is showing, if any.
+  std::string presence_owner;
+  std::deque<Response> replies;
+  std::atomic<bool> cancel_fetches{false};
+
+  host::WorkQueue file_work;
+  host::WorkQueue service_work;
+  host::WorkQueue fetch_work;
+
+  // Only file_work touches these, until it has stopped.
+  struct DataDoc {
+    nlohmann::json values = nlohmann::json::object();
+    bool loaded = false;
+    bool dirty = false;
+  };
+  std::map<std::string, DataDoc> data_docs;
 
   int wake_read = -1;
   int wake_write = -1;
@@ -240,10 +437,96 @@ struct PluginHost::State {
 
   void Send(const Message& message) { outgoing += EncodeFrame(message); }
 
+  // Under `mutex`. The one way an event reaches a plugin.
+  void EnqueueLocked(const std::string& id, Plugin& plugin,
+                     std::string_view event, const nlohmann::json& payload) {
+    ++plugin.sequence;
+    if (plugin.queue.size() >= kEventQueueDepth) {
+      ++plugin.dropped;
+      status_dirty = true;
+      return;
+    }
+    plugin.queue.push_back(Event{id, std::string(event), plugin.sequence, payload});
+  }
+
+  // From any thread.
+  void PostReply(std::uint64_t from_generation, Response response) {
+    {
+      std::lock_guard<std::mutex> lock(mutex);
+      if (from_generation != generation) return;
+      replies.push_back(std::move(response));
+    }
+    Wake();
+  }
+
+  static Response Ok(const Request& request, nlohmann::json result = nullptr) {
+    Response response;
+    response.id = request.id;
+    response.plugin = request.plugin;
+    response.status = ResponseStatus::kOk;
+    response.result = std::move(result);
+    return response;
+  }
+
+  static Response Fail(const Request& request, std::string message) {
+    Response response;
+    response.id = request.id;
+    response.plugin = request.plugin;
+    response.status = ResponseStatus::kError;
+    response.message = std::move(message);
+    return response;
+  }
+
+  std::filesystem::path DataPath(const std::string& id) const {
+    return options.plugins_dir / "data" / (id + ".json");
+  }
+
+  // On file_work.
+  DataDoc& Data(const std::string& id) {
+    DataDoc& doc = data_docs[id];
+    if (!doc.loaded) {
+      doc.loaded = true;
+      const auto read = files::ReadRegularFile(DataPath(id), kMaxDataBytes);
+      if (read.status == files::ReadStatus::kOk) {
+        auto parsed = nlohmann::json::parse(read.contents, nullptr, false);
+        if (parsed.is_object()) {
+          doc.values = std::move(parsed);
+        } else {
+          Log(id + ": data/" + id + ".json is unreadable; starting empty and "
+              "keeping the old file until the first change");
+        }
+      }
+    }
+    return doc;
+  }
+
+  // On file_work, or after it has stopped.
+  void FlushData() {
+    for (auto& [id, doc] : data_docs) {
+      if (!doc.dirty) continue;
+      std::error_code made;
+      std::filesystem::create_directories(DataPath(id).parent_path(), made);
+      std::string error;
+      if (files::WriteFileAtomically(
+              DataPath(id),
+              doc.values.dump(-1, ' ', false,
+                              nlohmann::json::error_handler_t::replace),
+              0600, &error)) {
+        doc.dirty = false;
+      } else {
+        Log(id + ": could not save its data: " + error);
+      }
+    }
+  }
+
   // Moves queued events into `outgoing`, one plugin at a time. True when
   // every queue is empty.
   bool Fill() {
     std::lock_guard<std::mutex> lock(mutex);
+    while (!replies.empty()) {
+      Send(replies.front());
+      replies.pop_front();
+    }
     bool moved = true;
     while (moved && outgoing.size() < kOutgoingHighWater) {
       moved = false;
@@ -278,6 +561,7 @@ struct PluginHost::State {
       found->second.state = std::string(ExitState(exited->reason));
       found->second.detail = exited->detail;
       found->second.queue.clear();
+      ClearPresenceLocked(found->first, found->second);
       status_dirty = true;
       if (exited->reason != ExitReason::kStopped || !stopping) {
         Log(exited->plugin + " stopped: " + found->second.state +
@@ -337,19 +621,285 @@ struct PluginHost::State {
       std::lock_guard<std::mutex> lock(mutex);
       const auto found = plugins.find(request.plugin);
       if (found == plugins.end() || !found->second.runnable()) return;
-      const auto capability = CapabilityForMethod(request.method);
-      if (!capability) {
+      const MethodInfo* method = FindMethod(request.method);
+      if (method == nullptr) {
         response.status = ResponseStatus::kError;
         response.message = "no method named \"" + request.method + "\"";
-      } else if (found->second.grant.count(*capability) == 0) {
+      } else if (method->capability &&
+                 found->second.grant.count(*method->capability) == 0) {
         response.status = ResponseStatus::kDenied;
-        response.capability = *capability;
-      } else {
+        response.capability = *method->capability;
+      } else if (!found->second.requests.Take(kRequestBurst, kRequestsPerSecond)) {
         response.status = ResponseStatus::kError;
-        response.message = request.method + " is not available yet";
+        response.message = request.method +
+                           ": too many requests; the limit is 100 at once and "
+                           "20 a second";
+      } else if (auto answer = DispatchLocked(request, found->second)) {
+        response = std::move(*answer);
+      } else {
+        return;  // A worker replies.
       }
     }
     Send(response);
+  }
+
+  // Under `mutex`. An answer now, or nullopt when a worker will reply.
+  std::optional<Response> DispatchLocked(const Request& request, Plugin& plugin) {
+    const std::string& method = request.method;
+    const nlohmann::json& params = request.params;
+    const std::uint64_t from = generation;
+    if (method == "game.state") return Ok(request, game_state);
+    if (method == "account.get") {
+      return Ok(request, options.account_user_id > 0
+                             ? nlohmann::json{{"userId", options.account_user_id}}
+                             : nlohmann::json(nullptr));
+    }
+    if (method == "events.publish") return PublishFromLocked(request);
+    if (method == "events.subscribe") {
+      const std::string event = params.value("event", "");
+      const std::size_t slash = event.find('/');
+      if (slash == std::string::npos ||
+          !IsValidPluginId(std::string_view(event).substr(0, slash)) ||
+          !IsEventName(std::string_view(event).substr(slash + 1))) {
+        return Fail(request, "events.on: \"" + event +
+                                 "\" is not an event; name one as "
+                                 "\"<plugin id>/<name>\", such as \"snake/score\"");
+      }
+      plugin.subscriptions.insert(event);
+      return Ok(request);
+    }
+    if (method.rfind("data.", 0) == 0 || method == "files.read" ||
+        method.rfind("storage.", 0) == 0) {
+      const std::filesystem::path folder = plugin.folder;
+      file_work.Post([this, request, from, folder] {
+        PostReply(from, HandleFileWork(request, folder));
+      });
+      return std::nullopt;
+    }
+    if (method == "net.fetch") {
+      std::string error;
+      auto fetch = host::ParseFetchRequest(params, &error);
+      if (!fetch) return Fail(request, error);
+      if (plugin.fetches >= kMaxFetchesInFlight) {
+        return Fail(request, "net.fetch: at most 4 requests at once");
+      }
+      ++plugin.fetches;
+      host::FetchOptions fetch_options;
+      fetch_options.user_agent = "Nightcap-plugin/" + request.plugin;
+      fetch_options.cancel = &cancel_fetches;
+      fetch_options.allow_loopback = options.fetch_allow_loopback;
+      fetch_options.allow_any_port = options.fetch_allow_any_port;
+      fetch_options.ca_file = options.fetch_ca_file;
+      fetch_options.resolve = options.fetch_resolve;
+      fetch_work.Post([this, request, from, fetch = std::move(*fetch),
+                       network = plugin.manifest.network, fetch_options] {
+        const host::FetchResponse got = host::Fetch(fetch, network, fetch_options);
+        {
+          std::lock_guard<std::mutex> lock(mutex);
+          const auto found = plugins.find(request.plugin);
+          // A restart zeroed the count; this fetch is not in the new one.
+          if (from == generation && found != plugins.end() &&
+              found->second.fetches > 0) {
+            --found->second.fetches;
+          }
+        }
+        if (!got.ok) {
+          PostReply(from, Fail(request, "net.fetch: " + got.error));
+          return;
+        }
+        nlohmann::json headers = nlohmann::json::object();
+        for (const auto& [name, value] : got.headers) headers[name] = value;
+        PostReply(from, Ok(request, {{"status", got.status},
+                                     {"headers", std::move(headers)},
+                                     {"base64", host::EncodeBase64(got.body)}}));
+      });
+      return std::nullopt;
+    }
+    if (method == "notify.send" ||
+        method == "presence.set" || method == "presence.clear") {
+      if (!options.service) return Fail(request, method + " is not available here");
+      std::string error;
+      auto normal = NormaliseServiceParams(method, params, &error);
+      if (!normal) return Fail(request, error);
+      // A bad call costs nothing.
+      if (method == "notify.send" &&
+          !plugin.notifies.Take(kNotifyBurst, kNotifiesPerSecond)) {
+        return Fail(request, "notify.send: at most 3 at once, then one every "
+                             "5 seconds");
+      }
+      ServiceCall call{request.plugin, plugin.manifest.name, method,
+                       std::move(*normal)};
+      service_work.Post([this, request, from, call = std::move(call)] {
+        // Plugins share one status; only the one that set it may clear it.
+        // Checked here, after any set this plugin queued before the clear.
+        if (call.method == "presence.clear") {
+          bool owner = false;
+          {
+            std::lock_guard<std::mutex> lock(mutex);
+            owner = presence_owner == call.plugin;
+          }
+          if (!owner) {
+            PostReply(from, Ok(request, nullptr));
+            return;
+          }
+        }
+        const ServiceReply reply = options.service(call);
+        if (reply.error.empty() && call.method != "notify.send") {
+          NotePresence(call, from);
+        }
+        PostReply(from, reply.error.empty()
+                            ? Ok(request, reply.result)
+                            : Fail(request, MethodError(call.method, reply.error)));
+      });
+      return std::nullopt;
+    }
+    return Fail(request, method + " is not available yet");
+  }
+
+  static std::string MethodError(const std::string& method,
+                                 const std::string& error) {
+    return method + ": " + error;
+  }
+
+  // Under `mutex`. Delivers `<id>/<name>` to every subscriber.
+  Response PublishFromLocked(const Request& request) {
+    const std::string name = request.params.value("name", "");
+    if (!IsEventName(name)) {
+      return Fail(request, "events.publish: \"" + name +
+                               "\" is not an event name; use lowercase "
+                               "letters, digits, \".\", \"_\" or \"-\"");
+    }
+    const nlohmann::json payload =
+        request.params.value("payload", nlohmann::json());
+    if (payload.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace)
+            .size() > kMaxEventPayloadBytes) {
+      return Fail(request, "events.publish: the payload is over 16 KiB");
+    }
+    const std::string event = request.plugin + "/" + name;
+    for (auto& [id, plugin] : plugins) {
+      if (plugin.state != "starting" && plugin.state != "running") continue;
+      if (plugin.subscriptions.count(event) == 0 ||
+          plugin.grant.count(Capability::kEventsSubscribe) == 0) {
+        continue;
+      }
+      EnqueueLocked(id, plugin, event, payload);
+    }
+    Wake();
+    return Ok(request);
+  }
+
+  // On file_work: data, files and storage, in order per plugin.
+  Response HandleFileWork(const Request& request,
+                          const std::filesystem::path& folder) {
+    const std::string& method = request.method;
+    const nlohmann::json& params = request.params;
+    if (method.rfind("data.", 0) == 0) {
+      DataDoc& doc = Data(request.plugin);
+      if (method == "data.all") return Ok(request, doc.values);
+      const nlohmann::json key = params.value("key", nlohmann::json());
+      if (!key.is_string() || key.get_ref<const std::string&>().empty() ||
+          key.get_ref<const std::string&>().size() > 256) {
+        return Fail(request, method + ": the key must be text of 1 to 256 "
+                                      "characters");
+      }
+      const std::string& name = key.get_ref<const std::string&>();
+      if (method == "data.get") {
+        const auto found = doc.values.find(name);
+        return Ok(request, found == doc.values.end() ? nlohmann::json()
+                                                     : *found);
+      }
+      if (method == "data.delete") {
+        doc.dirty = doc.values.erase(name) > 0 || doc.dirty;
+        return Ok(request);
+      }
+      nlohmann::json next = doc.values;
+      next[name] = params.value("value", nlohmann::json());
+      if (next.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace)
+              .size() > kMaxDataBytes) {
+        return Fail(request, "data.set: the data would be over 1 MiB");
+      }
+      doc.values = std::move(next);
+      doc.dirty = true;
+      return Ok(request);
+    }
+
+    const std::string path = params.value("path", "");
+    if (method == "files.read") {
+      const host::FileRead read =
+          host::ReadInside(folder, path, kMaxFileReadBytes);
+      if (read.missing) return Ok(request, {{"missing", true}});
+      if (!read.ok) return Fail(request, "files.read: " + read.error);
+      return Ok(request, {{"base64", host::EncodeBase64(read.contents)}});
+    }
+
+    if (options.storage_dir.empty()) {
+      return Fail(request, method + " is not available here");
+    }
+    const std::filesystem::path root = options.storage_dir / request.plugin;
+    std::string error;
+    if (method == "storage.list") {
+      auto entries = host::ListInside(root, path, &error);
+      if (!entries) return Fail(request, "storage.list: " + error);
+      nlohmann::json out = nlohmann::json::array();
+      for (const host::Entry& entry : *entries) {
+        out.push_back({{"name", entry.name},
+                       {"directory", entry.directory},
+                       {"size", entry.size}});
+      }
+      return Ok(request, std::move(out));
+    }
+    if (!host::IsInsidePath(path)) {
+      return Fail(request, method + ": \"" + path +
+                               "\" must be a relative path without \"..\"");
+    }
+    if (method == "storage.read") {
+      const host::FileRead read = host::ReadInside(root, path, kMaxFileReadBytes);
+      if (read.missing) return Ok(request, {{"missing", true}});
+      if (!read.ok) return Fail(request, "storage.read: " + read.error);
+      return Ok(request, {{"base64", host::EncodeBase64(read.contents)}});
+    }
+    if (method == "storage.delete") {
+      if (!host::DeleteInside(root, path, &error)) {
+        return Fail(request, "storage.delete: " + error);
+      }
+      return Ok(request);
+    }
+    // storage.write
+    const nlohmann::json base64 = params.value("base64", nlohmann::json());
+    const nlohmann::json text = params.value("text", nlohmann::json());
+    std::string contents;
+    if (text.is_string()) {
+      contents = text.get<std::string>();
+    } else if (base64.is_string()) {
+      auto decoded = host::DecodeBase64(base64.get_ref<const std::string&>());
+      if (!decoded) return Fail(request, "storage.write: bad bytes");
+      contents = std::move(*decoded);
+    } else {
+      return Fail(request, "storage.write: write text or bytes");
+    }
+    std::uint64_t existing = 0;
+    const std::size_t slash = path.rfind('/');
+    if (auto siblings = host::ListInside(
+            root, slash == std::string::npos ? "" : path.substr(0, slash),
+            &error)) {
+      const std::string leaf =
+          slash == std::string::npos ? path : path.substr(slash + 1);
+      for (const host::Entry& entry : *siblings) {
+        if (entry.name == leaf && !entry.directory) existing = entry.size;
+      }
+    }
+    const std::uint64_t used = host::UsageOf(root);
+    if (used - std::min(used, existing) + contents.size() >
+        options.storage_limit_bytes) {
+      return Fail(request, "storage.write: storage is limited to " +
+                               std::to_string(options.storage_limit_bytes >> 20) +
+                               " MiB per plugin, and " +
+                               std::to_string(used >> 20) + " MiB is used");
+    }
+    if (!host::WriteInside(root, path, contents, &error)) {
+      return Fail(request, "storage.write: " + error);
+    }
+    return Ok(request);
   }
 
   void Session() {
@@ -358,9 +908,26 @@ struct PluginHost::State {
     fcntl(socket, F_SETFL, fcntl(socket, F_GETFL) | O_NONBLOCK);
     {
       std::lock_guard<std::mutex> lock(mutex);
-      for (auto& [id, plugin] : plugins) {
+      for (const std::string& id : StartOrderOf(plugins)) {
+        Plugin& plugin = plugins[id];
         if (plugin.state != "waiting") continue;
+        for (const std::string& other : plugin.manifest.requires_plugins) {
+          const auto required = plugins.find(other);
+          if (required == plugins.end() || !required->second.runnable()) {
+            Log(id + " requires " + other + ", which is not running");
+          }
+        }
+        std::vector<std::string> fallbacks;
+        const std::filesystem::path prefs_path =
+            options.plugins_dir / "prefs" / (id + ".json");
+        plugin.prefs = ReadPrefs(prefs_path, plugin.manifest, &fallbacks);
+        plugin.prefs_stamp = Stamp(prefs_path);
+        for (const std::string& key : fallbacks) {
+          Log(id + ": preference \"" + key +
+              "\" no longer fits, so it uses the default");
+        }
         plugins::Start start;
+        start.prefs = plugin.prefs;
         start.plugin = id;
         start.entry = plugin.manifest.entry;
         start.modules = plugin.modules;
@@ -376,6 +943,10 @@ struct PluginHost::State {
         }
         outgoing += frame;
         plugin.state = "starting";
+        // No race at start: where the user is now comes first.
+        if (plugin.grant.count(Capability::kGameRead) != 0) {
+          EnqueueLocked(id, plugin, "game.phase", game_state);
+        }
       }
       status_dirty = true;
     }
@@ -449,6 +1020,8 @@ struct PluginHost::State {
       }
       if (Clock::now() >= next_status) {
         ReportConsoleDrops();
+        WatchPrefs();
+        file_work.Post([this] { FlushData(); });
         WriteStatus();
         next_status = Clock::now() + kStatusInterval;
       }
@@ -474,6 +1047,9 @@ struct PluginHost::State {
       WriteStatus();
       return;
     }
+    file_work.Start(1);
+    service_work.Start(1);
+    fetch_work.Start(kMaxFetchesInFlight);
 
     std::vector<std::string> command = {options.helper.string()};
     std::string layers_text = "seccomp + quickjs + broker";
@@ -517,8 +1093,14 @@ struct PluginHost::State {
         {
           std::lock_guard<std::mutex> lock(mutex);
           ++helper_starts;
+          ++generation;
+          replies.clear();
           helper_state = "running";
           status_dirty = true;
+          for (auto& [id, plugin] : plugins) {
+            plugin.fetches = 0;
+            plugin.subscriptions.clear();
+          }
           for (const auto& [id, plugin] : plugins) {
             if (plugin.state == "waiting") ++starting;
           }
@@ -552,6 +1134,7 @@ struct PluginHost::State {
           if (plugin.state == "starting" || plugin.state == "running") {
             plugin.state = "waiting";
             plugin.queue.clear();
+            ClearPresenceLocked(id, plugin);
             // The restarted runtime counts from 1, so an old count would
             // show up as missed events.
             plugin.sequence = 0;
@@ -575,6 +1158,70 @@ struct PluginHost::State {
     }
     ReportConsoleDrops();
     WriteStatus();
+    cancel_fetches = true;
+    fetch_work.Stop();
+    service_work.Stop();
+    file_work.Stop();
+    FlushData();
+  }
+
+  // On service_work, after the edition accepted a presence call. A set that
+  // lands after its plugin stopped is cleared at once, so a stopped plugin's
+  // status never stays up.
+  void NotePresence(const ServiceCall& call, std::uint64_t from) {
+    {
+      std::lock_guard<std::mutex> lock(mutex);
+      if (call.method == "presence.clear") {
+        if (presence_owner == call.plugin) presence_owner.clear();
+        return;
+      }
+      const auto found = plugins.find(call.plugin);
+      if (from == generation && found != plugins.end() &&
+          (found->second.state == "starting" ||
+           found->second.state == "running")) {
+        presence_owner = call.plugin;
+        return;
+      }
+      if (presence_owner == call.plugin) presence_owner.clear();
+    }
+    options.service(ServiceCall{call.plugin, call.plugin_name, "presence.clear",
+                                nlohmann::json::object()});
+  }
+
+  // Under `mutex`. A plugin's Discord status goes when it does.
+  void ClearPresenceLocked(const std::string& id, Plugin& plugin) {
+    if (presence_owner != id || !options.service) return;
+    presence_owner.clear();
+    service_work.Post([this, call = ServiceCall{id, plugin.manifest.name,
+                                                "presence.clear",
+                                                nlohmann::json::object()}] {
+      options.service(call);
+    });
+  }
+
+  // Sends prefs.change for each key the Settings window changed.
+  void WatchPrefs() {
+    std::lock_guard<std::mutex> lock(mutex);
+    bool queued = false;
+    for (auto& [id, plugin] : plugins) {
+      if (plugin.state != "running" || plugin.manifest.preferences.empty()) {
+        continue;
+      }
+      const std::filesystem::path path =
+          options.plugins_dir / "prefs" / (id + ".json");
+      const auto stamp = Stamp(path);
+      if (stamp == plugin.prefs_stamp) continue;
+      plugin.prefs_stamp = stamp;
+      std::vector<std::string> fallbacks;
+      nlohmann::json next = ReadPrefs(path, plugin.manifest, &fallbacks);
+      for (const auto& [key, value] : next.items()) {
+        if (plugin.prefs.value(key, nlohmann::json()) == value) continue;
+        EnqueueLocked(id, plugin, "prefs.change", {{"key", key}, {"value", value}});
+        queued = true;
+      }
+      plugin.prefs = std::move(next);
+    }
+    if (queued) Wake();
   }
 };
 
@@ -612,20 +1259,14 @@ void PluginHost::Publish(std::string_view event, const nlohmann::json& payload) 
   }
   {
     std::lock_guard<std::mutex> lock(state_->mutex);
+    if (event == "game.phase") state_->game_state = payload;
     if (state_->stopping) return;
     for (auto& [id, plugin] : state_->plugins) {
       if (plugin.state != "starting" && plugin.state != "running") continue;
       if (info->capability && plugin.grant.count(*info->capability) == 0) {
         continue;
       }
-      ++plugin.sequence;
-      if (plugin.queue.size() >= kEventQueueDepth) {
-        ++plugin.dropped;
-        state_->status_dirty = true;
-        continue;
-      }
-      plugin.queue.push_back(
-          Event{id, std::string(event), plugin.sequence, payload});
+      state_->EnqueueLocked(id, plugin, event, payload);
     }
   }
   state_->Wake();

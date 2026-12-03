@@ -326,6 +326,28 @@ TEST(PluginHelperTest, RunLimitStopsOnlyThatPlugin) {
   EXPECT_TRUE(helper.Line("steady", "tick"));
 }
 
+TEST(PluginHelperTest, ALoopAtLoadIsTheRunLimit) {
+  Helper helper;
+  ASSERT_TRUE(helper.ok());
+  helper.Start("spinner", R"(for (;;) {})", 32u << 20, 100);
+  const auto exited = helper.ExitOf("spinner");
+  ASSERT_TRUE(exited);
+  EXPECT_EQ(exited->reason, ExitReason::kRunLimit) << exited->detail;
+}
+
+// The boot promise is still held when a job fails; the helper must free it
+// and carry on.
+TEST(PluginHelperTest, ALoopAfterTopLevelAwaitLeavesTheHelperRunning) {
+  Helper helper;
+  ASSERT_TRUE(helper.ok());
+  helper.Start("spinner", R"(await 0; for (;;) {})", 32u << 20, 100);
+  const auto exited = helper.ExitOf("spinner");
+  ASSERT_TRUE(exited);
+  EXPECT_EQ(exited->reason, ExitReason::kRunLimit) << exited->detail;
+  helper.Start("after", R"(console.log("alive");)");
+  EXPECT_TRUE(helper.Line("after", "alive"));
+}
+
 TEST(PluginHelperTest, MemoryLimitStopsOnlyThatPlugin) {
   Helper helper;
   ASSERT_TRUE(helper.ok());
@@ -338,6 +360,35 @@ TEST(PluginHelperTest, MemoryLimitStopsOnlyThatPlugin) {
   ASSERT_TRUE(exited);
   EXPECT_EQ(exited->reason, ExitReason::kMemoryLimit) << exited->detail;
   EXPECT_TRUE(helper.Line("steady", "tick"));
+}
+
+TEST(PluginHelperTest, SteadyCpuUseStopsOnlyThatPlugin) {
+  Helper helper;
+  ASSERT_TRUE(helper.ok());
+  helper.Start("steady", R"(setInterval(() => console.log("tick"), 50);)");
+  ASSERT_TRUE(helper.Line("steady", "tick"));
+  // Each step stays under the run limit; together they hold a whole core.
+  helper.Start("miner", R"(
+    const burn = () => {
+      const end = Date.now() + 150;
+      while (Date.now() < end) {}
+      setTimeout(burn, 0);
+    };
+    setTimeout(burn, 0);
+  )");
+  const auto exited = helper.ExitOf("miner");
+  ASSERT_TRUE(exited);
+  EXPECT_EQ(exited->reason, ExitReason::kCpuLimit) << exited->detail;
+  EXPECT_TRUE(helper.Line("steady", "tick"));
+}
+
+TEST(PluginHelperTest, AnInternalErrorOfItsOwnIsNotTheMemoryLimit) {
+  Helper helper;
+  ASSERT_TRUE(helper.ok());
+  helper.Start("faker", R"(throw new InternalError();)");
+  const auto exited = helper.ExitOf("faker");
+  ASSERT_TRUE(exited);
+  EXPECT_EQ(exited->reason, ExitReason::kError) << exited->detail;
 }
 
 TEST(PluginHelperTest, ThrowingAtLoadIsAnError) {

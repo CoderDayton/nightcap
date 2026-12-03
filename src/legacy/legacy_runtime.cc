@@ -4769,8 +4769,10 @@ int mocktail::legacy::Run(const runtime::CommandLineOptions& options,
   if (!runtime_config.headless()) {
     server_info.Start();
   }
-  nightcap::plugins::NightcapPlugins plugins(process_environment,
-                                             CurrentRuntimePaths().config_root());
+  nightcap::plugins::NightcapPlugins plugins(
+      process_environment, CurrentRuntimePaths().config_root(),
+      CurrentRuntimePaths().data_root(),
+      dependencies.account_identity().user_id, discord_rpc);
   mocktail::runtime::LuauCodegenMenuSwitch luau_codegen_switch(
       [&process_environment]() -> std::uint8_t* {
         if (process_environment.GetOr("MOCKTAIL_LUAU_CODEGEN_MENU_SWITCH",
@@ -4791,7 +4793,7 @@ int mocktail::legacy::Run(const runtime::CommandLineOptions& options,
         }
         return flag;
       },
-      discord_rpc.observer());
+      plugins.observer(discord_rpc.observer()));
   const mocktail::runtime::InputCapabilityConfig& input_capabilities =
       runtime_config.input_capabilities();
   if (!runtime_config.frame_rate().valid()) {

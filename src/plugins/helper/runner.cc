@@ -1,5 +1,7 @@
 #include "plugins/helper/runner.h"
 
+#include <malloc.h>
+#include <time.h>
 #include <sys/socket.h>
 
 #include <cerrno>
@@ -64,10 +66,70 @@ std::string Resolve(std::string_view base, std::string_view name) {
   return out;
 }
 
+std::string RunLimitText(std::uint32_t run_limit_ms) {
+  return "a call ran longer than " + std::to_string(run_limit_ms) +
+         " ms. Split long work into steps with await or setTimeout.";
+}
+
 // QuickJS's own message; a plugin's Error that merely mentions memory is not.
 bool IsOutOfMemory(const std::string& text) {
   return text.rfind("InternalError: out of memory", 0) == 0;
 }
+
+// The memory limit lives here, not in JS_SetMemoryLimit, so a refusal is
+// known even when QuickJS can't allocate the text of its error.
+bool Admit(MemoryBudget* budget, std::size_t used, std::size_t size) {
+  if (budget->limit != 0 && used + size > budget->limit) {
+    budget->refused = true;
+    return false;
+  }
+  return true;
+}
+
+void* BudgetMalloc(void* opaque, std::size_t size) {
+  auto* budget = static_cast<MemoryBudget*>(opaque);
+  if (!Admit(budget, budget->used, size)) return nullptr;
+  void* block = std::malloc(size);
+  if (block != nullptr) budget->used += malloc_usable_size(block);
+  return block;
+}
+
+void* BudgetCalloc(void* opaque, std::size_t count, std::size_t size) {
+  if (size != 0 && count > SIZE_MAX / size) return nullptr;
+  auto* budget = static_cast<MemoryBudget*>(opaque);
+  if (!Admit(budget, budget->used, count * size)) return nullptr;
+  void* block = std::calloc(count, size);
+  if (block != nullptr) budget->used += malloc_usable_size(block);
+  return block;
+}
+
+void BudgetFree(void* opaque, void* block) {
+  if (block == nullptr) return;
+  static_cast<MemoryBudget*>(opaque)->used -= malloc_usable_size(block);
+  std::free(block);
+}
+
+void* BudgetRealloc(void* opaque, void* block, std::size_t size) {
+  if (block == nullptr) return BudgetMalloc(opaque, size);
+  if (size == 0) {
+    BudgetFree(opaque, block);
+    return nullptr;
+  }
+  auto* budget = static_cast<MemoryBudget*>(opaque);
+  const std::size_t old_size = malloc_usable_size(block);
+  if (!Admit(budget, budget->used - old_size, size)) return nullptr;
+  void* moved = std::realloc(block, size);
+  if (moved == nullptr) return nullptr;
+  budget->used = budget->used - old_size + malloc_usable_size(moved);
+  return moved;
+}
+
+std::size_t BudgetUsableSize(const void* block) {
+  return malloc_usable_size(const_cast<void*>(block));
+}
+
+constexpr JSMallocFunctions kBudgetFunctions = {
+    BudgetCalloc, BudgetMalloc, BudgetFree, BudgetRealloc, BudgetUsableSize};
 
 JSValue FromJson(JSContext* context, const nlohmann::json& value) {
   const std::string text =
@@ -150,13 +212,41 @@ void PluginRunner::Run() {
 template <typename Call>
 bool PluginRunner::Guarded(Call call) {
   run_limit_hit_ = false;
+  budget_.refused = false;
   deadline_ = std::chrono::steady_clock::now() +
               std::chrono::milliseconds(start_.run_limit_ms);
   armed_ = true;
+  const std::chrono::nanoseconds cpu_before = ThreadCpuTime();
   JSValue result = call();
   const bool ok = CheckException(result) && RunJobs();
   armed_ = false;
+  ChargeCpu(ThreadCpuTime() - cpu_before);
   return ok && !exited_;
+}
+
+std::chrono::nanoseconds PluginRunner::ThreadCpuTime() {
+  timespec now{};
+  clock_gettime(CLOCK_THREAD_CPUTIME_ID, &now);
+  return std::chrono::seconds(now.tv_sec) + std::chrono::nanoseconds(now.tv_nsec);
+}
+
+// A bucket of CPU time: a plugin may use a full core for a few seconds, but
+// not more than a quarter of one for long. Mining or a runaway loop split
+// into timers stays under the run limit and still ends here.
+void PluginRunner::ChargeCpu(std::chrono::nanoseconds used) {
+  const auto now = std::chrono::steady_clock::now();
+  if (cpu_refilled_at_ == std::chrono::steady_clock::time_point{}) {
+    cpu_refilled_at_ = now;
+  }
+  cpu_left_ += (now - cpu_refilled_at_) / kCpuShareDivisor;
+  cpu_left_ = std::min<std::chrono::nanoseconds>(cpu_left_, kCpuBurst);
+  cpu_refilled_at_ = now;
+  cpu_left_ -= used;
+  if (cpu_left_ < std::chrono::nanoseconds::zero()) {
+    Finish(ExitReason::kCpuLimit,
+           "kept the CPU busy: plugins may use a quarter of one core over "
+           "time. Do less work per step, or wait longer between steps.");
+  }
 }
 
 bool PluginRunner::RunJobs() {
@@ -179,12 +269,10 @@ bool PluginRunner::CheckException(JSValue value) {
   const bool uncatchable = JS_IsUncatchableError(exception);
   JS_FreeValue(context_, exception);
   if (run_limit_hit_) {
-    Finish(ExitReason::kRunLimit,
-           "a call ran longer than " + std::to_string(start_.run_limit_ms) +
-               " ms. Split long work into steps with await or setTimeout.");
+    Finish(ExitReason::kRunLimit, RunLimitText(start_.run_limit_ms));
     return false;
   }
-  if (IsOutOfMemory(text)) {
+  if (IsMemoryLimit(text)) {
     Finish(ExitReason::kMemoryLimit,
            "used more than " +
                std::to_string(start_.memory_limit_bytes >> 20) + " MiB");
@@ -196,6 +284,12 @@ bool PluginRunner::CheckException(JSValue value) {
   }
   outbox_.Send(Console{start_.plugin, ConsoleLevel::kError, text});
   return true;
+}
+
+// At the limit QuickJS can fail to allocate the text of its own error, so
+// the refusal is the signal; the text covers malloc itself failing.
+bool PluginRunner::IsMemoryLimit(const std::string& text) {
+  return budget_.refused || IsOutOfMemory(text);
 }
 
 std::string PluginRunner::ExceptionText(JSValue exception) {
@@ -365,7 +459,7 @@ JSModuleDef* PluginRunner::Load(JSContext* context, const char* name,
     if (native == nullptr) return nullptr;
     for (const char* exported :
          {"send", "console", "setTimer", "clearTimer", "setDispatcher",
-          "info"}) {
+          "info", "utf8Encode", "utf8Decode"}) {
       if (JS_AddModuleExport(context, native, exported) < 0) return nullptr;
     }
     return native;
@@ -418,6 +512,8 @@ int PluginRunner::InitNative(JSContext* context, JSModuleDef* module) {
       {"clearTimer", &PluginRunner::NativeClearTimer, 1},
       {"setDispatcher", &PluginRunner::NativeSetDispatcher, 1},
       {"info", &PluginRunner::NativeInfo, 0},
+      {"utf8Encode", &PluginRunner::NativeUtf8Encode, 1},
+      {"utf8Decode", &PluginRunner::NativeUtf8Decode, 1},
   };
   for (const Native& native : natives) {
     JSValue function =
@@ -513,7 +609,38 @@ JSValue PluginRunner::NativeInfo(JSContext* context, JSValueConst, int,
   const Start& start = Self(context)->start_;
   return FromJson(context, {{"edition", start.edition},
                             {"version", start.version},
-                            {"dev", start.dev}});
+                            {"dev", start.dev},
+                            {"prefs", start.prefs}});
+}
+
+// String to UTF-8 bytes (a Uint8Array).
+JSValue PluginRunner::NativeUtf8Encode(JSContext* context, JSValueConst, int argc,
+                                       JSValueConst* argv) {
+  std::size_t size = 0;
+  const char* text =
+      JS_ToCStringLen(context, &size, argc > 0 ? argv[0] : JS_UNDEFINED);
+  if (text == nullptr) return JS_EXCEPTION;
+  JSValue bytes = JS_NewUint8ArrayCopy(
+      context, reinterpret_cast<const uint8_t*>(text), size);
+  JS_FreeCString(context, text);
+  return bytes;
+}
+
+// UTF-8 bytes (a Uint8Array or ArrayBuffer) to a string. Bad sequences
+// become U+FFFD.
+JSValue PluginRunner::NativeUtf8Decode(JSContext* context, JSValueConst, int argc,
+                                       JSValueConst* argv) {
+  if (argc < 1) return JS_NewString(context, "");
+  std::size_t size = 0;
+  const uint8_t* data = JS_GetUint8Array(context, &size, argv[0]);
+  if (data == nullptr) {
+    JS_FreeValue(context, JS_GetException(context));
+    data = JS_GetArrayBuffer(context, &size, argv[0]);
+  }
+  if (data == nullptr) {
+    return JS_ThrowTypeError(context, "expected a Uint8Array or ArrayBuffer");
+  }
+  return JS_NewStringLen(context, reinterpret_cast<const char*>(data), size);
 }
 
 JSValue PluginRunner::NativeSetDispatcher(JSContext* context, JSValueConst,
@@ -528,12 +655,12 @@ JSValue PluginRunner::NativeSetDispatcher(JSContext* context, JSValueConst,
 }
 
 bool PluginRunner::Boot() {
-  runtime_ = JS_NewRuntime();
+  budget_.limit = start_.memory_limit_bytes;
+  runtime_ = JS_NewRuntime2(&kBudgetFunctions, &budget_);
   if (runtime_ == nullptr) {
     Finish(ExitReason::kError, "could not create the JavaScript runtime");
     return false;
   }
-  JS_SetMemoryLimit(runtime_, start_.memory_limit_bytes);
   JS_SetMaxStackSize(runtime_, kMaxStackBytes);
   JS_SetInterruptHandler(runtime_, &PluginRunner::Interrupt, this);
   JS_SetModuleLoaderFunc(runtime_, &PluginRunner::Normalize,
@@ -556,16 +683,24 @@ bool PluginRunner::Boot() {
                       JS_EVAL_TYPE_MODULE);
     return JS_IsException(promise) ? JS_EXCEPTION : JS_UNDEFINED;
   });
-  if (!ran) return false;
+  if (!ran) {
+    // Still held when a job failed; JS_FreeRuntime asserts on leaks.
+    JS_FreeValue(context_, promise);
+    return false;
+  }
   if (JS_PromiseState(context_, promise) == JS_PROMISE_REJECTED) {
     JSValue reason = JS_PromiseResult(context_, promise);
     const std::string text = ExceptionText(reason);
     JS_FreeValue(context_, reason);
     JS_FreeValue(context_, promise);
-    Finish(IsOutOfMemory(text)
-               ? ExitReason::kMemoryLimit
-               : ExitReason::kError,
-           text);
+    // A module that throws, even uncatchably, rejects its promise instead.
+    if (run_limit_hit_) {
+      Finish(ExitReason::kRunLimit, RunLimitText(start_.run_limit_ms));
+    } else {
+      Finish(IsMemoryLimit(text) ? ExitReason::kMemoryLimit
+                                 : ExitReason::kError,
+             text);
+    }
     return false;
   }
   JS_FreeValue(context_, promise);

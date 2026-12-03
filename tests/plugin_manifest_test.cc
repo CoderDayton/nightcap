@@ -99,6 +99,14 @@ TEST(PluginManifestTest, RefusesBadEntries) {
   ExpectRefused(head + R"("entry":5})", "\"entry\"");
 }
 
+// The helper keys modules by their plain path, so "./" must not reach it.
+TEST(PluginManifestTest, AnEntryWithDotSegmentsIsStoredPlain) {
+  const std::string head = R"({"id":"server-region","name":"x","version":"1.0.0",)";
+  const ManifestResult result = Parse(head + R"("entry":"./src/./main.js"})");
+  ASSERT_TRUE(result.manifest.has_value()) << result.error;
+  EXPECT_EQ(result.manifest->entry, "src/main.js");
+}
+
 TEST(PluginManifestTest, RefusesBadVersions) {
   const std::string head = R"({"id":"server-region","name":"x","entry":"main.js",)";
   ExpectRefused(R"({"id":"server-region","name":"x","entry":"main.js"})",
@@ -116,6 +124,82 @@ TEST(PluginManifestTest, RefusesCapabilityProblems) {
   ExpectRefused(head + R"("capabilities":[3]})", "\"capabilities\"");
   ExpectRefused(R"({"id":"server-region","name":"x","capabilities":["game.read"]})",
                 "\"entry\"");
+}
+
+TEST(PluginManifestTest, NetworkListsHostsForNetFetch) {
+  const ManifestResult result = Parse(R"({
+    "id": "server-region", "name": "x", "version": "1.0.0", "entry": "main.js",
+    "capabilities": ["net.fetch"],
+    "network": ["Games.Roblox.com", "*.rbxcdn.com"]
+  })");
+  ASSERT_TRUE(result.manifest.has_value()) << result.error;
+  EXPECT_EQ(result.manifest->network,
+            (std::vector<std::string>{"games.roblox.com", "*.rbxcdn.com"}));
+}
+
+TEST(PluginManifestTest, NetworkIsLimitedToTheBuiltInHosts) {
+  const std::string head =
+      R"({"id":"server-region","name":"x","version":"1.0.0","entry":"main.js",)"
+      R"("capabilities":["account.read","net.fetch","events.publish"],)";
+  const ManifestResult ok = Parse(
+      head + R"("network":["friends.roblox.com","*.rbxcdn.com","tr.rbxcdn.com"]})");
+  ASSERT_TRUE(ok.manifest.has_value()) << ok.error;
+  for (const char* outside :
+       {"example.com", "api.example.com", "*.roblox.com", "roblox.com",
+        "apis.roblox.com", "www.roblox.com", "friends.roblox.com.evil.com",
+        "evilroblox.com", "rbxcdn.com", "rbxcdn.com.example.net",
+        "notrbxcdn.com", "discord.com"}) {
+    ExpectRefused(head + R"("network":["friends.roblox.com",")" + outside +
+                      "\"]}",
+                  "can't reach");
+  }
+  EXPECT_TRUE(IsAllowedHost("t3.rbxcdn.com"));
+  EXPECT_FALSE(IsAllowedHost("*.example.com"));
+}
+
+TEST(PluginManifestTest, RefusesNetworkProblems) {
+  const std::string head =
+      R"({"id":"server-region","name":"x","version":"1.0.0","entry":"main.js",)";
+  ExpectRefused(head + R"("capabilities":["net.fetch"]})", "\"network\"");
+  ExpectRefused(head + R"("network":["games.roblox.com"]})", "net.fetch");
+  for (const char* bad :
+       {"localhost", "a.localhost", "printer.local", "intranet", "127.0.0.1",
+        "10.0.0.1", "[::1]", "::1", "example.com:8080", "example.com/api",
+        "https://example.com", "*", "*.com", "a.*.example.com", "example.com.",
+        "", "exa mple.com", "-a.example.com", "a..example.com"}) {
+    ExpectRefused(head + R"("capabilities":["net.fetch"],"network":[")" + bad +
+                      "\"]}",
+                  "\"network\"");
+  }
+  std::string many = "[";
+  for (int i = 0; i < 33; ++i) {
+    many += (i ? ",\"" : "\"") + std::string("h") + std::to_string(i) + ".example.com\"";
+  }
+  ExpectRefused(head + R"("capabilities":["net.fetch"],"network":)" + many + "]}",
+                "32");
+}
+
+TEST(PluginManifestTest, NetworkMatching) {
+  const std::vector<std::string> network = {"api.example.com", "*.example.org"};
+  EXPECT_TRUE(NetworkAllows(network, "api.example.com"));
+  EXPECT_TRUE(NetworkAllows(network, "API.EXAMPLE.COM"));
+  EXPECT_FALSE(NetworkAllows(network, "example.com"));
+  EXPECT_FALSE(NetworkAllows(network, "x.api.example.com"));
+  EXPECT_TRUE(NetworkAllows(network, "a.example.org"));
+  EXPECT_TRUE(NetworkAllows(network, "a.b.example.org"));
+  EXPECT_FALSE(NetworkAllows(network, "example.org"));
+  EXPECT_FALSE(NetworkAllows(network, "evil-example.org"));
+  EXPECT_FALSE(NetworkAllows(network, "example.org.evil.com"));
+  EXPECT_FALSE(NetworkAllows(network, ""));
+  EXPECT_FALSE(NetworkAllows({}, "api.example.com"));
+}
+
+TEST(PluginManifestTest, StartOrderPutsRequiredPluginsFirst) {
+  EXPECT_EQ(StartOrder({{"a", {"c"}}, {"b", {}}, {"c", {"b"}}}),
+            (std::vector<std::string>{"b", "c", "a"}));
+  // A missing plugin is skipped, and a cycle still starts everyone once.
+  EXPECT_EQ(StartOrder({{"a", {"gone"}}, {"x", {"y"}}, {"y", {"x"}}}),
+            (std::vector<std::string>{"a", "y", "x"}));
 }
 
 TEST(PluginManifestTest, RefusesBadRequires) {

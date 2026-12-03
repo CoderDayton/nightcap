@@ -156,6 +156,7 @@ endforeach()
 foreach(plugin_test
     plugin_capability_test
     plugin_manifest_test
+    plugin_prefs_test
     plugin_state_store_test
     plugin_wire_test)
   add_executable(${plugin_test} ${plugin_test}.cc)
@@ -163,6 +164,17 @@ foreach(plugin_test
     Nightcap::PluginCore
     GTest::gtest_main
     Threads::Threads
+  )
+  mocktail_apply_compile_options(${plugin_test})
+  gtest_discover_tests(${plugin_test})
+endforeach()
+
+foreach(plugin_test plugin_fetch_test plugin_files_test)
+  add_executable(${plugin_test} ${plugin_test}.cc)
+  target_include_directories(${plugin_test} PRIVATE ${PROJECT_SOURCE_DIR}/src)
+  target_link_libraries(${plugin_test} PRIVATE
+    Nightcap::PluginHost
+    GTest::gtest_main
   )
   mocktail_apply_compile_options(${plugin_test})
   gtest_discover_tests(${plugin_test})
@@ -203,6 +215,17 @@ target_compile_definitions(plugin_host_test PRIVATE
 add_dependencies(plugin_host_test nightcap_plugins plugin_lockdown_probe)
 mocktail_apply_compile_options(plugin_host_test)
 gtest_discover_tests(plugin_host_test)
+add_executable(plugin_capabilities_test plugin_capabilities_test.cc)
+target_include_directories(plugin_capabilities_test PRIVATE ${PROJECT_SOURCE_DIR}/src)
+target_link_libraries(plugin_capabilities_test PRIVATE
+  Nightcap::PluginHost
+  GTest::gtest_main
+)
+target_compile_definitions(plugin_capabilities_test PRIVATE
+  NIGHTCAP_PLUGINS_HELPER="$<TARGET_FILE:nightcap_plugins>")
+add_dependencies(plugin_capabilities_test nightcap_plugins)
+mocktail_apply_compile_options(plugin_capabilities_test)
+gtest_discover_tests(plugin_capabilities_test)
 add_test(NAME PluginEngineImportsTest
   COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/plugin_engine_imports_test.sh
           ${CMAKE_NM} $<TARGET_FILE:qjs>)

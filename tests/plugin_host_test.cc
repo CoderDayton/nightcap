@@ -342,7 +342,8 @@ TEST_F(PluginHostTest, ARestartedPluginDoesNotReportMissedEvents) {
   for (int n = 1; n <= 5; ++n) {
     host.Publish("game.phase", {{"phase", "playing"}, {"n", n}});
   }
-  ASSERT_TRUE(WaitForLine("counter: seen 5 5 0")) << Lines();
+  // The current phase comes first, so the published ones are 2 to 6.
+  ASSERT_TRUE(WaitForLine("counter: seen 5 6 0")) << Lines();
 
   const int first = helper.load();
   ASSERT_GT(first, 0);
@@ -355,8 +356,25 @@ TEST_F(PluginHostTest, ARestartedPluginDoesNotReportMissedEvents) {
   }
   ASSERT_TRUE(restarted) << Lines();
   host.Publish("game.phase", {{"phase", "playing"}, {"n", 6}});
-  // A fresh runtime: numbering starts again, and nothing was lost.
-  EXPECT_TRUE(WaitForLine("counter: seen 6 1 0")) << Lines();
+  // A fresh runtime: numbering starts again with the current phase, and
+  // nothing was lost.
+  EXPECT_TRUE(WaitForLine("counter: seen 5 1 0")) << Lines();
+  EXPECT_TRUE(WaitForLine("counter: seen 6 2 0")) << Lines();
+}
+
+// The helper is sent only the plugin's own files, never links, so a linked
+// entry can't start; it must say so rather than wait forever.
+TEST_F(PluginHostTest, AnEntryThatIsALinkIsInvalid) {
+  AddPlugin("linked", "", "[]");
+  WriteFile(dir_ / "linked" / "real.js", "console.log('ran');");
+  fs::remove(dir_ / "linked" / "main.js");
+  fs::create_symlink("real.js", dir_ / "linked" / "main.js");
+  WriteState(R"({"linked":{"enabled":true,"granted":[]}})");
+  PluginHost host(Options());
+  host.Start();
+  EXPECT_TRUE(WaitForLine("linked is invalid")) << Lines();
+  host.Shutdown(milliseconds(0));
+  EXPECT_EQ(host.Status()["plugins"]["linked"]["state"], "invalid");
 }
 
 // Runs `command` and returns its exit status and output.

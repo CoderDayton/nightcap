@@ -3,6 +3,9 @@
 // With --no-lockdown it checks only what bwrap itself must block.
 #include <arpa/inet.h>
 #include <fcntl.h>
+#include <sched.h>
+#include <signal.h>
+#include <sys/syscall.h>
 #include <netinet/in.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
@@ -13,6 +16,7 @@
 #include <cstdio>
 #include <cstring>
 #include <string>
+#include <atomic>
 #include <thread>
 
 #include "plugins/helper/lockdown.h"
@@ -20,6 +24,7 @@
 namespace {
 
 int failures = 0;
+std::atomic<bool> aborted{false};
 
 void Expect(const char* what, bool refused) {
   std::printf("%s %s\n", refused ? "refused" : "ALLOWED", what);
@@ -82,5 +87,33 @@ int main(int argc, char** argv) {
   if (child == 0) _exit(0);
   if (child > 0) waitpid(child, nullptr, 0);
   Expect("fork", child < 0);
+
+  // Other processes, such as the game: signal 0 changes nothing if it gets
+  // through, so these are safe to try.
+  const pid_t parent = getppid();
+  auto denied = [](long result) { return result < 0 && errno == EPERM; };
+  Expect("kill the game", denied(kill(parent, 0)));
+  Expect("tkill", denied(syscall(SYS_tkill, parent, 0)));
+  Expect("tgkill another process", denied(syscall(SYS_tgkill, parent, parent, 0)));
+  siginfo_t info{};
+  info.si_code = SI_QUEUE;
+  Expect("rt_sigqueueinfo", denied(syscall(SYS_rt_sigqueueinfo, parent, 0, &info)));
+  Expect("rt_tgsigqueueinfo",
+         denied(syscall(SYS_rt_tgsigqueueinfo, parent, parent, 0, &info)));
+#ifdef SYS_pidfd_open
+  Expect("pidfd_open", denied(syscall(SYS_pidfd_open, parent, 0)));
+  Expect("pidfd_getfd", denied(syscall(SYS_pidfd_getfd, -1, 0, 0)));
+  Expect("pidfd_send_signal", denied(syscall(SYS_pidfd_send_signal, -1, 0, nullptr, 0)));
+#endif
+#ifdef SYS_process_madvise
+  Expect("process_madvise", denied(syscall(SYS_process_madvise, -1, nullptr, 0, 0, 0)));
+#endif
+  Expect("unshare", denied(unshare(CLONE_NEWUSER)));
+  Expect("setns", denied(setns(-1, 0)));
+  // abort() and raise() signal the helper itself, and must still work.
+  signal(SIGUSR1, [](int) { aborted = true; });
+  const bool raised = raise(SIGUSR1) == 0 && aborted;
+  std::printf("%s raise in the helper\n", raised ? "worked" : "FAILED");
+  if (!raised) ++failures;
   return failures == 0 ? 0 : 1;
 }

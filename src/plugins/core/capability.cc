@@ -15,8 +15,6 @@ const std::vector<CapabilityInfo>& Capabilities() {
        Applies::kNow},
       {Capability::kNotifySend, "notify.send", "Shows desktop notifications.",
        Applies::kNow},
-      {Capability::kUrlOpen, "url.open", "Opens https links in your browser.",
-       Applies::kNow},
       {Capability::kPanels, "panels",
        "Shows panels over the game, labelled with this plugin's name. An open "
        "panel takes your mouse and keyboard until you close it. It can't open "
@@ -33,6 +31,17 @@ const std::vector<CapabilityInfo>& Capabilities() {
        "Announces events under its own name.", Applies::kNow},
       {Capability::kEventsSubscribe, "events.subscribe",
        "Hears other plugins' events.", Applies::kNow},
+      {Capability::kStorage, "storage",
+       "Keeps its own files, up to 50 MiB. It can't see yours.",
+       Applies::kNow},
+      // Settings appends the plugin's "network" list to this sentence.
+      {Capability::kNetFetch, "net.fetch",
+       "Reads from Roblox's public APIs. Nothing else, and never signed in as "
+       "you.",
+       Applies::kNow},
+      {Capability::kAccountRead, "account.read",
+       "Knows which Roblox account you're on, by its user ID.",
+       Applies::kNow},
   };
   return table;
 }
@@ -43,7 +52,6 @@ const std::vector<MethodInfo>& Methods() {
       {"presence.set", Capability::kPresenceSet},
       {"presence.clear", Capability::kPresenceSet},
       {"notify.send", Capability::kNotifySend},
-      {"url.open", Capability::kUrlOpen},
       {"panel.hud", Capability::kPanels},
       {"panel.define", Capability::kPanels},
       {"panel.update", Capability::kPanels},
@@ -53,6 +61,15 @@ const std::vector<MethodInfo>& Methods() {
       {"flags.set", Capability::kFlagsWrite},
       {"data.get", Capability::kData},
       {"data.set", Capability::kData},
+      {"data.delete", Capability::kData},
+      {"data.all", Capability::kData},
+      {"files.read", std::nullopt},
+      {"storage.read", Capability::kStorage},
+      {"storage.write", Capability::kStorage},
+      {"storage.delete", Capability::kStorage},
+      {"storage.list", Capability::kStorage},
+      {"net.fetch", Capability::kNetFetch},
+      {"account.get", Capability::kAccountRead},
       {"events.publish", Capability::kEventsPublish},
       {"events.subscribe", Capability::kEventsSubscribe},
   };
@@ -83,11 +100,11 @@ std::optional<Capability> CapabilityNamed(std::string_view name) {
   return std::nullopt;
 }
 
-std::optional<Capability> CapabilityForMethod(std::string_view method) {
+const MethodInfo* FindMethod(std::string_view method) {
   for (const MethodInfo& info : Methods()) {
-    if (info.method == method) return info.capability;
+    if (info.method == method) return &info;
   }
-  return std::nullopt;
+  return nullptr;
 }
 
 }

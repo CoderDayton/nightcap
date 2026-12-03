@@ -104,6 +104,25 @@ constexpr int kDenied[] = {
     __NR_process_vm_writev,
     __NR_memfd_create,
     __NR_io_uring_setup,
+    // Other processes, the game among them. tgkill is checked below.
+    __NR_kill,
+    __NR_tkill,
+    __NR_rt_sigqueueinfo,
+    __NR_rt_tgsigqueueinfo,
+#ifdef __NR_pidfd_open
+    __NR_pidfd_open,
+#endif
+#ifdef __NR_pidfd_getfd
+    __NR_pidfd_getfd,
+#endif
+#ifdef __NR_pidfd_send_signal
+    __NR_pidfd_send_signal,
+#endif
+#ifdef __NR_process_madvise
+    __NR_process_madvise,
+#endif
+    __NR_unshare,
+    __NR_setns,
 };
 
 }
@@ -143,6 +162,13 @@ bool LockDown(std::string* error) {
     add(BPF_JMP | BPF_JEQ | BPF_K, static_cast<unsigned>(number), 0, 1);
     add(BPF_RET | BPF_K, deny);
   }
+  // tgkill only within the helper: abort() and raise() signal themselves this
+  // way. Both branches return, so the loaded argument never reaches the rest.
+  add(BPF_JMP | BPF_JEQ | BPF_K, __NR_tgkill, 0, 4);
+  add(BPF_LD | BPF_W | BPF_ABS, offsetof(seccomp_data, args[0]));
+  add(BPF_JMP | BPF_JEQ | BPF_K, static_cast<unsigned>(getpid()), 1, 0);
+  add(BPF_RET | BPF_K, deny);
+  add(BPF_RET | BPF_K, SECCOMP_RET_ALLOW);
   // clone3 hides its flags behind a pointer. ENOSYS sends glibc back to
   // clone, where a thread (CLONE_THREAD) is allowed and a fork is not.
   add(BPF_JMP | BPF_JEQ | BPF_K, __NR_clone3, 0, 1);
