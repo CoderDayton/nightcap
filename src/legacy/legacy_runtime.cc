@@ -4896,6 +4896,9 @@ int mocktail::legacy::Run(const runtime::CommandLineOptions& options,
       std::to_string(build_profile.version_code);
   SetEnvDefault("MOCKTAIL_ROBLOX_VERSION_CODE",
                 roblox_version_code.c_str());
+  plugins.Publish("session.roblox",
+                  {{"version", GetEnvString("MOCKTAIL_ROBLOX_VERSION", "")},
+                   {"versionCode", build_profile.version_code}});
   const std::string default_user_agent =
       "Roblox/" + build_profile.version_name +
       " (Linux; Android 33; Mocktail)";

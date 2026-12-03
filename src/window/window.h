@@ -76,6 +76,11 @@ WindowViewportSnapshot GetWindowViewportSnapshot();
 
 platform::DisplayRefreshCapabilities GetDisplayRefreshCapabilities();
 
+// Called once, on the event-pump thread, after the first frame is presented.
+using FirstPresentListener = void (*)(void* context);
+void SetFirstPresentListener(FirstPresentListener listener, void* context);
+void ClearFirstPresentListener();
+
 // Registers the sole consumer of converted input and focus events.
 bool SetPlatformEventObserver(PlatformEventObserver observer, void* context);
 void ClearPlatformEventObserver();

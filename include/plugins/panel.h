@@ -32,8 +32,11 @@ enum class Anchor {
 
 struct Placement {
   Anchor anchor = Anchor::kTopRight;
-  int x = 0;
+  int x = 0;  // logical pixels
   int y = 0;
+  // Set for "N%": a share of the screen's width or height, used instead.
+  std::optional<float> x_percent;
+  std::optional<float> y_percent;
 };
 
 enum class Kind { kColumn, kRow, kText, kValue, kProgress, kDivider, kGrid, kImage };

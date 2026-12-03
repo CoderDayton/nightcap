@@ -186,11 +186,18 @@ std::string TextParam(const nlohmann::json& params, const char* key) {
                                                      : std::string();
 }
 
-bool IsPlainText(const nlohmann::json& value, std::size_t max_bytes,
+// UTF-8 characters, as the limits are stated: not bytes.
+std::size_t Characters(std::string_view text) {
+  return static_cast<std::size_t>(std::count_if(text.begin(), text.end(), [](char c) {
+    return (static_cast<unsigned char>(c) & 0xc0) != 0x80;
+  }));
+}
+
+bool IsPlainText(const nlohmann::json& value, std::size_t max_characters,
                  bool allow_empty = false) {
   if (!value.is_string()) return false;
   const std::string& text = value.get_ref<const std::string&>();
-  if (text.size() > max_bytes || (!allow_empty && text.empty())) return false;
+  if (Characters(text) > max_characters || (!allow_empty && text.empty())) return false;
   return plugins::IsPlainText(std::string_view(text));
 }
 
@@ -234,7 +241,7 @@ std::optional<nlohmann::json> NormaliseServiceParams(
     }
     nlohmann::json out = {{"title", in["title"]}, {"body", ""}};
     if (in.contains("body")) {
-      if (!in["body"].is_string() || in["body"].get_ref<const std::string&>().size() > 1024) {
+      if (!in["body"].is_string() || Characters(in["body"].get_ref<const std::string&>()) > 1024) {
         *error = "notify.send: body must be text of at most 1024 characters";
         return std::nullopt;
       }
@@ -394,6 +401,8 @@ struct PluginHost::State {
   bool status_dirty = true;
   // The latest game.phase; a starting plugin gets it first.
   nlohmann::json game_state = {{"phase", "browsing"}};
+  // session.roblox and session.ready, once they happen; a starting plugin gets them.
+  std::map<std::string, nlohmann::json> session_facts;
   // Bumped per helper start; replies from an older helper are dropped.
   std::uint64_t generation = 0;
   // The plugin whose Discord status is showing, if any.
@@ -1177,6 +1186,9 @@ struct PluginHost::State {
         if (plugin.grant.count(Capability::kGameRead) != 0) {
           EnqueueLocked(id, plugin, "game.phase", game_state);
         }
+        for (const auto& [event, payload] : session_facts) {
+          EnqueueLocked(id, plugin, event, payload);
+        }
       }
       status_dirty = true;
     }
@@ -1493,6 +1505,9 @@ void PluginHost::Publish(std::string_view event, const nlohmann::json& payload) 
   {
     std::lock_guard<std::mutex> lock(state_->mutex);
     if (event == "game.phase") state_->game_state = payload;
+    if (event == "session.roblox" || event == "session.ready") {
+      state_->session_facts[std::string(event)] = payload;
+    }
     if (state_->stopping) return;
     for (auto& [id, plugin] : state_->plugins) {
       if (plugin.state != "starting" && plugin.state != "running") continue;

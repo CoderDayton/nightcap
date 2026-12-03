@@ -4,6 +4,7 @@
 #include <linux/filter.h>
 #include <linux/seccomp.h>
 #include <sched.h>
+#include <sys/ioctl.h>
 #include <sys/prctl.h>
 #include <sys/syscall.h>
 #include <unistd.h>
@@ -180,6 +181,15 @@ bool LockDown(std::string* error) {
   add(BPF_JMP | BPF_JEQ | BPF_K, static_cast<unsigned>(getpid()), 1, 0);
   add(BPF_RET | BPF_K, deny);
   add(BPF_RET | BPF_K, SECCOMP_RET_ALLOW);
+  // Without bwrap's new session, stdout and stderr can be the user's terminal:
+  // no typing into it (TIOCSTI) or the console (TIOCLINUX). The tty layer reads
+  // the request as 32 bits, so the low word is the one to compare.
+  add(BPF_JMP | BPF_JEQ | BPF_K, __NR_ioctl, 0, 5);
+  add(BPF_LD | BPF_W | BPF_ABS, offsetof(seccomp_data, args[1]));
+  add(BPF_JMP | BPF_JEQ | BPF_K, TIOCSTI, 2, 0);
+  add(BPF_JMP | BPF_JEQ | BPF_K, TIOCLINUX, 1, 0);
+  add(BPF_RET | BPF_K, SECCOMP_RET_ALLOW);
+  add(BPF_RET | BPF_K, deny);
   // clone3 hides its flags behind a pointer. ENOSYS sends glibc back to
   // clone, where a thread (CLONE_THREAD) is allowed and a fork is not.
   add(BPF_JMP | BPF_JEQ | BPF_K, __NR_clone3, 0, 1);

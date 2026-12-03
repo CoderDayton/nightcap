@@ -1,0 +1,18 @@
+{
+  "id": "my-plugin",
+  "name": "My Plugin",
+  "version": "0.1.0",
+  "author": "you",
+  "description": "A starting point for a plugin written in TypeScript.",
+  "entry": "main.js",
+  "capabilities": ["game.read", "panels"],
+  "preferences": [
+    {
+      "key": "greeting",
+      "type": "text",
+      "title": "Greeting",
+      "default": "Hello from TypeScript",
+      "maxLength": 64
+    }
+  ]
+}

@@ -396,8 +396,13 @@ Rect Place(const Placement& placement, int width, int height, int screen_width,
     case Anchor::kBottom: column = 1; row = 2; break;
     case Anchor::kBottomRight: column = 2; row = 2; break;
   }
-  int x = along(screen_width - width, column) + static_cast<int>(std::lround(placement.x * scale));
-  int y = along(screen_height - height, row) + static_cast<int>(std::lround(placement.y * scale));
+  const auto offset = [&](int pixels, const std::optional<float>& percent, int screen) {
+    return static_cast<int>(std::lround(percent ? *percent / 100.0F * screen : pixels * scale));
+  };
+  int x = along(screen_width - width, column) +
+          offset(placement.x, placement.x_percent, screen_width);
+  int y = along(screen_height - height, row) +
+          offset(placement.y, placement.y_percent, screen_height);
   x = std::clamp(x, 0, std::max(0, screen_width - width));
   y = std::clamp(y, 0, std::max(0, screen_height - height));
   return {x, y, width, height};

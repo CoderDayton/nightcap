@@ -267,19 +267,42 @@ TEST(PluginPanelTest, UpdatesPatchByIdMoveOrReplace) {
 }
 
 TEST(PluginPanelTest, PlacementFollowsTheAnchorAndStaysOnScreen) {
-  const Placement top_right{Anchor::kTopRight, 0, 0};
+  const Placement top_right{Anchor::kTopRight, 0, 0, {}, {}};
   const Rect a = Place(top_right, 100, 50, 1000, 800, 1);
   EXPECT_EQ(a.x + a.width, 1000 - 12);
   EXPECT_EQ(a.y, 12);
-  const Rect centre = Place({Anchor::kCenter, 10, -20}, 100, 50, 1000, 800, 2);
+  const Rect centre = Place({Anchor::kCenter, 10, -20, {}, {}}, 100, 50, 1000, 800, 2);
   EXPECT_EQ(centre.x, 450 + 20);
   EXPECT_EQ(centre.y, 375 - 40);
-  const Rect pushed = Place({Anchor::kBottomRight, 5000, 5000}, 100, 50, 1000, 800, 1);
+  const Rect pushed = Place({Anchor::kBottomRight, 5000, 5000, {}, {}}, 100, 50, 1000, 800, 1);
   EXPECT_EQ(pushed.x, 900);
   EXPECT_EQ(pushed.y, 750);
-  const Rect pulled = Place({Anchor::kTopLeft, -5000, -5000}, 100, 50, 1000, 800, 1);
+  const Rect pulled = Place({Anchor::kTopLeft, -5000, -5000, {}, {}}, 100, 50, 1000, 800, 1);
   EXPECT_EQ(pulled.x, 0);
   EXPECT_EQ(pulled.y, 0);
+}
+
+TEST(PluginPanelTest, PercentOffsetsAreShareOfTheScreen) {
+  const json body = {{"type", "divider"}};
+  HudPanel panel = Parse({{"anchor", "top-left"}, {"x", "25%"}, {"y", "12.5%"}, {"body", body}});
+  // Scale 2 doubles the 12 px margin but not a share of the screen.
+  Rect at = Place(panel.placement, 100, 50, 1000, 800, 2);
+  EXPECT_EQ(at.x, 24 + 250);
+  EXPECT_EQ(at.y, 24 + 100);
+  panel = Parse({{"anchor", "right"}, {"x", "-10%"}, {"body", body}});
+  at = Place(panel.placement, 100, 50, 1000, 800, 1);
+  EXPECT_EQ(at.x, 1000 - 100 - 12 - 100);
+  EXPECT_EQ(at.y, 375);
+  panel = Parse({{"anchor", "top-left"}, {"x", "100%"}, {"body", body}});
+  EXPECT_EQ(Place(panel.placement, 100, 50, 1000, 800, 1).x, 900) << "kept on screen";
+
+  std::string error;
+  ASSERT_TRUE(UpdateHudPanel(&panel, {{"x", 40}}, &error)) << error;
+  EXPECT_EQ(Place(panel.placement, 100, 50, 1000, 800, 1).x, 12 + 40) << "pixels again";
+
+  for (const char* bad : {"150%", "-101%", "%", "10 %", "ten%", "5px"}) {
+    EXPECT_NE(Refusal({{"x", bad}, {"body", body}}).find("\"25%\""), std::string::npos) << bad;
+  }
 }
 
 }

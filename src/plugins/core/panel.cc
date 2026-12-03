@@ -1,7 +1,9 @@
 #include "plugins/panel.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
+#include <cstdlib>
 #include <functional>
 #include <set>
 #include <unordered_map>
@@ -16,6 +18,28 @@ using nlohmann::json;
 constexpr int kMaxCoordinate = 4096;
 constexpr std::size_t kMaxIdLength = 64;
 constexpr std::size_t kMaxPalette = 16;
+
+// "25%", "-12.5%": -100 to 100, no spaces or units.
+bool ParsePercent(const std::string& text, float* out) {
+  if (text.size() < 2 || text.back() != '%') return false;
+  const std::string number = text.substr(0, text.size() - 1);
+  bool digits = false;
+  bool dot = false;
+  for (std::size_t i = number[0] == '-' ? 1 : 0; i < number.size(); ++i) {
+    if (std::isdigit(static_cast<unsigned char>(number[i]))) {
+      digits = true;
+    } else if (number[i] == '.' && !dot) {
+      dot = true;
+    } else {
+      return false;
+    }
+  }
+  if (!digits) return false;
+  const float value = std::strtof(number.c_str(), nullptr);
+  if (value < -100 || value > 100) return false;
+  *out = value;
+  return true;
+}
 
 struct Parser {
   std::string* error;
@@ -324,8 +348,23 @@ struct Parser {
       }
       panel.placement.anchor = found->second;
     }
-    if (!Int(params, "x", -kMaxCoordinate, kMaxCoordinate, &panel.placement.x, "the panel") ||
-        !Int(params, "y", -kMaxCoordinate, kMaxCoordinate, &panel.placement.y, "the panel")) {
+    const auto offset = [&](const char* key, int* pixels, std::optional<float>* percent) {
+      const auto found = params.find(key);
+      if (found == params.end() || !found->is_string()) {
+        return Int(params, key, -kMaxCoordinate, kMaxCoordinate, pixels, "the panel");
+      }
+      float value = 0;
+      if (!ParsePercent(found->get_ref<const std::string&>(), &value)) {
+        Fail(std::string("the panel's ") + key +
+             " must be pixels, such as 40, or a share of the screen from -100% to 100%, "
+             "such as \"25%\"");
+        return false;
+      }
+      *percent = value;
+      return true;
+    };
+    if (!offset("x", &panel.placement.x, &panel.placement.x_percent) ||
+        !offset("y", &panel.placement.y, &panel.placement.y_percent)) {
       return std::nullopt;
     }
     if (const auto opacity = params.find("opacity"); opacity != params.end()) {

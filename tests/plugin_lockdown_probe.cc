@@ -5,6 +5,7 @@
 #include <fcntl.h>
 #include <sched.h>
 #include <signal.h>
+#include <sys/ioctl.h>
 #include <sys/syscall.h>
 #include <netinet/in.h>
 #include <sys/socket.h>
@@ -120,6 +121,23 @@ int main(int argc, char** argv) {
 #ifdef SYS_process_madvise
   Expect("process_madvise", denied(syscall(SYS_process_madvise, -1, nullptr, 0, 0, 0)));
 #endif
+  // Typing into the terminal the helper inherited. On a pipe an allowed call
+  // fails with ENOTTY, so EPERM is the filter.
+  int pipe_fds[2] = {-1, -1};
+  if (pipe(pipe_fds) == 0) {
+    char key = 'x';
+    Expect("TIOCSTI", denied(ioctl(pipe_fds[0], TIOCSTI, &key)));
+    Expect("TIOCSTI with high bits",
+           denied(syscall(SYS_ioctl, pipe_fds[0], 0x100000000UL | TIOCSTI, &key)));
+    Expect("TIOCLINUX", denied(ioctl(pipe_fds[0], TIOCLINUX, &key)));
+    int waiting = -1;
+    const bool other = ioctl(pipe_fds[0], FIONREAD, &waiting) == 0 && waiting == 0;
+    std::printf("%s other ioctl\n", other ? "worked" : "FAILED");
+    if (!other) ++failures;
+  } else {
+    std::printf("FAILED pipe\n");
+    ++failures;
+  }
   Expect("unshare", denied(unshare(CLONE_NEWUSER)));
   Expect("setns", denied(setns(-1, 0)));
   // abort() and raise() signal the helper itself, and must still work.

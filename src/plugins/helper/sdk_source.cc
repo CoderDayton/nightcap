@@ -49,6 +49,21 @@ export function subscriber(area, names) {
   };
 }
 
+// Sent once per run; a handler added later, such as after an await, still gets them.
+const facts = new Map([["session.ready", null], ["session.roblox", null]]);
+
+function deliver(handler, payload, info) {
+  try {
+    const result = handler(payload, info);
+    if (result && typeof result.catch === "function") {
+      result.catch((error) => console.error(error));
+    }
+  } catch (error) {
+    if (fatal(error)) throw error;
+    console.error(error);
+  }
+}
+
 export function on(event, handler) {
   if (typeof handler !== "function") {
     throw new TypeError("the handler must be a function");
@@ -59,6 +74,12 @@ export function on(event, handler) {
     handlers.set(event, set);
   }
   set.add(handler);
+  const fact = facts.get(event);
+  if (fact) {
+    Promise.resolve().then(() => {
+      if (set.has(handler)) deliver(handler, fact.payload, fact.info);
+    });
+  }
   return () => set.delete(handler);
 }
 
@@ -161,19 +182,10 @@ native.setDispatcher((kind, data) => {
       seq: data.seq, missed: Math.max(0, data.seq - lastSeq - 1),
     });
     lastSeq = Math.max(lastSeq, data.seq);
+    if (facts.has(data.event)) facts.set(data.event, { payload: data.payload, info });
     const set = handlers.get(data.event);
     if (!set) return;
-    for (const handler of [...set]) {
-      try {
-        const result = handler(data.payload, info);
-        if (result && typeof result.catch === "function") {
-          result.catch((error) => console.error(error));
-        }
-      } catch (error) {
-        if (fatal(error)) throw error;
-        console.error(error);
-      }
-    }
+    for (const handler of [...set]) deliver(handler, data.payload, info);
   } else if (kind === "timer") {
     const timer = timers.get(data);
     if (!timer) return;
@@ -197,7 +209,7 @@ export { PermissionError, RequestError };
 export const session = Object.freeze({
   edition: info.edition,
   version: info.version,
-  on: subscriber("session", ["stop"]),
+  on: subscriber("session", ["stop", "roblox", "ready"]),
 });
 
 export const game = Object.freeze({

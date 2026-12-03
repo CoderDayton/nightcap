@@ -90,12 +90,20 @@ NightcapPlugins::NightcapPlugins(const mocktail::runtime::Environment& environme
   feed_ = std::make_unique<GamePhaseFeed>(
       &mocktail::runtime::LookUpUniverseId,
       [this](const nlohmann::json& payload) { Publish("game.phase", payload); });
+  mocktail::window::SetFirstPresentListener(
+      [](void* self) {
+        static_cast<NightcapPlugins*>(self)->Publish("session.ready",
+                                                     nlohmann::json::object());
+      },
+      this);
 }
 
 NightcapPlugins::~NightcapPlugins() {
+  if (host_) mocktail::window::ClearFirstPresentListener();
+  // First: plugins' session.stop handlers can still call media.now through Serve.
+  if (host_) host_->Shutdown(std::chrono::milliseconds(300));
   feed_.reset();
   media_.reset();
-  if (host_) host_->Shutdown(std::chrono::milliseconds(300));
 }
 
 void NightcapPlugins::Publish(std::string_view event,

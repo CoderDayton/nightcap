@@ -251,7 +251,7 @@ TEST(PluginHelperTest, UnknownEventNamesThrowAndListTheKnownOnes) {
   )");
   EXPECT_TRUE(helper.Line(
       "typo",
-      "TypeError session.on: no event named \"strat\". The events are: stop"));
+      "TypeError session.on: no event named \"strat\". The events are: stop, roblox, ready"));
   EXPECT_TRUE(helper.Line(
       "typo", "game.on: no event named \"phaze\". The events are: phase"));
 }

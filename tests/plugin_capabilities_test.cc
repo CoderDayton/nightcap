@@ -255,6 +255,49 @@ TEST_F(PluginCapabilitiesTest, PanelsNeedAnEditionThatDrawsThem) {
       << Lines();
 }
 
+TEST_F(PluginCapabilitiesTest, TheRobloxVersionArrivesWithoutAPermission) {
+  AddPlugin("versions", std::string(R"(
+    import { session } from "nightcap:plugin";
+    session.on("roblox", (r) => console.log("roblox", r.version, r.versionCode));
+  )"), "[]");
+  PluginHost host(Options());
+  // Known before the plugin starts: it still hears it.
+  host.Publish("session.roblox", {{"version", "2.748.1013"}, {"versionCode", 1013}});
+  host.Start();
+  EXPECT_TRUE(WaitForLine("versions: roblox 2.748.1013 1013")) << Lines();
+  host.Publish("session.roblox", {{"version", "2.749.1"}, {"versionCode", 1}});
+  EXPECT_TRUE(WaitForLine("versions: roblox 2.749.1 1")) << Lines();
+}
+
+TEST_F(PluginCapabilitiesTest, ReadyReachesPluginsThatStartAfterTheFirstFrame) {
+  AddPlugin("waiter", std::string(R"(
+    import { session } from "nightcap:plugin";
+    session.on("ready", () => console.log("ready"));
+    session.on("roblox", (r) => console.log("roblox", r.version));
+  )"), "[]");
+  PluginHost host(Options());
+  host.Publish("session.roblox", {{"version", "2.748.1013"}, {"versionCode", 1013}});
+  host.Publish("session.ready", nlohmann::json::object());
+  host.Start();
+  EXPECT_TRUE(WaitForLine("waiter: ready")) << Lines();
+  EXPECT_TRUE(WaitForLine("waiter: roblox 2.748.1013")) << Lines();
+}
+
+TEST_F(PluginCapabilitiesTest, SessionFactsReachHandlersAddedAfterAnAwait) {
+  AddPlugin("late", std::string(R"(
+    import { session } from "nightcap:plugin";
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    session.on("ready", () => console.log("ready"));
+    session.on("roblox", (r) => console.log("roblox", r.version));
+  )"), "[]");
+  PluginHost host(Options());
+  host.Publish("session.roblox", {{"version", "2.748.1013"}, {"versionCode", 1013}});
+  host.Publish("session.ready", nlohmann::json::object());
+  host.Start();
+  EXPECT_TRUE(WaitForLine("late: ready")) << Lines();
+  EXPECT_TRUE(WaitForLine("late: roblox 2.748.1013")) << Lines();
+}
+
 TEST_F(PluginCapabilitiesTest, GameGivesTheCurrentPhaseFirstAndOnRequest) {
   AddPlugin("watcher", std::string(R"(
     import { game } from "nightcap:plugin";
@@ -567,6 +610,43 @@ TEST_F(PluginCapabilitiesTest, TheNowPlayingExampleShowsTheSong) {
   const std::string& time = text.children.at(3).text;
   EXPECT_EQ(time.substr(time.find(" / ")), " / 2:46") << time;
   EXPECT_EQ(panels.last.placement.anchor, panel::Anchor::kBottomLeft);
+  EXPECT_EQ(panels.last.placement.x_percent, 0.0F);
+  EXPECT_EQ(Lines().find("error"), std::string::npos) << Lines();
+}
+
+// main.js is tsc's output for main.ts, so this runs what the TypeScript compiles to.
+TEST_F(PluginCapabilitiesTest, TheTypeScriptStarterRuns) {
+  fs::copy(fs::path(NIGHTCAP_EXAMPLES_DIR) / "typescript-starter", dir_ / "my-plugin",
+           fs::copy_options::recursive);
+  state_["my-plugin"] = {{"enabled", true}, {"granted", {"game.read", "panels"}}};
+  WriteFile(dir_ / "state.json",
+            nlohmann::json({{"version", 1}, {"plugins", state_}}).dump());
+  RecordingPanels panels;
+  HostOptions options = Options();
+  options.panels = &panels;
+  PluginHost host(std::move(options));
+  host.Publish("game.phase", {{"phase", "browsing"}});
+  host.Start();
+  ASSERT_TRUE(panels.WaitFor("show my-plugin/hud-1 My Plugin Hello from TypeScript x=0"))
+      << Lines() << panels.All();
+  host.Publish("game.phase", {{"phase", "playing"}, {"placeId", 1818}});
+  const auto deadline = std::chrono::steady_clock::now() + milliseconds(5000);
+  std::string phase;
+  while (std::chrono::steady_clock::now() < deadline) {
+    {
+      std::lock_guard<std::mutex> lock(panels.mutex);
+      phase = panels.last.root.children.at(1).text;
+    }
+    if (phase == "playing") break;
+    std::this_thread::sleep_for(milliseconds(20));
+  }
+  EXPECT_EQ(phase, "playing") << Lines() << panels.All();
+  std::optional<float> x_percent;
+  {
+    std::lock_guard<std::mutex> lock(panels.mutex);
+    x_percent = panels.last.placement.x_percent;
+  }
+  EXPECT_EQ(x_percent, 2.0F);
   EXPECT_EQ(Lines().find("error"), std::string::npos) << Lines();
 }
 
@@ -617,6 +697,24 @@ TEST_F(PluginCapabilitiesTest, PresenceIsClearedWhenThePluginStops) {
             nlohmann::json({{"details", "Racing"}, {"state", "Lap 2"},
                             {"image", "car_1"}, {"startedAt", 1700000000000}}));
   EXPECT_EQ(calls[1].method, "presence.clear");
+}
+
+TEST_F(PluginCapabilitiesTest, PresenceLimitsCountCharactersNotBytes) {
+  AddPlugin("status", std::string(kReport) + R"(
+    import { presence } from "nightcap:plugin";
+    await presence.set({ details: "曲".repeat(128) });
+    console.log("wide set");
+    await presence.set({ details: "x".repeat(129) }).catch(report("long"));
+  )", R"(["presence.set"])");
+  FakeService fake;
+  HostOptions options = Options();
+  options.service = fake.service();
+  PluginHost host(std::move(options));
+  host.Start();
+  EXPECT_TRUE(WaitForLine("status: wide set")) << Lines();
+  EXPECT_TRUE(WaitForLine("status: long failed: RequestError: presence.set: "
+                          "details must be text of 1 to 128 characters"))
+      << Lines();
 }
 
 TEST_F(PluginCapabilitiesTest, OnlyTheLastPluginToSetTheStatusClearsIt) {

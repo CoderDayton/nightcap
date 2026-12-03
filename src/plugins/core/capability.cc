@@ -84,6 +84,8 @@ const std::vector<MethodInfo>& Methods() {
 const std::vector<EventInfo>& Events() {
   static const std::vector<EventInfo> table = {
       {"session.stop", std::nullopt},
+      {"session.roblox", std::nullopt},
+      {"session.ready", std::nullopt},
       {"prefs.change", std::nullopt},
       {"game.phase", Capability::kGameRead},
       {"media.track", Capability::kMediaRead},

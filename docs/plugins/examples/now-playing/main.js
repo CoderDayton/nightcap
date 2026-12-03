@@ -11,6 +11,15 @@ let receivedAt = 0;
 let phase = 0;
 let inDiscord = false;
 
+// Where the card sits: a corner, then a share of the screen from it.
+function placement() {
+  return {
+    anchor: prefs.get("corner"),
+    x: `${prefs.get("move-right")}%`,
+    y: `${prefs.get("move-down")}%`,
+  };
+}
+
 function position() {
   if (!track) return 0;
   const moved = track.playing ? Date.now() - receivedAt : 0;
@@ -81,7 +90,7 @@ async function draw() {
     return;
   }
   hud = await panel.hud({
-    anchor: prefs.get("corner"),
+    ...placement(),
     titleBar: false,
     style: { background: "#101014d9", radius: 14, padding: 16, border: 2,
              borderColor: "#1db95466" },
@@ -104,20 +113,26 @@ async function syncDiscord() {
   }
 }
 
-async function show(next) {
+// One redraw at a time, so two at once can't both open a panel.
+let drawing = Promise.resolve();
+
+function show(next) {
   track = next;
   receivedAt = Date.now();
-  try {
-    await draw();
-    await syncDiscord();
-  } catch (error) {
-    console.error(error);
-  }
+  drawing = drawing.then(async () => {
+    try {
+      await draw();
+      await syncDiscord();
+    } catch (error) {
+      console.error(error);
+    }
+  });
+  return drawing;
 }
 
 media.on("track", show);
 prefs.on("change", async ({ key }) => {
-  if (key === "corner") await hud?.update({ anchor: prefs.get("corner") });
+  if (["corner", "move-right", "move-down"].includes(key)) await hud?.update(placement());
   else await show(track);
 });
 

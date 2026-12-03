@@ -255,7 +255,7 @@ target_link_libraries(plugin_capabilities_test PRIVATE
 target_compile_definitions(plugin_capabilities_test PRIVATE
   NIGHTCAP_PLUGINS_HELPER="$<TARGET_FILE:nightcap_plugins>"
   NIGHTCAP_ROBLOX_SERVER="${CMAKE_CURRENT_SOURCE_DIR}/plugin_roblox_server.py"
-  NIGHTCAP_EXAMPLES_DIR="${PROJECT_SOURCE_DIR}/examples/plugins")
+  NIGHTCAP_EXAMPLES_DIR="${PROJECT_SOURCE_DIR}/docs/plugins/examples")
 add_dependencies(plugin_capabilities_test nightcap_plugins)
 mocktail_apply_compile_options(plugin_capabilities_test)
 gtest_discover_tests(plugin_capabilities_test)
