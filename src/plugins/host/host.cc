@@ -794,7 +794,7 @@ struct PluginHost::State {
       });
       return std::nullopt;
     }
-    if (method == "notify.send" ||
+    if (method == "notify.send" || method == "media.now" ||
         method == "presence.set" || method == "presence.clear") {
       if (!options.service) return Fail(request, method + " is not available here");
       std::string error;
@@ -823,7 +823,7 @@ struct PluginHost::State {
           }
         }
         const ServiceReply reply = options.service(call);
-        if (reply.error.empty() && call.method != "notify.send") {
+        if (reply.error.empty() && call.method.rfind("presence.", 0) == 0) {
           NotePresence(call, from);
         }
         PostReply(from, reply.error.empty()

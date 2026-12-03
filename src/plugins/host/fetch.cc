@@ -303,6 +303,12 @@ FetchResponse Fetch(FetchRequest request, const std::vector<std::string>& networ
   for (int hop = 0;; ++hop) {
     const auto checked = CheckUrl(request.url, network, options, &response.error);
     if (!checked) return response;
+    if (request.method != "GET" && request.method != "HEAD" &&
+        std::find(std::begin(kReadOnlyHosts), std::end(kReadOnlyHosts), checked->host) !=
+            std::end(kReadOnlyHosts)) {
+      response.error = checked->host + " can only be read; use GET or HEAD";
+      return response;
+    }
     const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(
         deadline - Clock::now());
     if (left.count() <= 0) {

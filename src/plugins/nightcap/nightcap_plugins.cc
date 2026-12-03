@@ -81,6 +81,12 @@ NightcapPlugins::NightcapPlugins(const mocktail::runtime::Environment& environme
   options.panels = panels_.get();
   host_ = std::make_unique<PluginHost>(std::move(options));
   host_->Start();
+  media_ = std::make_unique<MediaWatcher>(
+      [this](const nlohmann::json& track) { Publish("media.track", track); },
+      [](std::string_view line) {
+        std::fprintf(stderr, "[plugins] %.*s\n", static_cast<int>(line.size()),
+                     line.data());
+      });
   feed_ = std::make_unique<GamePhaseFeed>(
       &mocktail::runtime::LookUpUniverseId,
       [this](const nlohmann::json& payload) { Publish("game.phase", payload); });
@@ -88,6 +94,7 @@ NightcapPlugins::NightcapPlugins(const mocktail::runtime::Environment& environme
 
 NightcapPlugins::~NightcapPlugins() {
   feed_.reset();
+  media_.reset();
   if (host_) host_->Shutdown(std::chrono::milliseconds(300));
 }
 
@@ -116,6 +123,9 @@ void NightcapPlugins::Notify(void* context, RobloxExperiencePresencePhase phase,
 
 ServiceReply NightcapPlugins::Serve(const ServiceCall& call) {
   const nlohmann::json& params = call.params;
+  if (call.method == "media.now") {
+    return {{}, media_ ? media_->Now() : nlohmann::json()};
+  }
   if (call.method == "notify.send") {
     // Named after the plugin, so it can't pass as Nightcap's own.
     mocktail::runtime::ShowDesktopNotification(

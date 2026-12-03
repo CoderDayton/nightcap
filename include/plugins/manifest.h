@@ -69,8 +69,12 @@ inline constexpr std::string_view kAllowedHosts[] = {
     "users.roblox.com",  "friends.roblox.com",    "presence.roblox.com",
     "games.roblox.com",  "thumbnails.roblox.com", "groups.roblox.com",
     "badges.roblox.com", "avatar.roblox.com",     "catalog.roblox.com",
-    "*.rbxcdn.com",
+    "*.rbxcdn.com",      "discord.com",
 };
+
+// Hosts in kAllowedHosts that take only GET and HEAD, so a plugin can't post
+// what it knows there (a Discord webhook, say).
+inline constexpr std::string_view kReadOnlyHosts[] = {"discord.com"};
 
 // True for a `network` entry inside kAllowedHosts. A wildcard must be one
 // of the list's own.

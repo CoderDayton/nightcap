@@ -227,6 +227,15 @@ target_compile_definitions(plugin_host_test PRIVATE
 add_dependencies(plugin_host_test nightcap_plugins plugin_lockdown_probe)
 mocktail_apply_compile_options(plugin_host_test)
 gtest_discover_tests(plugin_host_test)
+add_executable(media_watcher_test media_watcher_test.cc)
+target_link_libraries(media_watcher_test PRIVATE
+  nightcap_media_watcher
+  PkgConfig::GIO
+  GTest::gtest_main
+)
+mocktail_apply_compile_options(media_watcher_test)
+gtest_discover_tests(media_watcher_test)
+
 add_executable(panel_renderer_test panel_renderer_test.cc)
 target_link_libraries(panel_renderer_test PRIVATE
   nightcap_panel_renderer
@@ -245,7 +254,8 @@ target_link_libraries(plugin_capabilities_test PRIVATE
 )
 target_compile_definitions(plugin_capabilities_test PRIVATE
   NIGHTCAP_PLUGINS_HELPER="$<TARGET_FILE:nightcap_plugins>"
-  NIGHTCAP_ROBLOX_SERVER="${CMAKE_CURRENT_SOURCE_DIR}/plugin_roblox_server.py")
+  NIGHTCAP_ROBLOX_SERVER="${CMAKE_CURRENT_SOURCE_DIR}/plugin_roblox_server.py"
+  NIGHTCAP_EXAMPLES_DIR="${PROJECT_SOURCE_DIR}/examples/plugins")
 add_dependencies(plugin_capabilities_test nightcap_plugins)
 mocktail_apply_compile_options(plugin_capabilities_test)
 gtest_discover_tests(plugin_capabilities_test)

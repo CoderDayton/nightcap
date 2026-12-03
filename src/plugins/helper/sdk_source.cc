@@ -214,6 +214,18 @@ export const presence = Object.freeze({
   clear: () => call("presence.clear"),
 });
 
+const mediaEvents = subscriber("media", ["track"]);
+
+export const media = Object.freeze({
+  now: () => call("media.now"),
+  // Nightcap watches players only once someone asks.
+  on(name, handler) {
+    const off = mediaEvents(name, handler);
+    call("media.now").catch(() => {});
+    return off;
+  },
+});
+
 export const notify = Object.freeze({
   send: (message = {}) => call("notify.send", message),
 });

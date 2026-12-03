@@ -36,11 +36,15 @@ const std::vector<CapabilityInfo>& Capabilities() {
        Applies::kNow},
       // Settings appends the plugin's "network" list to this sentence.
       {Capability::kNetFetch, "net.fetch",
-       "Reads from Roblox's public APIs. Nothing else, and never signed in as "
-       "you.",
+       "Reads from Roblox's public APIs and Discord's. Nothing else, and never "
+       "signed in as you.",
        Applies::kNow},
       {Capability::kAccountRead, "account.read",
        "Knows which Roblox account you're on, by its user ID.",
+       Applies::kNow},
+      {Capability::kMediaRead, "media.read",
+       "Sees the title, artist and album of what's playing on your computer, "
+       "in Spotify, a browser tab or any other player.",
        Applies::kNow},
   };
   return table;
@@ -70,6 +74,7 @@ const std::vector<MethodInfo>& Methods() {
       {"storage.list", Capability::kStorage},
       {"net.fetch", Capability::kNetFetch},
       {"account.get", Capability::kAccountRead},
+      {"media.now", Capability::kMediaRead},
       {"events.publish", Capability::kEventsPublish},
       {"events.subscribe", Capability::kEventsSubscribe},
   };
@@ -81,6 +86,7 @@ const std::vector<EventInfo>& Events() {
       {"session.stop", std::nullopt},
       {"prefs.change", std::nullopt},
       {"game.phase", Capability::kGameRead},
+      {"media.track", Capability::kMediaRead},
       {"panel.action", Capability::kPanels},
       {"panel.key", Capability::kPanels},
       {"panel.open", Capability::kPanels},

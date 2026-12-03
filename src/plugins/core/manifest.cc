@@ -373,7 +373,8 @@ ManifestResult ParseManifest(std::string_view text,
     if (!IsAllowedHost(host)) {
       return Refuse("\"network\" lists " + Quoted(host) +
                     ", which plugins can't reach. Plugins may use only "
-                    "Roblox's public APIs, such as users.roblox.com");
+                    "Roblox's public APIs, such as users.roblox.com, and "
+                    "discord.com");
     }
   }
   manifest.network = std::move(network);

@@ -10,6 +10,7 @@
 
 #include "plugins/host.h"
 #include "plugins/nightcap/game_phase_feed.h"
+#include "plugins/nightcap/media_watcher.h"
 #include "plugins/nightcap/panel_renderer.h"
 #include "runtime/discord_rpc.h"
 #include "runtime/environment.h"
@@ -48,6 +49,7 @@ class NightcapPlugins {
   std::unique_ptr<PluginHost> host_;
   // Destroyed before host_ shuts down.
   std::unique_ptr<GamePhaseFeed> feed_;
+  std::unique_ptr<MediaWatcher> media_;
 };
 
 }

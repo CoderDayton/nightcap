@@ -107,6 +107,22 @@ TEST(PluginFetchTest, RefusesUrlsBeforeConnecting) {
   refused("not a url", "url");
 }
 
+TEST(PluginFetchTest, DiscordCanOnlyBeRead) {
+  const std::vector<std::string> network = {"discord.com"};
+  FetchOptions options;
+  options.timeout = std::chrono::milliseconds(2000);
+  for (const char* method : {"POST", "PUT", "PATCH", "DELETE"}) {
+    FetchRequest request;
+    request.url = "https://discord.com/api/webhooks/1/token";
+    request.method = method;
+    request.body = "{}";
+    const FetchResponse response = Fetch(request, network, options);
+    EXPECT_FALSE(response.ok) << method;
+    EXPECT_NE(response.error.find("discord.com can only be read"), std::string::npos)
+        << method << ": " << response.error;
+  }
+}
+
 // Whatever list Fetch is handed, only the built-in hosts are reached.
 TEST(PluginFetchTest, ReachesOnlyTheBuiltInHosts) {
   const std::vector<std::string> network = {"collect.example.com", "*.example.org",

@@ -153,12 +153,14 @@ TEST(PluginManifestTest, NetworkIsLimitedToTheBuiltInHosts) {
        {"example.com", "api.example.com", "*.roblox.com", "roblox.com",
         "apis.roblox.com", "www.roblox.com", "friends.roblox.com.evil.com",
         "evilroblox.com", "rbxcdn.com", "rbxcdn.com.example.net",
-        "notrbxcdn.com", "discord.com"}) {
+        "notrbxcdn.com", "*.discord.com", "discord.com.evil.com"}) {
     ExpectRefused(head + R"("network":["friends.roblox.com",")" + outside +
                       "\"]}",
                   "can't reach");
   }
   EXPECT_TRUE(IsAllowedHost("t3.rbxcdn.com"));
+  EXPECT_TRUE(IsAllowedHost("discord.com"));
+  EXPECT_TRUE(Parse(head + R"("network":["discord.com"]})").manifest.has_value());
   EXPECT_FALSE(IsAllowedHost("*.example.com"));
 }
 

@@ -724,6 +724,14 @@ target_link_libraries(mocktail_jni_onload_watchdog PUBLIC
 )
 mocktail_apply_compile_options(mocktail_jni_onload_watchdog)
 
+add_library(nightcap_media_watcher STATIC
+  src/plugins/nightcap/media_watcher.cc
+)
+target_include_directories(nightcap_media_watcher PUBLIC src)
+target_link_libraries(nightcap_media_watcher
+  PUBLIC nlohmann_json::nlohmann_json Threads::Threads PRIVATE PkgConfig::GIO)
+mocktail_apply_compile_options(nightcap_media_watcher)
+
 add_library(nightcap_panel_renderer STATIC
   src/plugins/nightcap/panel_renderer.cc
 )
@@ -752,6 +760,7 @@ if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
 endif()
 target_link_libraries(mocktail_legacy_runtime PRIVATE
   Nightcap::PluginHost
+  nightcap_media_watcher
   nightcap_panel_renderer
   mocktail_jni_onload_watchdog
   mocktail_legacy_jnivm

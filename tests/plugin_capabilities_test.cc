@@ -4,6 +4,7 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <thread>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
@@ -126,6 +127,7 @@ class RecordingPanels : public PanelSink {
     if (!panel.root.children.empty()) text = panel.root.children[0].text;
     calls.push_back("show " + plugin + "/" + id + " " + plugin_name + " " + text +
                     " x=" + std::to_string(panel.placement.x));
+    last = panel;
     changed.notify_all();
   }
   void Close(const std::string& plugin, const std::string& id) override {
@@ -148,6 +150,7 @@ class RecordingPanels : public PanelSink {
   std::mutex mutex;
   std::condition_variable changed;
   std::vector<std::string> calls;
+  panel::HudPanel last;
 };
 
 TEST_F(PluginCapabilitiesTest, HudPanelsShowUpdateAndClose) {
@@ -462,12 +465,13 @@ struct FakeService {
   std::mutex mutex;
   std::vector<ServiceCall> calls;
   std::string fail_with;
+  nlohmann::json result;
 
   Service service() {
     return [this](const ServiceCall& call) {
       std::lock_guard<std::mutex> lock(mutex);
       calls.push_back(call);
-      return ServiceReply{fail_with, nullptr};
+      return ServiceReply{fail_with, result};
     };
   }
   std::vector<ServiceCall> Calls() {
@@ -502,6 +506,68 @@ TEST_F(PluginCapabilitiesTest, NotificationsAreCheckedAndRateLimited) {
   EXPECT_EQ(calls[0].method, "notify.send");
   EXPECT_EQ(calls[0].plugin_name, "Plugin pinger");
   EXPECT_EQ(calls[0].params, nlohmann::json({{"title", "Round 1"}, {"body", "done"}}));
+}
+
+TEST_F(PluginCapabilitiesTest, MediaIsReadThroughTheEdition) {
+  AddPlugin("listener", std::string(kReport) + R"(
+    import { media } from "nightcap:plugin";
+    media.on("track", (track) => console.log("track", track.title));
+    const now = await media.now();
+    console.log("now", now.artist, "-", now.title);
+  )", R"(["media.read"])");
+  AddPlugin("nosy", std::string(kReport) + R"(
+    import { media } from "nightcap:plugin";
+    media.on("track", (track) => console.log("track", track.title));
+    await media.now().catch(report("now"));
+  )", "[]");
+  FakeService fake;
+  fake.result = {{"player", "spotify"}, {"artist", "Low"}, {"title", "Lullaby"},
+                 {"album", ""}, {"playing", true}};
+  HostOptions options = Options();
+  options.service = fake.service();
+  PluginHost host(std::move(options));
+  host.Start();
+  EXPECT_TRUE(WaitForLine("listener: now Low - Lullaby")) << Lines();
+  EXPECT_TRUE(WaitForLine("nosy: now failed: PermissionError: media.now needs"))
+      << Lines();
+  host.Publish("media.track", {{"title", "Words"}});
+  EXPECT_TRUE(WaitForLine("listener: track Words")) << Lines();
+  EXPECT_EQ(Lines().find("nosy: track"), std::string::npos) << Lines();
+  // media.on asks once too, so Nightcap starts watching.
+  const auto calls = fake.Calls();
+  ASSERT_EQ(calls.size(), 2u);
+  EXPECT_EQ(calls[0].method, "media.now");
+  EXPECT_EQ(calls[1].method, "media.now");
+}
+
+TEST_F(PluginCapabilitiesTest, TheNowPlayingExampleShowsTheSong) {
+  fs::copy(fs::path(NIGHTCAP_EXAMPLES_DIR) / "now-playing", dir_ / "now-playing",
+           fs::copy_options::recursive);
+  state_["now-playing"] = {{"enabled", true}, {"granted", {"media.read", "panels"}}};
+  WriteFile(dir_ / "state.json",
+            nlohmann::json({{"version", 1}, {"plugins", state_}}).dump());
+  FakeService fake;
+  fake.result = {{"player", "spotify"}, {"artist", "pupsies"}, {"title", "misery."},
+                 {"album", "misery."}, {"playing", true}, {"positionMs", 80805},
+                 {"lengthMs", 166402}};
+  RecordingPanels panels;
+  HostOptions options = Options();
+  options.service = fake.service();
+  options.panels = &panels;
+  PluginHost host(std::move(options));
+  host.Start();
+  ASSERT_TRUE(panels.WaitFor("show now-playing/hud-1 Now Playing  x=0"))
+      << Lines() << panels.All();
+  std::this_thread::sleep_for(milliseconds(1200));
+  std::lock_guard<std::mutex> lock(panels.mutex);
+  EXPECT_GE(panels.calls.size(), 2u) << "the equalizer and clock tick";
+  const panel::Node& text = panels.last.root.children.at(1);
+  EXPECT_EQ(text.children.at(0).text, "misery.");
+  EXPECT_EQ(text.children.at(1).text, "pupsies");
+  const std::string& time = text.children.at(3).text;
+  EXPECT_EQ(time.substr(time.find(" / ")), " / 2:46") << time;
+  EXPECT_EQ(panels.last.placement.anchor, panel::Anchor::kBottomLeft);
+  EXPECT_EQ(Lines().find("error"), std::string::npos) << Lines();
 }
 
 TEST_F(PluginCapabilitiesTest, PluginsCannotOpenLinks) {
