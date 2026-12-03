@@ -9,6 +9,8 @@
 #include <cerrno>
 #include <chrono>
 #include <cstdlib>
+#include <memory>
+#include <new>
 #include <thread>
 
 namespace mocktail {
@@ -119,6 +121,35 @@ const char* OwnedPthreadWaitStatusName(OwnedPthreadWaitStatus status) {
       return "PlatformError";
   }
   return "Unknown";
+}
+
+bool StartDetachedThread(std::function<void()> work) {
+  auto* owned = new (std::nothrow) std::function<void()>(std::move(work));
+  if (owned == nullptr) {
+    return false;
+  }
+  pthread_attr_t attributes;
+  if (pthread_attr_init(&attributes) != 0) {
+    delete owned;
+    return false;
+  }
+  pthread_attr_setdetachstate(&attributes, PTHREAD_CREATE_DETACHED);
+  pthread_t thread;
+  const int result = pthread_create(
+      &thread, &attributes,
+      [](void* context) -> void* {
+        std::unique_ptr<std::function<void()>> run(
+            static_cast<std::function<void()>*>(context));
+        (*run)();
+        return nullptr;
+      },
+      owned);
+  pthread_attr_destroy(&attributes);
+  if (result != 0) {
+    delete owned;
+    return false;
+  }
+  return true;
 }
 
 }  // namespace runtime

@@ -4,6 +4,7 @@
 #include <pthread.h>
 
 #include <cstddef>
+#include <functional>
 
 namespace mocktail {
 namespace runtime {
@@ -61,6 +62,11 @@ class OwnedPthread final {
 };
 
 const char* OwnedPthreadWaitStatusName(OwnedPthreadWaitStatus status);
+
+// Runs `work` on a new detached thread. Returns false when the thread cannot
+// be created; std::thread aborts instead, since this builds without
+// exceptions.
+bool StartDetachedThread(std::function<void()> work);
 
 }  // namespace runtime
 }  // namespace mocktail

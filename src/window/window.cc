@@ -27,6 +27,7 @@
 #include "mocktail/platform/sdl_event_converter.h"
 #include "mocktail/platform/sdl_window_icon.h"
 #include "runtime/memory_limit.h"
+#include "runtime/owned_pthread.h"
 #include "window/host_surface_commit_gate.h"
 #include "window/input_pump_pacer.h"
 #include "window/main_thread_command_gate.h"
@@ -1597,7 +1598,8 @@ void MaybeLogProcessSample(std::uint64_t now_ns) {
           due, now_ns + kProcessSampleIntervalNs, std::memory_order_relaxed)) {
     return;
   }
-  std::thread([] {
+  // Skipped, not retried, when the thread can't start; the next one is 60 s out.
+  (void)runtime::StartDetachedThread([] {
     const runtime::ProcessMemoryUsage usage =
         runtime::ReadCurrentProcessMemory();
     if (!usage.valid) {
@@ -1609,7 +1611,7 @@ void MaybeLogProcessSample(std::uint64_t now_ns) {
             static_cast<unsigned long long>(usage.swap_bytes >> 20),
             static_cast<unsigned long long>(usage.threads),
             runtime::CountOpenFileDescriptors());
-  }).detach();
+  });
 }
 
 }  // namespace

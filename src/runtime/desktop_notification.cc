@@ -1,5 +1,7 @@
 #include "runtime/desktop_notification.h"
 
+#include "runtime/owned_pthread.h"
+
 #include <gio/gio.h>
 
 #include <cstdlib>
@@ -48,7 +50,8 @@ DesktopNotificationCall BuildDesktopNotificationCall(bool sandboxed,
 }
 
 void ShowDesktopNotification(std::string title, std::string body) {
-  std::thread([title = std::move(title), body = std::move(body)] {
+  const bool started = StartDetachedThread([title = std::move(title),
+                                            body = std::move(body)] {
     DesktopNotificationCall call = BuildDesktopNotificationCall(
         std::getenv("FLATPAK_ID") != nullptr, title, body);
     GError* error = nullptr;
@@ -70,7 +73,10 @@ void ShowDesktopNotification(std::string title, std::string body) {
       g_clear_error(&error);
     }
     g_variant_unref(call.parameters);
-  }).detach();
+  });
+  if (!started) {
+    std::cerr << "  [notify] cannot start the notification thread\n";
+  }
 }
 
 void NotifyWebRobuxPurchase(bool browser_opened) {

@@ -45,6 +45,7 @@
 #include "runtime/graphics_launch_policy.h"
 #include "runtime/luau_codegen_switch.h"
 #include "runtime/memory_limit.h"
+#include "runtime/owned_pthread.h"
 #include "runtime/payload_update_preflight.h"
 #include "runtime/performance_policy.h"
 #include "runtime/platform_cache_migration.h"
@@ -199,7 +200,8 @@ void RequestAccountSwitchRestart(void* vm, bool signed_in) {
   if (signed_in) {
     const auto since =
         std::filesystem::file_time_type::clock::now() - std::chrono::seconds(2);
-    std::thread([app_storage = g_app_storage_file, since] {
+    const bool started = mocktail::runtime::StartDetachedThread(
+        [app_storage = g_app_storage_file, since] {
       const mocktail::runtime::SavedAccountBlob result =
           mocktail::runtime::WaitForSavedRobloxAccountBlob(
               app_storage, since, std::chrono::seconds(5));
@@ -210,7 +212,14 @@ void RequestAccountSwitchRestart(void* vm, bool signed_in) {
                 << std::flush;
       g_account_switch_restart = true;
       kill(getpid(), SIGTERM);
-    }).detach();
+    });
+    if (!started) {
+      std::cout << "  [auth] account switched; restarting without waiting "
+                   "for the account blob\n"
+                << std::flush;
+      g_account_switch_restart = true;
+      kill(getpid(), SIGTERM);
+    }
     return;
   }
   g_account_switch_restart = true;
@@ -918,6 +927,10 @@ int main(int argc, char* argv[]) {
     std::cout << process_launch_diagnostics << std::flush;
     if (!mocktail::compat::InstallCrashReporter()) {
       std::cerr << "  [crash] reporter unavailable\n";
+    }
+    if (!mocktail::compat::IgnoreBrokenPipes()) {
+      std::cerr << "  [crash] cannot ignore SIGPIPE; a closed pipe will "
+                   "kill the process\n";
     }
     mocktail::runtime::InstallCpuLimitDiagnostics();
     mocktail::runtime::LogProcessDiagnostics(

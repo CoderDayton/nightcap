@@ -5,6 +5,15 @@ Release notes on GitHub are taken from the matching section here.
 
 ## [Unreleased]
 
+### Fixed
+
+- Crash reports are complete more often. When two threads crash at once, the second waits for the first
+  report instead of cutting it off, and a stack overflow on one of Roblox's threads now leaves a report.
+- A closed pipe or socket, such as the session-log writer exiting, no longer closes Nightcap with no
+  crash report; the write fails and Nightcap carries on.
+- Nightcap no longer quits when it can't start a helper thread, such as under a Flatpak or systemd
+  thread limit. It logs the failure and carries on.
+
 ## [0.5.7] - 2026-12-02
 
 ### Added
