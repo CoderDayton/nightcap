@@ -1,7 +1,10 @@
+#include <signal.h>
 #include <stdlib.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <filesystem>
@@ -113,6 +116,141 @@ class PluginCapabilitiesTest : public ::testing::Test {
 const char kReport[] = R"(
 const report = (label) => (e) => console.log(label, "failed:", e.name + ":", e.message);
 )";
+
+class RecordingPanels : public PanelSink {
+ public:
+  void Show(const std::string& plugin, const std::string& plugin_name,
+            const std::string& id, const panel::HudPanel& panel) override {
+    std::lock_guard<std::mutex> lock(mutex);
+    std::string text;
+    if (!panel.root.children.empty()) text = panel.root.children[0].text;
+    calls.push_back("show " + plugin + "/" + id + " " + plugin_name + " " + text +
+                    " x=" + std::to_string(panel.placement.x));
+    changed.notify_all();
+  }
+  void Close(const std::string& plugin, const std::string& id) override {
+    std::lock_guard<std::mutex> lock(mutex);
+    calls.push_back("close " + plugin + "/" + id);
+    changed.notify_all();
+  }
+  bool WaitFor(const std::string& call, milliseconds timeout = milliseconds(5000)) {
+    std::unique_lock<std::mutex> lock(mutex);
+    return changed.wait_for(lock, timeout, [&] {
+      return std::find(calls.begin(), calls.end(), call) != calls.end();
+    });
+  }
+  std::string All() {
+    std::lock_guard<std::mutex> lock(mutex);
+    std::string out;
+    for (const std::string& call : calls) out += call + "\n";
+    return out;
+  }
+  std::mutex mutex;
+  std::condition_variable changed;
+  std::vector<std::string> calls;
+};
+
+TEST_F(PluginCapabilitiesTest, HudPanelsShowUpdateAndClose) {
+  AddPlugin("meter", std::string(kReport) + R"(
+    import { panel } from "nightcap:plugin";
+    const body = { type: "column", children: [{ type: "text", id: "fps", text: "60" }] };
+    const hud = await panel.hud({ anchor: "top-left", body });
+    await hud.update({ nodes: { fps: { text: "144" } } });
+    await hud.update({ x: 30 });
+    await hud.update({ type: "column", children: [{ type: "text", text: "new" }] });
+    const second = await panel.hud({ body });
+    await panel.hud({ body }).catch(report("third"));
+    await panel.hud({ body: { type: "button" } }).catch(report("button"));
+    await hud.update({ nodes: { nope: { text: "1" } } }).catch(report("nope"));
+    await hud.close();
+    await hud.update({ x: 1 }).catch(report("closed"));
+    console.log("done", second.id !== hud.id);
+  )", R"(["panels"])");
+  RecordingPanels panels;
+  HostOptions options = Options();
+  options.panels = &panels;
+  PluginHost host(std::move(options));
+  host.Start();
+  EXPECT_TRUE(WaitForLine("meter: done true")) << Lines() << panels.All();
+  EXPECT_TRUE(panels.WaitFor("show meter/hud-1 Plugin meter 60 x=0")) << panels.All();
+  EXPECT_TRUE(panels.WaitFor("show meter/hud-1 Plugin meter 144 x=0")) << panels.All();
+  EXPECT_TRUE(panels.WaitFor("show meter/hud-1 Plugin meter 144 x=30")) << panels.All();
+  EXPECT_TRUE(panels.WaitFor("show meter/hud-1 Plugin meter new x=30")) << panels.All();
+  EXPECT_TRUE(panels.WaitFor("close meter/hud-1")) << panels.All();
+  EXPECT_TRUE(WaitForLine("meter: third failed: RequestError: panel.hud: a plugin "
+                          "shows at most 2 HUD panels"))
+      << Lines();
+  EXPECT_TRUE(WaitForLine("meter: button failed: RequestError: panel: button needs "
+                          "an interactive panel"))
+      << Lines();
+  EXPECT_TRUE(WaitForLine("meter: nope failed: RequestError: panel: there is no "
+                          "node with the id \"nope\""))
+      << Lines();
+  EXPECT_TRUE(WaitForLine("meter: closed failed: RequestError: panel.update: there "
+                          "is no panel \"hud-1\""))
+      << Lines();
+}
+
+TEST_F(PluginCapabilitiesTest, HiddenAndStoppedPluginsShowNoPanels) {
+  AddPlugin("shy", R"(
+    import { panel } from "nightcap:plugin";
+    await panel.hud({ body: { type: "text", text: "hi" } });
+    console.log("shown");
+  )", R"(["panels"])");
+  state_["shy"]["hud_hidden"] = true;
+  WriteFile(dir_ / "state.json",
+            nlohmann::json({{"version", 1}, {"plugins", state_}}).dump());
+  AddPlugin("crash", R"(
+    import { panel } from "nightcap:plugin";
+    await panel.hud({ body: { type: "text", text: "bye" } });
+    setTimeout(() => { for (;;) {} }, 200);
+  )", R"(["panels"])");
+  RecordingPanels panels;
+  HostOptions options = Options();
+  options.panels = &panels;
+  PluginHost host(std::move(options));
+  host.Start();
+  EXPECT_TRUE(WaitForLine("shy: shown")) << Lines();
+  EXPECT_TRUE(panels.WaitFor("close crash/hud-1")) << panels.All() << Lines();
+  const std::string all = panels.All();
+  EXPECT_EQ(all.find("show shy/"), std::string::npos) << all;
+  EXPECT_NE(all.find("show crash/hud-1"), std::string::npos) << all;
+}
+
+TEST_F(PluginCapabilitiesTest, PanelsCloseWhenTheHelperDies) {
+  AddPlugin("meter", R"(
+    import { panel } from "nightcap:plugin";
+    await panel.hud({ body: { type: "text", text: "hi" } });
+    console.log("shown");
+  )", R"(["panels"])");
+  RecordingPanels panels;
+  std::atomic<int> helper{0};
+  HostOptions options = Options();
+  // Longer than the wait below, so the restart itself can't close it.
+  options.restart_min = milliseconds(20000);
+  options.on_helper_start = [&](int pid) { helper = pid; };
+  options.panels = &panels;
+  PluginHost host(std::move(options));
+  host.Start();
+  ASSERT_TRUE(WaitForLine("meter: shown")) << Lines();
+  ASSERT_TRUE(panels.WaitFor("show meter/hud-1 Plugin meter  x=0")) << panels.All();
+  ASSERT_GT(helper.load(), 0);
+  kill(helper.load(), SIGKILL);
+  EXPECT_TRUE(panels.WaitFor("close meter/hud-1", milliseconds(3000)))
+      << panels.All() << Lines();
+}
+
+TEST_F(PluginCapabilitiesTest, PanelsNeedAnEditionThatDrawsThem) {
+  AddPlugin("nowhere", std::string(kReport) + R"(
+    import { panel } from "nightcap:plugin";
+    await panel.hud({ body: { type: "divider" } }).catch(report("hud"));
+  )", R"(["panels"])");
+  PluginHost host(Options());
+  host.Start();
+  EXPECT_TRUE(WaitForLine("nowhere: hud failed: RequestError: panel.hud is not "
+                          "available here"))
+      << Lines();
+}
 
 TEST_F(PluginCapabilitiesTest, GameGivesTheCurrentPhaseFirstAndOnRequest) {
   AddPlugin("watcher", std::string(R"(

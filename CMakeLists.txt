@@ -724,6 +724,16 @@ target_link_libraries(mocktail_jni_onload_watchdog PUBLIC
 )
 mocktail_apply_compile_options(mocktail_jni_onload_watchdog)
 
+add_library(nightcap_panel_renderer STATIC
+  src/plugins/nightcap/panel_renderer.cc
+)
+target_include_directories(nightcap_panel_renderer PUBLIC src PRIVATE include)
+target_link_libraries(nightcap_panel_renderer
+  PUBLIC Nightcap::PluginHost Threads::Threads
+  PRIVATE mocktail_input_runtime SDL3_ttf::SDL3_ttf PkgConfig::FONTCONFIG
+    PkgConfig::LIBPNG)
+mocktail_apply_compile_options(nightcap_panel_renderer)
+
 add_library(mocktail_legacy_runtime STATIC
   src/legacy/legacy_runtime.cc
   src/plugins/nightcap/game_phase_feed.cc
@@ -742,6 +752,7 @@ if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
 endif()
 target_link_libraries(mocktail_legacy_runtime PRIVATE
   Nightcap::PluginHost
+  nightcap_panel_renderer
   mocktail_jni_onload_watchdog
   mocktail_legacy_jnivm
   mocktail_compat

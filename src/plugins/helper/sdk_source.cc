@@ -440,6 +440,29 @@ export const events = Object.freeze({
   },
 });
 
+function panelSpec(spec, method) {
+  if (spec === null || typeof spec !== "object" || Array.isArray(spec)) {
+    throw new TypeError(`${method}: give an object`);
+  }
+  return spec;
+}
+
+export const panel = Object.freeze({
+  async hud(spec) {
+    const { id } = await call("panel.hud", panelSpec(spec, "panel.hud"));
+    return Object.freeze({
+      id,
+      // A node (it has a type) replaces the body; anything else is a patch.
+      update(change) {
+        panelSpec(change, "panel.update");
+        const params = "type" in change ? { body: change } : { ...change };
+        return call("panel.update", { ...params, id });
+      },
+      close: () => call("panel.close", { id }),
+    });
+  },
+});
+
 const answers = { ...info.prefs };
 on("prefs.change", ({ key, value }) => { answers[key] = value; });
 

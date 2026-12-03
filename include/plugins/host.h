@@ -12,6 +12,8 @@
 
 #include <nlohmann/json.hpp>
 
+#include "plugins/panel.h"
+
 namespace nightcap::plugins {
 
 inline constexpr std::size_t kEventQueueDepth = 256;
@@ -29,6 +31,16 @@ struct ServiceReply {
 };
 
 using Service = std::function<ServiceReply(const ServiceCall&)>;
+
+// The edition's side of HUD panels. Called on the host's I/O thread: must not
+// block. `id` is unique within its plugin.
+class PanelSink {
+ public:
+  virtual ~PanelSink() = default;
+  virtual void Show(const std::string& plugin, const std::string& plugin_name,
+                    const std::string& id, const panel::HudPanel& panel) = 0;
+  virtual void Close(const std::string& plugin, const std::string& id) = 0;
+};
 
 struct HostOptions {
   std::filesystem::path plugins_dir;
@@ -51,6 +63,8 @@ struct HostOptions {
   std::function<void(std::string_view)> log;
   // Runs on a host worker thread, never the I/O thread. May block.
   Service service;
+  // Not owned; must outlive the host. Null: panel calls are refused.
+  PanelSink* panels = nullptr;
   // Tests: the helper's process id, each time it starts.
   std::function<void(int pid)> on_helper_start;
   bool fetch_allow_loopback = false;

@@ -227,6 +227,16 @@ target_compile_definitions(plugin_host_test PRIVATE
 add_dependencies(plugin_host_test nightcap_plugins plugin_lockdown_probe)
 mocktail_apply_compile_options(plugin_host_test)
 gtest_discover_tests(plugin_host_test)
+add_executable(panel_renderer_test panel_renderer_test.cc)
+target_link_libraries(panel_renderer_test PRIVATE
+  nightcap_panel_renderer
+  mocktail_input_runtime
+  PkgConfig::LIBPNG
+  GTest::gtest_main
+)
+mocktail_apply_compile_options(panel_renderer_test)
+gtest_discover_tests(panel_renderer_test)
+
 add_executable(plugin_capabilities_test plugin_capabilities_test.cc)
 target_include_directories(plugin_capabilities_test PRIVATE ${PROJECT_SOURCE_DIR}/src)
 target_link_libraries(plugin_capabilities_test PRIVATE

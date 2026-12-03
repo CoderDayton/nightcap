@@ -51,6 +51,14 @@ constexpr double kNotifiesPerSecond = 1.0 / 5;
 constexpr int kMaxFetchesInFlight = 4;
 constexpr std::size_t kMaxDataBytes = 1024 * 1024;
 constexpr std::size_t kMaxSubscriptions = 64;
+constexpr std::size_t kMaxHudPanels = 2;
+
+bool IsPanelId(std::string_view id) {
+  return !id.empty() && id.size() <= 32 &&
+         std::all_of(id.begin(), id.end(), [](char c) {
+           return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-';
+         });
+}
 constexpr std::size_t kMaxFileReadBytes = 4 * 1024 * 1024;
 constexpr std::size_t kMaxPrefsFileBytes = 256 * 1024;
 
@@ -91,6 +99,10 @@ struct Plugin {
   Bucket notifies{kNotifyBurst};
   int fetches = 0;
   std::set<std::string> subscriptions;
+  std::map<std::string, panel::HudPanel> panels;
+  std::uint64_t panels_made = 0;
+  // The user hid this plugin's HUD: its panels are kept but never shown.
+  bool hud_hidden = false;
   nlohmann::json prefs = nlohmann::json::object();
   // mtime and size of prefs/<id>.json, to notice the Settings window's writes.
   std::pair<std::int64_t, std::int64_t> prefs_stamp{-1, -1};
@@ -341,6 +353,7 @@ std::map<std::string, Plugin> FindPlugins(const std::filesystem::path& dir,
           plugin.grant.insert(capability);
         }
       }
+      plugin.hud_hidden = saved->second.hud_hidden;
     }
     // Grants decide what a running plugin's calls may do, not whether it runs.
     if (!enabled) {
@@ -614,6 +627,7 @@ struct PluginHost::State {
       found->second.detail = Printable(exited->detail);
       found->second.queue.clear();
       ClearPresenceLocked(found->first, found->second);
+      ClosePanelsLocked(found->first, found->second);
       status_dirty = true;
       if (exited->reason != ExitReason::kStopped || !stopping) {
         Log(exited->plugin + " stopped: " + found->second.state +
@@ -818,7 +832,72 @@ struct PluginHost::State {
       });
       return std::nullopt;
     }
+    if (method == "panel.hud" || method == "panel.update" ||
+        method == "panel.close") {
+      if (options.panels == nullptr) {
+        return Fail(request, method + " is not available here");
+      }
+      return PanelLocked(request, plugin);
+    }
     return Fail(request, method + " is not available yet");
+  }
+
+  // Under `mutex`.
+  Response PanelLocked(const Request& request, Plugin& plugin) {
+    const std::string& method = request.method;
+    std::string id = TextParam(request.params, "id");
+    std::string error;
+    if (method == "panel.hud") {
+      auto parsed = panel::ParseHudPanel(request.params, &error);
+      if (!parsed) return Fail(request, error);
+      if (plugin.panels.count(id) == 0) {
+        if (!id.empty() && !IsPanelId(id)) {
+          return Fail(request, "panel.hud: the id must be 1 to 32 lowercase "
+                               "letters, digits or \"-\"");
+        }
+        if (plugin.panels.size() >= kMaxHudPanels) {
+          return Fail(request, "panel.hud: a plugin shows at most " +
+                                   std::to_string(kMaxHudPanels) +
+                                   " HUD panels");
+        }
+        while (id.empty() || plugin.panels.count(id) != 0) {
+          id = "hud-" + std::to_string(++plugin.panels_made);
+        }
+      }
+      const panel::HudPanel& shown = plugin.panels[id] = std::move(*parsed);
+      ShowPanelLocked(request.plugin, plugin, id, shown);
+      return Ok(request, {{"id", id}});
+    }
+    const auto found = plugin.panels.find(id);
+    if (found == plugin.panels.end()) {
+      return Fail(request, method + ": there is no panel \"" + id + "\"");
+    }
+    if (method == "panel.close") {
+      if (!plugin.hud_hidden) options.panels->Close(request.plugin, id);
+      plugin.panels.erase(found);
+      return Ok(request);
+    }
+    if (!panel::UpdateHudPanel(&found->second, request.params, &error)) {
+      return Fail(request, error);
+    }
+    ShowPanelLocked(request.plugin, plugin, id, found->second);
+    return Ok(request);
+  }
+
+  void ShowPanelLocked(const std::string& plugin_id, const Plugin& plugin,
+                       const std::string& id, const panel::HudPanel& shown) {
+    if (plugin.hud_hidden) return;
+    options.panels->Show(plugin_id, plugin.manifest.name, id, shown);
+  }
+
+  // Under `mutex`.
+  void ClosePanelsLocked(const std::string& plugin_id, Plugin& plugin) {
+    if (options.panels != nullptr && !plugin.hud_hidden) {
+      for (const auto& [id, shown] : plugin.panels) {
+        options.panels->Close(plugin_id, id);
+      }
+    }
+    plugin.panels.clear();
   }
 
   static std::string MethodError(const std::string& method,
@@ -1251,6 +1330,7 @@ struct PluginHost::State {
           for (auto& [id, plugin] : plugins) {
             plugin.fetches = 0;
             plugin.subscriptions.clear();
+            ClosePanelsLocked(id, plugin);
           }
           for (const auto& [id, plugin] : plugins) {
             if (plugin.state == "waiting") ++starting;
@@ -1282,6 +1362,7 @@ struct PluginHost::State {
         std::unique_lock<std::mutex> lock(mutex);
         helper_state = "restarting";
         for (auto& [id, plugin] : plugins) {
+          ClosePanelsLocked(id, plugin);
           if (plugin.state == "starting" || plugin.state == "running") {
             plugin.state = "waiting";
             plugin.queue.clear();
@@ -1303,6 +1384,7 @@ struct PluginHost::State {
       std::lock_guard<std::mutex> lock(mutex);
       helper_state = "stopped";
       for (auto& [id, plugin] : plugins) {
+        ClosePanelsLocked(id, plugin);
         if (plugin.runnable()) plugin.state = "stopped";
       }
       status_dirty = true;

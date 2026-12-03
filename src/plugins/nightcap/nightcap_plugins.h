@@ -10,6 +10,7 @@
 
 #include "plugins/host.h"
 #include "plugins/nightcap/game_phase_feed.h"
+#include "plugins/nightcap/panel_renderer.h"
 #include "runtime/discord_rpc.h"
 #include "runtime/environment.h"
 #include "runtime/roblox_experience_presence.h"
@@ -42,6 +43,8 @@ class NightcapPlugins {
 
   mocktail::runtime::DiscordRpcSession& discord_;
   mocktail::runtime::RobloxExperiencePresenceObserver next_;
+  // Outlives host_, which draws through it.
+  std::unique_ptr<PanelRenderer> panels_;
   std::unique_ptr<PluginHost> host_;
   // Destroyed before host_ shuts down.
   std::unique_ptr<GamePhaseFeed> feed_;

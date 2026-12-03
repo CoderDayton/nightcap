@@ -16,9 +16,9 @@ const std::vector<CapabilityInfo>& Capabilities() {
       {Capability::kNotifySend, "notify.send", "Shows desktop notifications.",
        Applies::kNow},
       {Capability::kPanels, "panels",
-       "Shows panels over the game, labelled with this plugin's name. An open "
-       "panel takes your mouse and keyboard until you close it. It can't open "
-       "one by itself.",
+       "Shows panels over the game, styled by the plugin, so they may not show "
+       "its name. An open panel takes your mouse and keyboard until you close "
+       "it. It can't open one by itself.",
        Applies::kNow},
       {Capability::kFlagsRead, "flags.read",
        "Sees which FastFlags are set and where each came from.", Applies::kNow},

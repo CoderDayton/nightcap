@@ -22,6 +22,7 @@
 
 #include "compat/bionic_socket_runtime.h"
 #include "mocktail/platform/android_log_observer.h"
+#include "runtime/hud_font.h"
 #include "runtime/https_json.h"
 #include "runtime/server_info.h"
 #include "window/window.h"
@@ -235,50 +236,11 @@ struct Fonts {
   float scale = 0.0F;
 
   void Close() {
-    if (bold != nullptr) {
-      TTF_CloseFont(bold);
-    }
+    CloseTtfFont(bold);
     bold = nullptr;
     scale = 0.0F;
   }
 };
-
-std::string FindFont(const char* family, int weight) {
-  FcPattern* pattern = FcPatternCreate();
-  if (pattern == nullptr) {
-    return {};
-  }
-  FcPatternAddString(pattern, FC_FAMILY,
-                     reinterpret_cast<const FcChar8*>(family));
-  FcPatternAddInteger(pattern, FC_WEIGHT, weight);
-  FcConfigSubstitute(nullptr, pattern, FcMatchPattern);
-  FcDefaultSubstitute(pattern);
-  FcResult result = FcResultNoMatch;
-  FcPattern* matched = FcFontMatch(nullptr, pattern, &result);
-  FcPatternDestroy(pattern);
-  std::string path;
-  FcChar8* file = nullptr;
-  if (matched != nullptr &&
-      FcPatternGetString(matched, FC_FILE, 0, &file) == FcResultMatch &&
-      file != nullptr) {
-    path = reinterpret_cast<const char*>(file);
-  }
-  if (matched != nullptr) {
-    FcPatternDestroy(matched);
-  }
-  return path;
-}
-
-std::string RobloxFont(const char* file, int fallback_weight) {
-  const char* content = std::getenv("MOCKTAIL_ASSET_PATH");
-  if (content != nullptr && content[0] != '\0') {
-    const std::string path = std::string(content) + "/fonts/" + file;
-    if (access(path.c_str(), R_OK) == 0) {
-      return path;
-    }
-  }
-  return FindFont("sans-serif", fallback_weight);
-}
 
 bool OpenFonts(Fonts* fonts, float scale) {
   if (fonts->bold != nullptr && fonts->scale == scale) {
@@ -286,11 +248,11 @@ bool OpenFonts(Fonts* fonts, float scale) {
   }
   fonts->Close();
   static const std::string bold_file =
-      RobloxFont("BuilderSans-Bold.otf", FC_WEIGHT_BOLD);
+      HudFontPath("BuilderSans-Bold.otf", "sans-serif", FC_WEIGHT_BOLD);
   if (bold_file.empty()) {
     return false;
   }
-  fonts->bold = TTF_OpenFont(bold_file.c_str(), 15.0F * scale);
+  fonts->bold = OpenTtfFont(bold_file.c_str(), 15.0F * scale);
   if (fonts->bold == nullptr) {
     return false;
   }

@@ -8,6 +8,7 @@
 #include "runtime/helper_environment.h"
 #include "runtime/helper_program.h"
 #include "runtime/roblox_universe.h"
+#include "window/window.h"
 
 #ifndef MOCKTAIL_PROJECT_VERSION
 #define MOCKTAIL_PROJECT_VERSION "unknown"
@@ -61,6 +62,23 @@ NightcapPlugins::NightcapPlugins(const mocktail::runtime::Environment& environme
   options.version = MOCKTAIL_PROJECT_VERSION;
   options.use_bwrap = true;
   options.service = [this](const ServiceCall& call) { return Serve(call); };
+  PanelRenderer::Options drawing;
+  drawing.plugins_dir = dir;
+  drawing.viewport = [] {
+    const mocktail::window::WindowViewportSnapshot view =
+        mocktail::window::GetWindowViewportSnapshot();
+    if (!view.valid()) return PanelViewport{};
+    return PanelViewport{view.pixel_width, view.pixel_height,
+                         static_cast<float>(view.pixel_width) /
+                             static_cast<float>(view.logical_width)};
+  };
+  drawing.glyphs = MakeTtfGlyphs();
+  drawing.log = [](std::string_view line) {
+    std::fprintf(stderr, "[plugins] %.*s\n", static_cast<int>(line.size()),
+                 line.data());
+  };
+  panels_ = std::make_unique<PanelRenderer>(std::move(drawing));
+  options.panels = panels_.get();
   host_ = std::make_unique<PluginHost>(std::move(options));
   host_->Start();
   feed_ = std::make_unique<GamePhaseFeed>(
