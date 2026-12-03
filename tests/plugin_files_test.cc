@@ -56,7 +56,8 @@ TEST_F(PluginFilesTest, WritesReadsListsAndDeletes) {
 
   ASSERT_TRUE(WriteInside(inside_, "a/b/c.txt", "replaced", &error)) << error;
   EXPECT_EQ(ReadInside(inside_, "a/b/c.txt", 1024).contents, "replaced");
-  EXPECT_EQ(UsageOf(inside_), 8u);
+  EXPECT_EQ(UsageOf(inside_).bytes, 8u);
+  EXPECT_EQ(UsageOf(inside_).entries, 3u);
 
   const auto top = ListInside(inside_, "", &error);
   ASSERT_TRUE(top.has_value()) << error;
@@ -70,7 +71,8 @@ TEST_F(PluginFilesTest, WritesReadsListsAndDeletes) {
 
   ASSERT_TRUE(DeleteInside(inside_, "a", &error)) << error;
   EXPECT_FALSE(fs::exists(inside_ / "a"));
-  EXPECT_EQ(UsageOf(inside_), 0u);
+  EXPECT_EQ(UsageOf(inside_).bytes, 0u);
+  EXPECT_EQ(UsageOf(inside_).entries, 0u);
 }
 
 TEST_F(PluginFilesTest, ReadRefusesTooLargeFiles) {
@@ -99,9 +101,10 @@ TEST_F(PluginFilesTest, NeverFollowsALink) {
   EXPECT_TRUE(fs::exists(outside_ / "secret.txt"));
   EXPECT_FALSE(fs::is_symlink(inside_ / "dir-link"));
 
-  // Links don't count towards usage, and their targets aren't walked.
+  // A link is one entry and no bytes; its target is never walked.
   fs::create_directory_symlink(outside_, inside_ / "again");
-  EXPECT_EQ(UsageOf(inside_), 0u);
+  EXPECT_EQ(UsageOf(inside_).bytes, 0u);
+  EXPECT_EQ(UsageOf(inside_).entries, 1u);
 }
 
 TEST_F(PluginFilesTest, RefusesBadPathsBeforeTouchingDisk) {

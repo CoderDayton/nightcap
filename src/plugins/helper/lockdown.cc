@@ -80,6 +80,17 @@ constexpr int kDenied[] = {
 #ifdef __NR_fchmodat2
     __NR_fchmodat2,
 #endif
+#ifdef __NR_utime
+    __NR_utime,
+#endif
+#ifdef __NR_utimes
+    __NR_utimes,
+#endif
+#ifdef __NR_futimesat
+    __NR_futimesat,
+#endif
+    // Creates a queue by name under /dev/mqueue.
+    __NR_mq_open,
     __NR_unlinkat,
     __NR_renameat2,
     __NR_mkdirat,

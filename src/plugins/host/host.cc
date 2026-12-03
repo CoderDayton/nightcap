@@ -50,6 +50,7 @@ constexpr double kNotifyBurst = 3;
 constexpr double kNotifiesPerSecond = 1.0 / 5;
 constexpr int kMaxFetchesInFlight = 4;
 constexpr std::size_t kMaxDataBytes = 1024 * 1024;
+constexpr std::size_t kMaxSubscriptions = 64;
 constexpr std::size_t kMaxFileReadBytes = 4 * 1024 * 1024;
 constexpr std::size_t kMaxPrefsFileBytes = 256 * 1024;
 
@@ -146,6 +147,31 @@ bool ReadModules(const std::filesystem::path& folder,
     return false;
   }
   return true;
+}
+
+// A plugin's text, with terminal controls shown rather than obeyed: the log
+// reaches the user's terminal.
+std::string Printable(std::string_view text) {
+  std::string out;
+  out.reserve(text.size());
+  for (const char c : text) {
+    const auto byte = static_cast<unsigned char>(c);
+    if ((byte < 0x20 && c != '\n' && c != '\t') || byte == 0x7f) {
+      char code[5];
+      std::snprintf(code, sizeof(code), "\\x%02x", byte);
+      out += code;
+    } else {
+      out += c;
+    }
+  }
+  return out;
+}
+
+// value(key, "") aborts on a non-string: exceptions are off.
+std::string TextParam(const nlohmann::json& params, const char* key) {
+  const auto found = params.find(key);
+  return found != params.end() && found->is_string() ? found->get<std::string>()
+                                                     : std::string();
 }
 
 bool IsPlainText(const nlohmann::json& value, std::size_t max_bytes,
@@ -367,11 +393,31 @@ struct PluginHost::State {
   host::WorkQueue fetch_work;
 
   // Only file_work touches these, until it has stopped.
+  // `bytes` is values.dump()'s size, kept from each entry's `"key":value`
+  // size so a set never re-serialises the whole document.
   struct DataDoc {
     nlohmann::json values = nlohmann::json::object();
+    std::map<std::string, std::size_t> entry_bytes;
+    std::size_t bytes = 2;
     bool loaded = false;
     bool dirty = false;
   };
+
+  static std::size_t DumpSize(const nlohmann::json& value) {
+    return value
+        .dump(-1, ' ', false, nlohmann::json::error_handler_t::replace)
+        .size();
+  }
+
+  static std::size_t EntrySize(const std::string& key,
+                               const nlohmann::json& value) {
+    return DumpSize(nlohmann::json(key)) + 1 + DumpSize(value);
+  }
+
+  // A comma goes between entries, so the first entry adds none.
+  static std::size_t CommaFor(std::size_t entries) {
+    return entries > 0 ? 1 : 0;
+  }
   std::map<std::string, DataDoc> data_docs;
 
   int wake_read = -1;
@@ -492,6 +538,11 @@ struct PluginHost::State {
         auto parsed = nlohmann::json::parse(read.contents, nullptr, false);
         if (parsed.is_object()) {
           doc.values = std::move(parsed);
+          for (const auto& [key, value] : doc.values.items()) {
+            const std::size_t size = EntrySize(key, value);
+            doc.bytes += CommaFor(doc.entry_bytes.size()) + size;
+            doc.entry_bytes[key] = size;
+          }
         } else {
           Log(id + ": data/" + id + ".json is unreadable; starting empty and "
               "keeping the old file until the first change");
@@ -560,17 +611,17 @@ struct PluginHost::State {
       const auto found = plugins.find(exited->plugin);
       if (found == plugins.end()) return;
       found->second.state = std::string(ExitState(exited->reason));
-      found->second.detail = exited->detail;
+      found->second.detail = Printable(exited->detail);
       found->second.queue.clear();
       ClearPresenceLocked(found->first, found->second);
       status_dirty = true;
       if (exited->reason != ExitReason::kStopped || !stopping) {
         Log(exited->plugin + " stopped: " + found->second.state +
-            (exited->detail.empty() ? "" : ": " + exited->detail));
+            (exited->detail.empty() ? "" : ": " + found->second.detail));
       }
     } else if (auto* console = std::get_if<Console>(&message)) {
       if (!TakeConsoleLine(console->plugin)) return;
-      std::string text = console->text;
+      std::string text = Printable(console->text);
       for (std::size_t at = text.find('\n'); at != std::string::npos;
            at = text.find('\n', at + 3)) {
         text.replace(at, 1, "\n  ");
@@ -657,7 +708,7 @@ struct PluginHost::State {
     }
     if (method == "events.publish") return PublishFromLocked(request);
     if (method == "events.subscribe") {
-      const std::string event = params.value("event", "");
+      const std::string event = TextParam(params, "event");
       const std::size_t slash = event.find('/');
       if (slash == std::string::npos ||
           !IsValidPluginId(std::string_view(event).substr(0, slash)) ||
@@ -665,6 +716,12 @@ struct PluginHost::State {
         return Fail(request, "events.on: \"" + event +
                                  "\" is not an event; name one as "
                                  "\"<plugin id>/<name>\", such as \"snake/score\"");
+      }
+      if (plugin.subscriptions.size() >= kMaxSubscriptions &&
+          plugin.subscriptions.count(event) == 0) {
+        return Fail(request, "events.on: a plugin listens to at most " +
+                                 std::to_string(kMaxSubscriptions) +
+                                 " events");
       }
       plugin.subscriptions.insert(event);
       return Ok(request);
@@ -771,7 +828,7 @@ struct PluginHost::State {
 
   // Under `mutex`. Delivers `<id>/<name>` to every subscriber.
   Response PublishFromLocked(const Request& request) {
-    const std::string name = request.params.value("name", "");
+    const std::string name = TextParam(request.params, "name");
     if (!IsEventName(name)) {
       return Fail(request, "events.publish: \"" + name +
                                "\" is not an event name; use lowercase "
@@ -873,22 +930,37 @@ struct PluginHost::State {
         return Ok(request, found == doc.values.end() ? nlohmann::json()
                                                      : *found);
       }
+      const auto old = doc.entry_bytes.find(name);
+      // Without this entry: its own size, and a comma if others remain.
+      std::size_t without = doc.bytes;
+      if (old != doc.entry_bytes.end()) {
+        without -= old->second + CommaFor(doc.entry_bytes.size() - 1);
+      }
       if (method == "data.delete") {
-        doc.dirty = doc.values.erase(name) > 0 || doc.dirty;
+        if (old != doc.entry_bytes.end()) {
+          doc.values.erase(name);
+          doc.entry_bytes.erase(old);
+          doc.bytes = without;
+          doc.dirty = true;
+        }
         return Ok(request);
       }
-      nlohmann::json next = doc.values;
-      next[name] = params.value("value", nlohmann::json());
-      if (next.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace)
-              .size() > kMaxDataBytes) {
+      nlohmann::json value = params.value("value", nlohmann::json());
+      const std::size_t size = EntrySize(name, value);
+      const std::size_t others =
+          doc.entry_bytes.size() - (old != doc.entry_bytes.end() ? 1 : 0);
+      const std::size_t next = without + CommaFor(others) + size;
+      if (next > kMaxDataBytes) {
         return Fail(request, "data.set: the data would be over 1 MiB");
       }
-      doc.values = std::move(next);
+      doc.values[name] = std::move(value);
+      doc.entry_bytes[name] = size;
+      doc.bytes = next;
       doc.dirty = true;
       return Ok(request);
     }
 
-    const std::string path = params.value("path", "");
+    const std::string path = TextParam(params, "path");
     if (method == "files.read") {
       const host::FileRead read =
           host::ReadInside(folder, path, kMaxFileReadBytes);
@@ -943,17 +1015,31 @@ struct PluginHost::State {
       return Fail(request, "storage.write: write text or bytes");
     }
     std::uint64_t existing = 0;
+    // A missing folder may hide several missing parents: charge one entry
+    // per path part, which overcounts only near the limit.
+    std::uint64_t added =
+        1 + static_cast<std::uint64_t>(std::count(path.begin(), path.end(), '/'));
     const std::size_t slash = path.rfind('/');
     if (auto siblings = host::ListInside(
             root, slash == std::string::npos ? "" : path.substr(0, slash),
             &error)) {
+      added = 1;
       const std::string leaf =
           slash == std::string::npos ? path : path.substr(slash + 1);
       for (const host::Entry& entry : *siblings) {
-        if (entry.name == leaf && !entry.directory) existing = entry.size;
+        if (entry.name == leaf && !entry.directory) {
+          existing = entry.size;
+          added = 0;
+        }
       }
     }
-    const std::uint64_t used = host::UsageOf(root);
+    const host::Usage usage = host::UsageOf(root);
+    if (usage.entries + added > options.storage_entry_limit) {
+      return Fail(request, "storage.write: storage holds at most " +
+                               std::to_string(options.storage_entry_limit) +
+                               " files and folders per plugin");
+    }
+    const std::uint64_t used = usage.bytes;
     if (used - std::min(used, existing) + contents.size() >
         options.storage_limit_bytes) {
       return Fail(request, "storage.write: storage is limited to " +

@@ -78,6 +78,18 @@ int main(int argc, char** argv) {
                        errno == EPERM);
   Expect("truncate", truncate(missing, 0) < 0 && errno == EPERM);
   Expect("chmod", chmod(missing, 0777) < 0 && errno == EPERM);
+#ifdef SYS_utime
+  Expect("utime", syscall(SYS_utime, missing, nullptr) < 0 && errno == EPERM);
+#endif
+#ifdef SYS_utimes
+  Expect("utimes", syscall(SYS_utimes, missing, nullptr) < 0 && errno == EPERM);
+#endif
+#ifdef SYS_futimesat
+  Expect("futimesat",
+         syscall(SYS_futimesat, AT_FDCWD, missing, nullptr) < 0 && errno == EPERM);
+#endif
+  Expect("mq_open", syscall(SYS_mq_open, "nightcap-probe", O_RDONLY, 0, nullptr) < 0 &&
+                        errno == EPERM);
   // A descriptor the game left open is closed before plugins run.
   Expect("keep an inherited descriptor",
          inherited < 0 || fcntl(inherited, F_GETFD) < 0);

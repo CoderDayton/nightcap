@@ -45,8 +45,14 @@ std::optional<std::vector<Entry>> ListInside(const std::filesystem::path& root,
                                              std::string_view path,
                                              std::string* error);
 
-// Bytes in regular files below `root`, without following links.
-std::uint64_t UsageOf(const std::filesystem::path& root);
+struct Usage {
+  std::uint64_t bytes = 0;
+  std::uint64_t entries = 0;
+};
+
+// Bytes in regular files, and every file, folder and link, below `root`,
+// without following links.
+Usage UsageOf(const std::filesystem::path& root);
 
 }
 

@@ -35,6 +35,7 @@ struct HostOptions {
   std::filesystem::path helper;
   std::filesystem::path storage_dir;
   std::uint64_t storage_limit_bytes = 50ull << 20;
+  std::uint64_t storage_entry_limit = 10000;
   // The account Nightcap started with; 0 or less: signed out.
   std::int64_t account_user_id = 0;
   // The FastFlags this launch applied: name to {value, source}.

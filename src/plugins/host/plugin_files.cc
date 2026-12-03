@@ -143,26 +143,25 @@ bool RemoveTree(int parent, const char* name, std::string* error) {
   return ok;
 }
 
-std::uint64_t UsageBelow(int fd) {
+void AddUsageBelow(int fd, Usage* total) {
   DIR* dir = OpenListing(fd);
-  if (dir == nullptr) return 0;
-  std::uint64_t total = 0;
+  if (dir == nullptr) return;
   while (dirent* entry = readdir(dir)) {
     if (std::strcmp(entry->d_name, ".") == 0 ||
         std::strcmp(entry->d_name, "..") == 0) {
       continue;
     }
+    ++total->entries;
     struct stat info {};
     if (fstatat(fd, entry->d_name, &info, AT_SYMLINK_NOFOLLOW) != 0) continue;
     if (S_ISREG(info.st_mode)) {
-      total += static_cast<std::uint64_t>(info.st_size);
+      total->bytes += static_cast<std::uint64_t>(info.st_size);
     } else if (S_ISDIR(info.st_mode)) {
       Fd child(openat(fd, entry->d_name, kDirFlags));
-      if (child) total += UsageBelow(child.get());
+      if (child) AddUsageBelow(child.get(), total);
     }
   }
   closedir(dir);
-  return total;
 }
 
 }
@@ -340,9 +339,11 @@ std::optional<std::vector<Entry>> ListInside(const std::filesystem::path& root,
   return entries;
 }
 
-std::uint64_t UsageOf(const std::filesystem::path& root) {
+Usage UsageOf(const std::filesystem::path& root) {
   Fd dir(open(root.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC));
-  return dir ? UsageBelow(dir.get()) : 0;
+  Usage usage;
+  if (dir) AddUsageBelow(dir.get(), &usage);
+  return usage;
 }
 
 }

@@ -162,6 +162,42 @@ TEST_F(PluginCapabilitiesTest, DataIsKeptSavedAndCapped) {
   EXPECT_EQ(info.st_mode & 0777, 0600u);
 }
 
+TEST_F(PluginCapabilitiesTest, DataIsCappedAtExactlyOneMebibyte) {
+  // {"seed":1} is 10 bytes; adding "a" costs a comma, "a": and the quoted text.
+  fs::create_directories(dir_ / "data");
+  {
+    std::ofstream seed(dir_ / "data" / "edge.json");
+    seed << R"({"seed":1})";
+  }
+  AddPlugin("edge", std::string(kReport) + R"(
+    import { data } from "nightcap:plugin";
+    const fill = 1048576 - 17;
+    await data.set("a", "x".repeat(fill));
+    console.log("full");
+    await data.set("a", "x".repeat(fill + 1)).catch(report("over"));
+    await data.set("b", 1).catch(report("comma"));
+    await data.delete("seed");
+    await data.set("b", 1);
+    await data.set("c", "").catch(report("after"));
+    console.log("done");
+  )", R"(["data"])");
+  {
+    PluginHost host(Options());
+    host.Start();
+    EXPECT_TRUE(WaitForLine("edge: full")) << Lines();
+    EXPECT_TRUE(WaitForLine("edge: over failed: RequestError: data.set: the data "
+                            "would be over 1 MiB"))
+        << Lines();
+    EXPECT_TRUE(WaitForLine("edge: comma failed: RequestError: data.set"))
+        << Lines();
+    EXPECT_TRUE(WaitForLine("edge: after failed: RequestError: data.set"))
+        << Lines();
+    EXPECT_TRUE(WaitForLine("edge: done")) << Lines();
+    host.Shutdown(milliseconds(300));
+  }
+  EXPECT_EQ(fs::file_size(dir_ / "data" / "edge.json"), 1048576u - 3u);
+}
+
 TEST_F(PluginCapabilitiesTest, DataNeedsItsCapability) {
   AddPlugin("nodata", std::string(kReport) + R"(
     import { data } from "nightcap:plugin";
@@ -234,6 +270,53 @@ TEST_F(PluginCapabilitiesTest, StorageKeepsFilesWithinItsLimit) {
   EXPECT_TRUE(WaitForLine("saver: object TypeError")) << Lines();
   EXPECT_FALSE(fs::exists(root_ / "x"));
   EXPECT_TRUE(fs::exists(root_ / "storage" / "saver" / "blob.bin"));
+}
+
+TEST_F(PluginCapabilitiesTest, StorageCountsFilesAndFolders) {
+  AddPlugin("hoarder", std::string(kReport) + R"(
+    import { storage } from "nightcap:plugin";
+    for (const name of ["a", "b", "c"]) await storage.write(name, "");
+    await storage.write("d", "").catch(report("fourth"));
+    await storage.write("a", "again");
+    console.log("overwrite", await storage.read("a"));
+    await storage.write("x/y", "").catch(report("nested"));
+  )", R"(["storage"])");
+  HostOptions options = Options();
+  options.storage_entry_limit = 3;
+  PluginHost host(std::move(options));
+  host.Start();
+  EXPECT_TRUE(WaitForLine("hoarder: fourth failed: RequestError: storage.write: "
+                          "storage holds at most 3 files and folders per plugin"))
+      << Lines();
+  EXPECT_TRUE(WaitForLine("hoarder: overwrite again")) << Lines();
+  EXPECT_TRUE(WaitForLine("hoarder: nested failed: RequestError: storage.write: "
+                          "storage holds at most 3"))
+      << Lines();
+  EXPECT_FALSE(fs::exists(root_ / "storage" / "hoarder" / "d"));
+}
+
+TEST_F(PluginCapabilitiesTest, APathThatIsNotTextIsRefused) {
+  AddPlugin("odd", std::string(kReport) + R"(
+    import { storage } from "nightcap:plugin";
+    await storage.delete(5).catch(report("number"));
+    console.log("alive");
+  )", R"(["storage"])");
+  PluginHost host(Options());
+  host.Start();
+  EXPECT_TRUE(WaitForLine("odd: number failed: RequestError: storage.delete: "
+                          "\"\" must be a relative path"))
+      << Lines();
+  EXPECT_TRUE(WaitForLine("odd: alive")) << Lines();
+}
+
+TEST_F(PluginCapabilitiesTest, ConsoleLinesCarryNoTerminalControls) {
+  AddPlugin("loud", R"(
+    console.log("a\x1b[2Jb\rc\nd");
+  )", "[]");
+  PluginHost host(Options());
+  host.Start();
+  EXPECT_TRUE(WaitForLine("loud: a\\x1b[2Jb\\x0dc\n  d")) << Lines();
+  EXPECT_EQ(Lines().find('\x1b'), std::string::npos) << Lines();
 }
 
 // Records what the edition is asked to do.
@@ -626,6 +709,27 @@ TEST_F(PluginCapabilitiesTest, PluginsHearEachOthersEvents) {
   EXPECT_TRUE(WaitForLine("deaf: error: PermissionError: events.subscribe needs"))
       << Lines();
   EXPECT_FALSE(WaitForLine("deaf: heard anyway", milliseconds(300)));
+}
+
+TEST_F(PluginCapabilitiesTest, APluginListensToAtMost64Events) {
+  AddPlugin("ears", std::string(kReport) + R"(
+    import { events } from "nightcap:plugin";
+    for (let i = 0; i < 65; ++i) {
+      events.on("mouth/e" + i, () => console.log("heard", i));
+    }
+    events.on("mouth/e0", () => {});
+  )", R"(["events.subscribe"])");
+  AddPlugin("mouth", std::string(kReport) + R"(
+    import { events } from "nightcap:plugin";
+    setTimeout(() => events.publish("e63", 1), 5000);
+  )", R"(["events.publish"])");
+  PluginHost host(Options());
+  host.Start();
+  EXPECT_TRUE(WaitForLine("ears: error: RequestError: events.on: a plugin listens to "
+                          "at most 64 events",
+                          milliseconds(8000)))
+      << Lines();
+  EXPECT_TRUE(WaitForLine("ears: heard 63", milliseconds(8000))) << Lines();
 }
 
 TEST_F(PluginCapabilitiesTest, PreferencesAreCompleteAndFollowChanges) {
