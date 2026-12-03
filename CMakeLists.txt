@@ -422,6 +422,30 @@ target_link_libraries(mocktail_failure_dialog PRIVATE
 )
 mocktail_apply_compile_options(mocktail_failure_dialog)
 
+# QuickJS-ng's release amalgamation. Built without QJS_BUILD_LIBC, so the
+# engine has no file, network, process or environment code at all.
+enable_language(C)
+add_library(qjs STATIC third_party/quickjs-ng/quickjs-amalgam.c)
+set_target_properties(qjs PROPERTIES C_STANDARD 11 C_EXTENSIONS ON)
+target_include_directories(qjs SYSTEM PUBLIC third_party/quickjs-ng)
+target_compile_options(qjs PRIVATE -w)
+find_package(Threads REQUIRED)
+target_link_libraries(qjs PUBLIC Threads::Threads m)
+
+# Shared with Nightcap Mac, so it uses only the standard library and
+# nlohmann_json.
+add_library(mocktail_plugin_core STATIC
+  src/plugins/core/capability.cc
+  src/plugins/core/files.cc
+  src/plugins/core/manifest.cc
+  src/plugins/core/state_store.cc
+  src/plugins/core/wire.cc
+)
+add_library(Mocktail::PluginCore ALIAS mocktail_plugin_core)
+target_include_directories(mocktail_plugin_core PUBLIC include PRIVATE src)
+target_link_libraries(mocktail_plugin_core PUBLIC nlohmann_json::nlohmann_json)
+mocktail_apply_compile_options(mocktail_plugin_core)
+
 add_library(mocktail_settings_model STATIC
   src/ui/cursor_slots.cc
   src/ui/fflag_presets.cc

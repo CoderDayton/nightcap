@@ -153,6 +153,29 @@ foreach(nightcap_test
   gtest_discover_tests(${nightcap_test})
 endforeach()
 
+foreach(plugin_test
+    plugin_capability_test
+    plugin_manifest_test
+    plugin_state_store_test
+    plugin_wire_test)
+  add_executable(${plugin_test} ${plugin_test}.cc)
+  target_link_libraries(${plugin_test} PRIVATE
+    Mocktail::PluginCore
+    GTest::gtest_main
+    Threads::Threads
+  )
+  mocktail_apply_compile_options(${plugin_test})
+  gtest_discover_tests(${plugin_test})
+endforeach()
+
+add_executable(plugin_quickjs_test plugin_quickjs_test.cc)
+target_link_libraries(plugin_quickjs_test PRIVATE qjs GTest::gtest_main)
+mocktail_apply_compile_options(plugin_quickjs_test)
+gtest_discover_tests(plugin_quickjs_test)
+add_test(NAME PluginEngineImportsTest
+  COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/plugin_engine_imports_test.sh
+          ${CMAKE_NM} $<TARGET_FILE:qjs>)
+
 add_executable(native_update_helper_fixture native_update_helper_fixture.cc)
 add_executable(native_progress_helper_fixture native_progress_helper_fixture.cc)
 mocktail_apply_compile_options(native_update_helper_fixture)

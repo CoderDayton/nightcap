@@ -1,0 +1,7 @@
+QuickJS-ng v0.18.0, MIT (see LICENSE).
+
+quickjs-amalgam.c and quickjs.h come unchanged from the release asset
+https://github.com/quickjs-ng/quickjs/releases/download/v0.18.0/quickjs-amalgam.zip
+sha256 6c05066a6b62b483e2ba0f83d7a16688c6958182b214bfd693529434cef84a9e
+
+LICENSE comes from the v0.18.0 tag. Update with scripts/update_quickjs.sh <tag>.
