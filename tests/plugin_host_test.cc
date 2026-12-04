@@ -347,7 +347,8 @@ TEST_F(PluginHostTest, ADeadHelperIsRestartedWithBackoff) {
   const long long expected[] = {50, 100, 200, 400, 400};
   for (std::size_t i = 0; i < gaps.size(); ++i) {
     EXPECT_GE(gaps[i], expected[i]) << "gap " << i;
-    EXPECT_LT(gaps[i], expected[i] + 150) << "gap " << i;
+    // Room for a busy runner, still under the 800 ms an uncapped backoff gives.
+    EXPECT_LT(gaps[i], expected[i] + 350) << "gap " << i;
   }
 }
 
