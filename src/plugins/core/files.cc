@@ -68,7 +68,7 @@ ReadResult ReadRegularFile(const std::filesystem::path& path,
 
 bool WriteFileAtomically(const std::filesystem::path& path,
                          std::string_view contents, mode_t mode,
-                         std::string* error) {
+                         std::string* error, bool durable) {
   std::error_code code;
   std::filesystem::create_directories(path.parent_path(), code);
   if (code) {
@@ -95,7 +95,7 @@ bool WriteFileAtomically(const std::filesystem::path& path,
     }
     offset += static_cast<std::size_t>(size);
   }
-  written = written && fsync(descriptor) == 0;
+  written = written && (!durable || fsync(descriptor) == 0);
   if (!written) *error = Describe(path, "write");
   close(descriptor);
   if (written && rename(temporary.data(), path.c_str()) != 0) {
@@ -106,6 +106,7 @@ bool WriteFileAtomically(const std::filesystem::path& path,
     unlink(temporary.data());
     return false;
   }
+  if (!durable) return true;
   const int directory =
       open(path.parent_path().c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
   const bool synced = directory >= 0 && fsync(directory) == 0;

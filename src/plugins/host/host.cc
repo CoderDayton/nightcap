@@ -490,7 +490,8 @@ struct PluginHost::State {
     }
     std::string error;
     if (!files::WriteFileAtomically(options.plugins_dir / "status.json",
-                                    text + "\n", 0600, &error)) {
+                                    text + "\n", 0600, &error,
+                                    /*durable=*/false)) {
       Log("could not write status.json: " + error);
     }
   }

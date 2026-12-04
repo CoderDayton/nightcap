@@ -23,10 +23,11 @@ struct ReadResult {
 ReadResult ReadRegularFile(const std::filesystem::path& path,
                            std::size_t max_bytes);
 
-// Temp file, fsync, rename, then fsync of the directory.
+// Temp file, fsync, rename, then fsync of the directory. Not `durable`, both
+// fsyncs are skipped, for a file that is rewritten from memory anyway.
 bool WriteFileAtomically(const std::filesystem::path& path,
                          std::string_view contents, mode_t mode,
-                         std::string* error);
+                         std::string* error, bool durable = true);
 
 class ExclusiveLock {
  public:
