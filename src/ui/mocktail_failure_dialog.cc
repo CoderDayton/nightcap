@@ -98,40 +98,10 @@ window.dialog-window.alert {
 }
 )css";
 
-constexpr char kProgressStyle[] = R"css(
-window.mocktail-update-progress {
-  background-color: #202125;
-  color: #f7f7f8;
-}
-
-window.mocktail-update-progress headerbar {
-  background: transparent;
-  border: none;
-  box-shadow: none;
-}
-
-.mocktail-update-progress-content {
-  border-spacing: 34px;
-}
-
-.mocktail-update-progress-label {
-  color: #f7f7f8;
-  font-size: 26px;
-  font-weight: 700;
-}
-
-.mocktail-update-progress-spinner {
-  min-width: 64px;
-  min-height: 64px;
-  -gtk-icon-size: 64px;
-  color: #f7f7f8;
-}
-)css";
-
 struct ProgressState {
   GMainLoop* loop = nullptr;
   GtkWindow* window = nullptr;
-  GtkLabel* label = nullptr;
+  AdwStatusPage* page = nullptr;
   guint source_id = 0;
 };
 
@@ -152,14 +122,6 @@ std::string ValidMessage(std::string_view message) {
 void InstallDialogStyle(GdkDisplay* display) {
   GtkCssProvider* provider = gtk_css_provider_new();
   gtk_css_provider_load_from_string(provider, kDialogStyle);
-  gtk_style_context_add_provider_for_display(
-      display, GTK_STYLE_PROVIDER(provider), GTK_STYLE_PROVIDER_PRIORITY_USER);
-  g_object_unref(provider);
-}
-
-void InstallProgressStyle(GdkDisplay* display) {
-  GtkCssProvider* provider = gtk_css_provider_new();
-  gtk_css_provider_load_from_string(provider, kProgressStyle);
   gtk_style_context_add_provider_for_display(
       display, GTK_STYLE_PROVIDER(provider), GTK_STYLE_PROVIDER_PRIORITY_USER);
   g_object_unref(provider);
@@ -190,11 +152,8 @@ bool InitializeUi(UiStyle style) {
                                      ADW_COLOR_SCHEME_FORCE_DARK);
   adw_style_manager_set_color_scheme(adw_style_manager_get_for_display(display),
                                      ADW_COLOR_SCHEME_FORCE_DARK);
-  if (style == UiStyle::kDialog) {
-    InstallDialogStyle(display);
-  } else {
-    InstallProgressStyle(display);
-  }
+  // The progress window keeps the stock style, as the settings window does.
+  if (style == UiStyle::kDialog) InstallDialogStyle(display);
   return true;
 }
 
@@ -396,39 +355,31 @@ gboolean OnProgressWindowClose(GtkWindow*, gpointer user_data) {
 void PresentProgressWindow(ProgressState* state, std::string_view message) {
   GtkWidget* window_widget = adw_window_new();
   state->window = GTK_WINDOW(g_object_ref_sink(window_widget));
-  gtk_widget_add_css_class(window_widget, "mocktail-update-progress");
   gtk_window_set_title(state->window, "Nightcap");
-  gtk_window_set_default_size(state->window, 470, 640);
+  gtk_window_set_default_size(state->window, 460, 420);
 
   GtkWidget* toolbar_widget = adw_toolbar_view_new();
   auto* toolbar = ADW_TOOLBAR_VIEW(toolbar_widget);
   GtkWidget* header_widget = adw_header_bar_new();
-  adw_header_bar_set_show_title(ADW_HEADER_BAR(header_widget), FALSE);
+  adw_header_bar_set_title_widget(ADW_HEADER_BAR(header_widget),
+                                  adw_window_title_new("Nightcap", ""));
   adw_toolbar_view_add_top_bar(toolbar, header_widget);
 
-  GtkWidget* content = gtk_box_new(GTK_ORIENTATION_VERTICAL, 34);
-  gtk_widget_add_css_class(content, "mocktail-update-progress-content");
-  gtk_widget_set_halign(content, GTK_ALIGN_CENTER);
-  gtk_widget_set_valign(content, GTK_ALIGN_CENTER);
-  gtk_widget_set_hexpand(content, TRUE);
-  gtk_widget_set_vexpand(content, TRUE);
-
+  GtkWidget* page_widget = adw_status_page_new();
+  state->page = ADW_STATUS_PAGE(page_widget);
+  gtk_widget_add_css_class(page_widget, "compact");
+  adw_status_page_set_icon_name(state->page,
+                                mocktail::platform::kApplicationId);
   const std::string valid_message = ValidProgressMessage(message);
-  GtkWidget* label_widget = gtk_label_new(valid_message.c_str());
-  state->label = GTK_LABEL(label_widget);
-  gtk_widget_add_css_class(label_widget, "mocktail-update-progress-label");
-  gtk_label_set_justify(state->label, GTK_JUSTIFY_CENTER);
-  gtk_label_set_wrap(state->label, TRUE);
-  gtk_label_set_max_width_chars(state->label, 32);
-  gtk_box_append(GTK_BOX(content), label_widget);
-
+  adw_status_page_set_title(state->page, valid_message.c_str());
+  adw_status_page_set_description(state->page,
+                                  "Roblox opens when this finishes.");
   GtkWidget* spinner = adw_spinner_new();
-  gtk_widget_add_css_class(spinner, "mocktail-update-progress-spinner");
   gtk_widget_set_halign(spinner, GTK_ALIGN_CENTER);
-  gtk_widget_set_size_request(spinner, 64, 64);
-  gtk_box_append(GTK_BOX(content), spinner);
+  gtk_widget_set_size_request(spinner, 32, 32);
+  adw_status_page_set_child(state->page, spinner);
 
-  adw_toolbar_view_set_content(toolbar, content);
+  adw_toolbar_view_set_content(toolbar, page_widget);
   adw_window_set_content(ADW_WINDOW(window_widget), toolbar_widget);
   g_signal_connect(state->window, "close-request",
                    G_CALLBACK(OnProgressWindowClose), state);
@@ -464,7 +415,7 @@ gboolean OnProgressPacket(gint descriptor, GIOCondition condition,
   if (state->window == nullptr) {
     PresentProgressWindow(state, message);
   } else {
-    gtk_label_set_text(state->label, message.c_str());
+    adw_status_page_set_title(state->page, message.c_str());
   }
   return G_SOURCE_CONTINUE;
 }

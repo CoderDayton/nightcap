@@ -19,6 +19,10 @@ Release notes on GitHub are taken from the matching section here.
   a library Nightcap can't load, if Roblox fails to open one, or if it would lose the audio device menu.
 - Roblox 2.749 keeps the audio device menu; its device list moved within FMOD's object.
 
+### Changed
+
+- The window shown while Nightcap downloads or tests Roblox now matches the settings window.
+
 ## [0.5.7] - 2026-12-02
 
 ### Added
