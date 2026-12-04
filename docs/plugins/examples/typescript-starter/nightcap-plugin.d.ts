@@ -89,7 +89,7 @@ declare module "nightcap:plugin" {
   export interface Activity {
     details?: string;
     state?: string;
-    /** A Discord asset key or an https link. */
+    /** A Discord asset key, or an https link to *.rbxcdn.com. */
     image?: string;
     /** Milliseconds, such as Date.now(). */
     startedAt?: number;

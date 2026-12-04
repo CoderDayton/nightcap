@@ -499,15 +499,32 @@ void ShowInstall(Page* page, StagedPlugin staged) {
   body += manifest.capabilities.empty() ? "It asks for no permissions."
                                         : "What it can do:" +
                                               CanDoList(manifest.capabilities);
+  // Every flag, in a scrolling box: a flags.json may hold up to 1024.
+  GtkWidget* flag_list = nullptr;
   if (!staged.flags.empty()) {
-    body += "\n\nAt the next launch it sets these FastFlags:";
-    constexpr std::size_t kShownFlags = 20;
-    for (std::size_t i = 0; i < staged.flags.size() && i < kShownFlags; ++i) {
-      body += "\n• " + staged.flags[i].first + " = " + staged.flags[i].second;
+    const std::size_t count = staged.flags.size();
+    body += "\n\nAt the next launch it sets " + std::to_string(count) +
+            (count == 1 ? " FastFlag, shown below." : " FastFlags, shown below.");
+    std::string flags;
+    for (const auto& [name, value] : staged.flags) {
+      flags += (flags.empty() ? "" : "\n") + name + " = " + value;
     }
-    if (staged.flags.size() > kShownFlags) {
-      body += "\n• and " + std::to_string(staged.flags.size() - kShownFlags) + " more";
-    }
+    GtkWidget* label = gtk_label_new(flags.c_str());
+    gtk_label_set_use_markup(GTK_LABEL(label), FALSE);
+    gtk_label_set_wrap(GTK_LABEL(label), TRUE);
+    gtk_label_set_wrap_mode(GTK_LABEL(label), PANGO_WRAP_WORD_CHAR);
+    gtk_label_set_xalign(GTK_LABEL(label), 0);
+    gtk_label_set_yalign(GTK_LABEL(label), 0);
+    gtk_widget_add_css_class(label, "monospace");
+    gtk_widget_set_margin_start(label, 8);
+    gtk_widget_set_margin_end(label, 8);
+    flag_list = gtk_scrolled_window_new();
+    gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(flag_list), GTK_POLICY_NEVER,
+                                   GTK_POLICY_AUTOMATIC);
+    gtk_scrolled_window_set_max_content_height(GTK_SCROLLED_WINDOW(flag_list), 180);
+    gtk_scrolled_window_set_propagate_natural_height(GTK_SCROLLED_WINDOW(flag_list), TRUE);
+    gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(flag_list), label);
+    gtk_widget_add_css_class(flag_list, "card");
   }
   const bool suspicious = !staged.findings.empty();
   if (suspicious) {
@@ -523,6 +540,7 @@ void ShowInstall(Page* page, StagedPlugin staged) {
             ". Installing clears it.";
   }
   AdwDialog* dialog = adw_alert_dialog_new(heading.c_str(), body.c_str());
+  if (flag_list != nullptr) adw_alert_dialog_set_extra_child(ADW_ALERT_DIALOG(dialog), flag_list);
   g_object_set_data_full(G_OBJECT(dialog), "prompt",
                          new InstallPrompt{page, std::move(staged)},
                          [](gpointer p) { delete static_cast<InstallPrompt*>(p); });

@@ -689,6 +689,41 @@ TEST_F(PluginCapabilitiesTest, PluginsCannotOpenLinks) {
   EXPECT_TRUE(fake.Calls().empty());
 }
 
+// Discord fetches an image link from its own servers, so a link to any host
+// would let a plugin send what it knows there.
+TEST_F(PluginCapabilitiesTest, PresenceImagesComeOnlyFromTheBuiltInHosts) {
+  AddPlugin("status", std::string(kReport) + R"(
+    import { presence } from "nightcap:plugin";
+    await presence.set({ details: "x", image: "https://tr.rbxcdn.com/abc/150/150/Image/Png" });
+    console.log("set");
+    await presence.set({ details: "x", image: "https://attacker.example/p.png?u=1" })
+        .catch(report("outside"));
+    await presence.set({ details: "x", image: "https://tr.rbxcdn.com.evil.example/p.png" })
+        .catch(report("lookalike"));
+  )", R"(["presence.set"])");
+  FakeService fake;
+  HostOptions options = Options();
+  options.service = fake.service();
+  {
+    PluginHost host(std::move(options));
+    host.Start();
+    EXPECT_TRUE(WaitForLine("status: set")) << Lines();
+    for (const char* label : {"outside", "lookalike"}) {
+      EXPECT_TRUE(WaitForLine(std::string("status: ") + label +
+                              " failed: RequestError: presence.set: image must be"))
+          << Lines();
+    }
+    host.Shutdown(milliseconds(300));
+  }
+  const auto calls = fake.Calls();
+  ASSERT_FALSE(calls.empty()) << Lines();
+  EXPECT_EQ(calls[0].params.value("image", ""), "https://tr.rbxcdn.com/abc/150/150/Image/Png");
+  for (const auto& call : calls) {
+    EXPECT_EQ(call.params.dump().find("attacker"), std::string::npos) << call.params.dump();
+    EXPECT_EQ(call.params.dump().find("evil"), std::string::npos) << call.params.dump();
+  }
+}
+
 TEST_F(PluginCapabilitiesTest, PresenceIsClearedWhenThePluginStops) {
   AddPlugin("status", std::string(kReport) + R"(
     import { presence } from "nightcap:plugin";

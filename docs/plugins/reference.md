@@ -198,7 +198,7 @@ await presence.clear();
 | Key | What it is |
 | --- | --- |
 | `details`, `state` | Two lines of text, up to 128 characters each. Give at least one. |
-| `image` | A Discord asset key or an `https` link. |
+| `image` | A Discord asset key, or an `https` link to `*.rbxcdn.com`, such as a URL from `roblox.thumbnails`. Discord fetches links itself, so other hosts are refused. |
 | `startedAt` | A time in milliseconds, such as `Date.now()`. Discord counts up from it. |
 
 ### data

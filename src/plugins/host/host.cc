@@ -171,7 +171,9 @@ bool IsEventName(std::string_view name) {
   return true;
 }
 
-bool IsHttpsUrl(const std::string& url) {
+// Discord fetches presence images from its own servers, so a link elsewhere
+// would carry what a plugin knows to a server of its choosing.
+bool IsAllowedImageUrl(const std::string& url) {
   if (url.size() > 2048) return false;
   CURLU* parsed = curl_url();
   bool ok = curl_url_set(parsed, CURLUPART_URL, url.c_str(), 0) == CURLUE_OK;
@@ -180,7 +182,7 @@ bool IsHttpsUrl(const std::string& url) {
   char* user = nullptr;
   ok = ok && curl_url_get(parsed, CURLUPART_SCHEME, &scheme, 0) == CURLUE_OK &&
        std::string_view(scheme) == "https" &&
-       curl_url_get(parsed, CURLUPART_HOST, &host, 0) == CURLUE_OK &&
+       curl_url_get(parsed, CURLUPART_HOST, &host, 0) == CURLUE_OK && IsAllowedHost(host) &&
        curl_url_get(parsed, CURLUPART_USER, &user, 0) != CURLUE_OK;
   curl_free(scheme);
   curl_free(host);
@@ -232,8 +234,9 @@ std::optional<nlohmann::json> NormaliseServiceParams(
         }
       }
       if (!key && !(image.is_string() && image.get_ref<const std::string&>().size() <= 256 &&
-                    IsHttpsUrl(image.get<std::string>()))) {
-        *error = "presence.set: image must be a Discord asset key or an https link";
+                    IsAllowedImageUrl(image.get<std::string>()))) {
+        *error = "presence.set: image must be a Discord asset key or an https link to "
+                 "*.rbxcdn.com";
         return std::nullopt;
       }
       out["image"] = image;
