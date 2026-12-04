@@ -64,6 +64,19 @@ std::string Refusal(const json& params) {
   return error;
 }
 
+HudPanel ParseInteractive(const json& params) {
+  std::string error;
+  auto panel = ParseInteractivePanel(params, &error);
+  EXPECT_TRUE(panel.has_value()) << error;
+  return panel.value_or(HudPanel{});
+}
+
+std::string InteractiveRefusal(const json& body) {
+  std::string error;
+  EXPECT_FALSE(ParseInteractivePanel({{"body", body}}, &error).has_value()) << body.dump();
+  return error;
+}
+
 // A plain look: no title bar, opaque black box, no padding or rounding.
 json Plain(json body, json style = json::object()) {
   json base = {{"background", "#000000"}, {"padding", 0}, {"radius", 0}};
@@ -246,6 +259,273 @@ TEST(PluginPanelTest, ScaleOpacityAndClipping) {
       nullptr);
   EXPECT_TRUE(wide.clipped);
   EXPECT_EQ(wide.image.width, kHudMaxWidth * 2);
+}
+
+const Hit* FindHit(const Rendered& out, const std::string& id, const std::string& item = "") {
+  for (const Hit& hit : out.hits) {
+    if (hit.id == id && hit.item == item) return &hit;
+  }
+  return nullptr;
+}
+
+bool Inside(const Rect& inner, const Rect& outer) {
+  return inner.x >= outer.x && inner.y >= outer.y &&
+         inner.x + inner.width <= outer.x + outer.width &&
+         inner.y + inner.height <= outer.y + outer.height;
+}
+
+json Controls() {
+  return {{"style", {{"background", "#000000"}}},
+          {"body", {{"type", "column"}, {"children", json::array({
+              {{"type", "button"}, {"id", "go"}, {"label", "Go"}},
+              {{"type", "toggle"}, {"id", "hud"}, {"label", "HUD"}, {"value", true}},
+              {{"type", "slider"}, {"id", "vol"}, {"label", "Vol"}, {"min", 0}, {"max", 10},
+               {"value", 10}},
+              {{"type", "choice"}, {"id", "mode"}, {"value", "a"},
+               {"options", json::array({{{"value", "a"}, {"label", "Alpha"}},
+                                        {{"value", "b"}, {"label", "Beta"}}})}},
+              {{"type", "input"}, {"id", "name"}, {"label", "Name"}, {"value", "abc"}},
+              {{"type", "list"}, {"id", "servers"}, {"selectable", true}, {"value", "s2"},
+               {"items", json::array({{{"id", "s1"}, {"text", "One"}},
+                                      {{"id", "s2"}, {"text", "Two"}, {"detail", "2"}}})}}})}}}};
+}
+
+TEST(PluginPanelTest, InteractiveNodesSayWhereTheyAre) {
+  BlockGlyphs glyphs;
+  const Rendered out = RenderHudPanel(ParseInteractive(Controls()), "Tools", 1, glyphs, nullptr);
+  const Rect whole{0, 0, out.image.width, out.image.height};
+  int last_bottom = 0;
+  for (const auto& [id, item] : std::vector<std::pair<std::string, std::string>>{
+           {"go", ""}, {"hud", ""}, {"vol", ""}, {"mode", ""}, {"name", ""},
+           {"servers", "s1"}, {"servers", "s2"}}) {
+    const Hit* hit = FindHit(out, id, item);
+    ASSERT_NE(hit, nullptr) << id << " " << item;
+    EXPECT_GT(hit->rect.width, 0) << id;
+    EXPECT_GT(hit->rect.height, 0) << id;
+    EXPECT_TRUE(Inside(hit->rect, whole)) << id;
+    EXPECT_TRUE(Inside(hit->control, hit->rect)) << id;
+    EXPECT_GE(hit->rect.y, last_bottom) << id << " overlaps the node above";
+    last_bottom = hit->rect.y + hit->rect.height;
+  }
+  EXPECT_EQ(FindHit(out, "go")->kind, Kind::kButton);
+  EXPECT_EQ(FindHit(out, "servers", "s2")->kind, Kind::kList);
+  // HUD panels have nothing to hit.
+  EXPECT_TRUE(RenderHudPanel(Parse(Plain({{"type", "text"}, {"text", "x"}})), "", 1, glyphs,
+                             nullptr)
+                  .hits.empty());
+}
+
+TEST(PluginPanelTest, ControlsShowTheirValues) {
+  BlockGlyphs glyphs;
+  json params = Controls();
+  const Rendered on = RenderHudPanel(ParseInteractive(params), "", 1, glyphs, nullptr);
+  params["body"]["children"][1]["value"] = false;
+  params["body"]["children"][2]["value"] = 0;
+  params["body"]["children"][5]["value"] = "s1";
+  const Rendered off = RenderHudPanel(ParseInteractive(params), "", 1, glyphs, nullptr);
+
+  // The switch's track is the accent when on.
+  const Rect toggle = FindHit(on, "hud")->control;
+  const Color on_track = At(on.image, toggle.x + 2, toggle.y + toggle.height / 2);
+  const Color off_track = At(off.image, toggle.x + 2, toggle.y + toggle.height / 2);
+  EXPECT_NE(on_track, off_track);
+  // A full slider is filled to its end; an empty one isn't.
+  const Rect track = FindHit(on, "vol")->control;
+  const Color full = At(on.image, track.x + track.width - track.width / 4,
+                        track.y + track.height / 2);
+  const Color empty = At(off.image, track.x + track.width - track.width / 4,
+                         track.y + track.height / 2);
+  EXPECT_NE(full, empty);
+  // The selected list item is highlighted.
+  const Rect second = FindHit(on, "servers", "s2")->rect;
+  EXPECT_NE(At(on.image, second.x + 1, second.y + 1), At(off.image, second.x + 1, second.y + 1));
+}
+
+TEST(PluginPanelTest, HoverPressAndFocusShow) {
+  BlockGlyphs glyphs;
+  const HudPanel panel = ParseInteractive(Controls());
+  const Rendered plain = RenderHudPanel(panel, "", 1, glyphs, nullptr);
+  const Rect button = FindHit(plain, "go")->rect;
+  // Inside the padding, left of the label: the button's own fill.
+  const auto fill = [&](const Rendered& out) {
+    return At(out.image, button.x + 5, button.y + button.height / 2);
+  };
+  const Color rest = fill(plain);
+
+  Interaction hover;
+  hover.hovered = "go";
+  Interaction press;
+  press.hovered = "go";
+  press.pressed = "go";
+  Interaction focus;
+  focus.focused = "go";
+  const Color hovered = fill(RenderHudPanel(panel, "", 1, glyphs, nullptr, &hover));
+  const Color pressed = fill(RenderHudPanel(panel, "", 1, glyphs, nullptr, &press));
+  EXPECT_NE(hovered, rest);
+  EXPECT_NE(pressed, hovered);
+  const Rendered focused = RenderHudPanel(panel, "", 1, glyphs, nullptr, &focus);
+  EXPECT_NE(At(focused.image, button.x, button.y + button.height / 2),
+            At(plain.image, button.x, button.y + button.height / 2));
+}
+
+TEST(PluginPanelTest, TheFocusedInputShowsItsCaret) {
+  BlockGlyphs glyphs;
+  const HudPanel panel = ParseInteractive(Controls());
+  Interaction at_end;
+  at_end.focused = "name";
+  at_end.caret = 3;
+  Interaction at_start = at_end;
+  at_start.caret = 0;
+  const Rendered end = RenderHudPanel(panel, "", 1, glyphs, nullptr, &at_end);
+  const Rendered start = RenderHudPanel(panel, "", 1, glyphs, nullptr, &at_start);
+  const Rect box = FindHit(end, "name")->control;
+  // "abc" is 18 wide in block glyphs; the caret sits after it, or before it.
+  int differs = 0;
+  for (int x = box.x; x < box.x + box.width; ++x) {
+    if (At(end.image, x, box.y + box.height / 2) != At(start.image, x, box.y + box.height / 2)) {
+      ++differs;
+    }
+  }
+  EXPECT_GT(differs, 0);
+}
+
+TEST(PluginPanelTest, InteractivePanelsGetTheLargerCap) {
+  BlockGlyphs glyphs;
+  const json wide = {{"type", "text"}, {"text", std::string(80, 'w')}};
+  const Rendered out = RenderHudPanel(ParseInteractive({{"body", wide}}), "", 1, glyphs, nullptr);
+  EXPECT_FALSE(out.clipped);
+  EXPECT_GT(out.image.width, kHudMaxWidth);
+  const json wider = {{"type", "text"}, {"text", std::string(200, 'w')}};
+  const Rendered capped =
+      RenderHudPanel(ParseInteractive({{"body", wider}}), "", 1, glyphs, nullptr);
+  EXPECT_TRUE(capped.clipped);
+  EXPECT_EQ(capped.image.width, kInteractiveMaxWidth);
+}
+
+TEST(PluginPanelTest, ReadsEveryInteractiveNode) {
+  const HudPanel panel = ParseInteractive({
+      {"opacity", 0.9}, {"style", {{"background", "#101010"}}},
+      {"body", {{"type", "column"}, {"children", json::array({
+          {{"type", "text"}, {"text", "Tools"}},
+          {{"type", "button"}, {"id", "go"}, {"label", "Rejoin"}, {"variant", "danger"}},
+          {{"type", "toggle"}, {"id", "hud"}, {"label", "Show HUD"}, {"value", true}},
+          {{"type", "slider"}, {"id", "vol"}, {"label", "Volume"}, {"min", 0}, {"max", 10},
+           {"step", 0.5}, {"value", 2.5}},
+          {{"type", "choice"}, {"id", "mode"}, {"label", "Mode"}, {"value", "b"},
+           {"options", json::array({{{"value", "a"}, {"label", "Alpha"}},
+                                    {{"value", "b"}, {"label", "Beta"}}})}},
+          {{"type", "input"}, {"id", "name"}, {"label", "Name"}, {"value", "hé"},
+           {"maxLength", 2}},
+          {{"type", "list"}, {"id", "servers"}, {"selectable", true}, {"value", "s2"},
+           {"items", json::array({{{"id", "s1"}, {"text", "Frankfurt"}, {"detail", "40 ms"}},
+                                  {{"id", "s2"}, {"text", "London"}}})}}})}}}});
+  EXPECT_TRUE(panel.interactive);
+  EXPECT_DOUBLE_EQ(panel.opacity, 0.9);
+  const auto& nodes = panel.root.children;
+  EXPECT_EQ(nodes[1].kind, Kind::kButton);
+  EXPECT_EQ(nodes[1].id, "go");
+  EXPECT_EQ(nodes[1].label, "Rejoin");
+  EXPECT_EQ(nodes[1].variant, Variant::kDanger);
+  EXPECT_EQ(nodes[2].kind, Kind::kToggle);
+  EXPECT_TRUE(nodes[2].on);
+  EXPECT_EQ(nodes[3].kind, Kind::kSlider);
+  EXPECT_DOUBLE_EQ(nodes[3].minimum, 0);
+  EXPECT_DOUBLE_EQ(nodes[3].maximum, 10);
+  EXPECT_DOUBLE_EQ(nodes[3].step, 0.5);
+  EXPECT_DOUBLE_EQ(nodes[3].number, 2.5);
+  EXPECT_EQ(nodes[4].kind, Kind::kChoice);
+  ASSERT_EQ(nodes[4].options.size(), 2U);
+  EXPECT_EQ(nodes[4].options[1].label, "Beta");
+  EXPECT_EQ(nodes[4].text, "b");
+  EXPECT_EQ(nodes[5].kind, Kind::kInput);
+  EXPECT_EQ(nodes[5].text, "hé");
+  EXPECT_EQ(nodes[5].max_length, 2);
+  EXPECT_EQ(nodes[6].kind, Kind::kList);
+  EXPECT_TRUE(nodes[6].selectable);
+  ASSERT_EQ(nodes[6].items.size(), 2U);
+  EXPECT_EQ(nodes[6].items[0].detail, "40 ms");
+  EXPECT_EQ(nodes[6].text, "s2");
+
+  const HudPanel defaults = ParseInteractive({{"body", {{"type", "column"}, {"children", json::array({
+      {{"type", "button"}, {"id", "b"}, {"label", "Go"}},
+      {{"type", "slider"}, {"id", "s"}, {"min", -1}, {"max", 1}, {"value", 0}},
+      {{"type", "input"}, {"id", "i"}}})}}}});
+  EXPECT_EQ(defaults.root.children[0].variant, Variant::kNormal);
+  EXPECT_DOUBLE_EQ(defaults.root.children[1].step, 0);
+  EXPECT_EQ(defaults.root.children[2].text, "");
+  EXPECT_EQ(defaults.root.children[2].max_length, kMaxInputLength);
+}
+
+TEST(PluginPanelTest, RefusesBadInteractiveNodes) {
+  const auto refused = [](const json& body, const std::string& mentions) {
+    const std::string error = InteractiveRefusal(body);
+    EXPECT_NE(error.find(mentions), std::string::npos) << "error: " << error;
+  };
+  refused({{"type", "button"}, {"label", "Go"}}, "needs an id");
+  refused({{"type", "button"}, {"id", "b"}}, "\"label\"");
+  refused({{"type", "button"}, {"id", "b"}, {"label", "Go"}, {"variant", "red"}},
+          "variant");
+  refused({{"type", "button"}, {"id", "b"}, {"label", "Go"}, {"style", "primary"}},
+          "style must be an object");
+  refused({{"type", "toggle"}, {"id", "t"}, {"value", "yes"}}, "true or false");
+  refused({{"type", "slider"}, {"id", "s"}, {"min", 1}, {"max", 1}, {"value", 1}},
+          "min below max");
+  refused({{"type", "slider"}, {"id", "s"}, {"max", 1}, {"value", 1}}, "min");
+  refused({{"type", "slider"}, {"id", "s"}, {"min", 0}, {"max", 1}, {"value", 2}},
+          "from min to max");
+  refused({{"type", "slider"}, {"id", "s"}, {"min", 0}, {"max", 1}, {"step", 0},
+           {"value", 0}},
+          "step");
+  refused({{"type", "slider"}, {"id", "s"}, {"min", 0}, {"max", 1e9}, {"step", 1},
+           {"value", 0}},
+          "10000 steps");
+  refused({{"type", "choice"}, {"id", "c"}, {"value", "z"},
+           {"options", json::array({{{"value", "a"}, {"label", "A"}}})}},
+          "one of its options");
+  refused({{"type", "choice"}, {"id", "c"}, {"value", "a"}, {"options", json::array()}},
+          "1 to 32 options");
+  refused({{"type", "choice"}, {"id", "c"}, {"value", "a"},
+           {"options", json::array({{{"value", "a"}, {"label", "A"}},
+                                    {{"value", "a"}, {"label", "B"}}})}},
+          "twice");
+  refused({{"type", "input"}, {"id", "i"}, {"maxLength", 300}}, "maxLength");
+  refused({{"type", "input"}, {"id", "i"}, {"maxLength", 2}, {"value", "abc"}},
+          "longer than its maxLength");
+  refused({{"type", "input"}, {"id", "i"}, {"password", true}}, "\"password\"");
+  json many = json::array();
+  for (std::size_t i = 0; i <= kMaxListItems; ++i) {
+    many.push_back({{"id", "i" + std::to_string(i)}, {"text", "x"}});
+  }
+  refused({{"type", "list"}, {"id", "l"}, {"items", many}}, "64 items");
+  refused({{"type", "list"}, {"id", "l"},
+           {"items", json::array({{{"id", "a"}, {"text", "x"}}, {{"id", "a"}, {"text", "y"}}})}},
+          "twice");
+  refused({{"type", "list"}, {"id", "l"}, {"value", "a"},
+           {"items", json::array({{{"id", "a"}, {"text", "x"}}})}},
+          "selectable");
+  refused({{"type", "list"}, {"id", "l"}, {"selectable", true}, {"value", "z"},
+           {"items", json::array({{{"id", "a"}, {"text", "x"}}})}},
+          "one of its items");
+
+  std::string error;
+  const json text = {{"type", "text"}, {"text", "x"}};
+  for (const char* key : {"anchor", "x", "y", "titleBar"}) {
+    EXPECT_FALSE(ParseInteractivePanel({{key, 1}, {"body", text}}, &error).has_value());
+    EXPECT_NE(error.find(std::string("\"") + key + "\""), std::string::npos) << error;
+  }
+}
+
+TEST(PluginPanelTest, InteractiveUpdatesKeepTheInteractiveRules) {
+  HudPanel panel = ParseInteractive({{"body", {{"type", "column"}, {"children", json::array({
+      {{"type", "slider"}, {"id", "vol"}, {"min", 0}, {"max", 10}, {"value", 1}}})}}}});
+  std::string error;
+  ASSERT_TRUE(UpdateHudPanel(&panel, {{"nodes", {{"vol", {{"value", 7}}}}}}, &error)) << error;
+  EXPECT_TRUE(panel.interactive);
+  EXPECT_DOUBLE_EQ(panel.root.children[0].number, 7);
+  EXPECT_FALSE(UpdateHudPanel(&panel, {{"nodes", {{"vol", {{"value", 11}}}}}}, &error));
+  EXPECT_DOUBLE_EQ(panel.root.children[0].number, 7);
+  EXPECT_FALSE(UpdateHudPanel(&panel, {{"anchor", "center"}}, &error));
+  EXPECT_NE(error.find("\"anchor\""), std::string::npos) << error;
 }
 
 TEST(PluginPanelTest, UpdatesPatchByIdMoveOrReplace) {

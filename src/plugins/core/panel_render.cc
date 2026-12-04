@@ -1,5 +1,7 @@
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
+#include <map>
 #include <unordered_map>
 
 #include "plugins/panel.h"
@@ -21,6 +23,43 @@ constexpr int kLabelGap = 4;
 constexpr int kProgressWidth = 120;
 constexpr int kProgressHeight = 6;
 constexpr Font kTitleFont{Family::kDefault, Weight::kBold, 11};
+constexpr Color kControl{255, 255, 255, 36};
+constexpr Color kDanger{0xff, 0x5a, 0x5f, 255};
+constexpr Color kHover{255, 255, 255, 28};
+constexpr Color kPress{0, 0, 0, 72};
+constexpr Color kField{0, 0, 0, 96};
+constexpr Color kSelected{0x3f, 0xd4, 0x7d, 72};
+constexpr int kControlPadX = 12;
+constexpr int kControlPadY = 6;
+constexpr int kControlRadius = 6;
+constexpr int kSwitchWidth = 36;
+constexpr int kSwitchHeight = 20;
+constexpr int kSwitchInset = 3;
+constexpr int kKnob = 14;
+constexpr int kSliderTrack = 6;
+constexpr int kInputMinWidth = 160;
+constexpr int kRowPad = 4;
+constexpr int kArrowGap = 8;
+constexpr int kFocusRing = 2;
+
+// Up to two decimals, without trailing zeros.
+std::string FormatNumber(double value) {
+  char buffer[32];
+  std::snprintf(buffer, sizeof buffer, "%.2f", value);
+  std::string text = buffer;
+  while (text.back() == '0') text.pop_back();
+  if (text.back() == '.') text.pop_back();
+  return text == "-0" ? "0" : text;
+}
+
+// Bytes in the first `characters` UTF-8 characters.
+std::size_t PrefixBytes(const std::string& text, int characters) {
+  std::size_t i = 0;
+  for (int seen = 0; i < text.size(); ++i) {
+    if ((static_cast<unsigned char>(text[i]) & 0xc0) != 0x80 && seen++ == characters) break;
+  }
+  return i;
+}
 
 // Coverage of a rounded box at a pixel centre, antialiased over one pixel.
 float Cover(float px, float py, float x0, float y0, float x1, float y1, float r) {
@@ -129,8 +168,8 @@ struct Size {
 };
 
 bool Stretches(Kind kind) {
-  return kind == Kind::kColumn || kind == Kind::kRow || kind == Kind::kValue ||
-         kind == Kind::kProgress || kind == Kind::kDivider;
+  return kind != Kind::kText && kind != Kind::kGrid && kind != Kind::kImage &&
+         kind != Kind::kButton;
 }
 
 int Offset(Align align, int room) {
@@ -141,8 +180,10 @@ int Offset(Align align, int room) {
 class Painter {
  public:
   Painter(GlyphSource& glyphs, ImageSource* images, float scale,
-          std::vector<std::string>* notes)
-      : glyphs_(glyphs), images_(images), scale_(scale), notes_(notes) {}
+          std::vector<std::string>* notes, const Interaction* interaction = nullptr,
+          std::vector<Hit>* hits = nullptr)
+      : glyphs_(glyphs), images_(images), scale_(scale), notes_(notes),
+        interaction_(interaction), hits_(hits) {}
 
   int Px(double logical) const { return static_cast<int>(std::lround(logical * scale_)); }
 
@@ -163,6 +204,58 @@ class Painter {
       found->second = {};
     }
     return found->second;
+  }
+
+  // Text made while drawing, cached by content: a pointer key could be reused.
+  const AlphaMask& Label(const std::string& text, const Font& font) {
+    const std::string key = text + '\x1f' + std::to_string(static_cast<int>(font.family)) +
+                            '/' + std::to_string(static_cast<int>(font.weight)) + '/' +
+                            std::to_string(font.size);
+    auto [found, fresh] = labels_.try_emplace(key);
+    if (fresh && !text.empty() && !glyphs_.Render(text, font, scale_, &found->second)) {
+      found->second = {};
+    }
+    return found->second;
+  }
+
+  static std::string ChoiceText(const Node& node) {
+    for (const ChoiceOption& option : node.options) {
+      if (option.value == node.text) return option.label;
+    }
+    return node.text;
+  }
+
+  int ChoiceBoxWidth(const Node& node, const Font& font) {
+    int widest = 0;
+    for (const ChoiceOption& option : node.options) {
+      widest = std::max(widest, Label(option.label, font).width);
+    }
+    return widest + 2 * (Label("<", font).width + Px(kArrowGap) + Px(kControlPadX));
+  }
+
+  int LabelRoom(const Node& node, const Font& font) {
+    const int label = Text(node.label, font).width;
+    return label > 0 ? label + Px(kValueSpacing) : 0;
+  }
+
+  bool Hovered(const Node& node) const {
+    return interaction_ != nullptr && interaction_->hovered == node.id;
+  }
+  bool Pressed(const Node& node) const {
+    return interaction_ != nullptr && interaction_->pressed == node.id;
+  }
+  bool Focused(const Node& node) const {
+    return interaction_ != nullptr && interaction_->focused == node.id;
+  }
+
+  void States(Canvas& canvas, const Node& node, int x0, int y0, int x1, int y1, float radius) {
+    if (Hovered(node)) canvas.Box(x0, y0, x1, y1, radius, kHover);
+    if (Pressed(node)) canvas.Box(x0, y0, x1, y1, radius, kPress);
+    if (Focused(node)) canvas.Ring(x0, y0, x1, y1, radius, Px(kFocusRing), kAccent);
+  }
+
+  void Record(const Node& node, std::string item, Rect rect, Rect control) {
+    if (hits_ != nullptr) hits_->push_back({node.id, std::move(item), node.kind, rect, control});
   }
 
   Size Measure(const Node& node, const Inherited& up) {
@@ -206,6 +299,36 @@ class Painter {
       case Kind::kImage: {
         const Image& image = Picture(node);
         return {Px(image.width), Px(image.height)};
+      }
+      case Kind::kButton:
+        return {Text(node.label, own.font).width + 2 * Px(kControlPadX),
+                line + 2 * Px(kControlPadY)};
+      case Kind::kToggle:
+        return {LabelRoom(node, own.font) + Px(kSwitchWidth), std::max(line, Px(kSwitchHeight))};
+      case Kind::kSlider: {
+        const int value = Label(FormatNumber(node.number), own.font).width;
+        return {std::max(Px(kProgressWidth), LabelRoom(node, own.font) + value),
+                line + Px(kLabelGap) + Px(kKnob)};
+      }
+      case Kind::kChoice:
+        return {LabelRoom(node, own.font) + ChoiceBoxWidth(node, own.font),
+                line + 2 * Px(kControlPadY)};
+      case Kind::kInput: {
+        const int label = Text(node.label, own.font).width;
+        const int field =
+            std::max(Px(kInputMinWidth), Text(node.text, own.font).width + 2 * Px(kControlPadX));
+        return {std::max(label, field),
+                (label > 0 ? line + Px(kLabelGap) : 0) + line + 2 * Px(kControlPadY)};
+      }
+      case Kind::kList: {
+        int widest = 0;
+        for (const ListItem& item : node.items) {
+          const int detail = Label(item.detail, own.font).width;
+          widest = std::max(widest, Label(item.text, own.font).width +
+                                        (detail > 0 ? Px(kValueSpacing) + detail : 0));
+        }
+        return {widest + 2 * Px(kControlPadX),
+                static_cast<int>(node.items.size()) * (line + 2 * Px(kRowPad))};
       }
     }
     return {};
@@ -310,6 +433,140 @@ class Painter {
         if (image.width > 0) canvas.Picture(image, x, y, width, height);
         return;
       }
+      case Kind::kButton: {
+        const float radius = Px(node.style.radius.value_or(kControlRadius));
+        const Color fill = node.style.background.value_or(
+            node.variant == Variant::kPrimary  ? kAccent
+            : node.variant == Variant::kDanger ? kDanger
+                                               : kControl);
+        canvas.Box(x, y, x + width, y + height, radius, fill);
+        const AlphaMask& label = Text(node.label, own.font);
+        canvas.Mask(label, x + Offset(Align::kCenter, width - label.width),
+                    y + Offset(Align::kCenter, height - label.height), own.color);
+        States(canvas, node, x, y, x + width, y + height, radius);
+        Record(node, "", {x, y, width, height}, {x, y, width, height});
+        return;
+      }
+      case Kind::kToggle: {
+        const AlphaMask& label = Text(node.label, own.font);
+        canvas.Mask(label, x, y + Offset(Align::kCenter, height - label.height), own.color);
+        const int sw = Px(kSwitchWidth);
+        const int sh = Px(kSwitchHeight);
+        const int sx = x + width - sw;
+        const int sy = y + Offset(Align::kCenter, height - sh);
+        canvas.Box(sx, sy, sx + sw, sy + sh, sh / 2.0F,
+                   node.on ? node.style.color.value_or(kAccent)
+                           : node.style.track.value_or(kTrack));
+        const int inset = Px(kSwitchInset);
+        const int knob = sh - 2 * inset;
+        const int kx = node.on ? sx + sw - inset - knob : sx + inset;
+        canvas.Box(kx, sy + inset, kx + knob, sy + inset + knob, knob / 2.0F, kInk);
+        States(canvas, node, sx, sy, sx + sw, sy + sh, sh / 2.0F);
+        Record(node, "", {x, y, width, height}, {sx, sy, sw, sh});
+        return;
+      }
+      case Kind::kSlider: {
+        const AlphaMask& label = Text(node.label, own.font);
+        const AlphaMask& value = Label(FormatNumber(node.number), own.font);
+        canvas.Mask(label, x, y, own.secondary);
+        canvas.Mask(value, x + width - value.width, y, own.color);
+        const int knob = Px(kKnob);
+        const int top = y + line + Px(kLabelGap);
+        const int left = x + knob / 2;
+        const int right = x + width - knob / 2;
+        const int bar = Px(kSliderTrack);
+        const int bar_y = top + (knob - bar) / 2;
+        canvas.Box(left, bar_y, right, bar_y + bar, bar / 2.0F,
+                   node.style.track.value_or(kTrack));
+        const double share = (node.number - node.minimum) / (node.maximum - node.minimum);
+        const float at = left + static_cast<float>(share) * (right - left);
+        if (at > left) {
+          canvas.Box(left, bar_y, at, bar_y + bar, bar / 2.0F, node.style.color.value_or(kAccent));
+        }
+        canvas.Box(at - knob / 2.0F, top, at + knob / 2.0F, top + knob, knob / 2.0F, kInk);
+        // A halo around the knob: a ring inside it would vanish on its white.
+        const int halo = knob / 2 + Px(3);
+        States(canvas, node, static_cast<int>(at) - halo, top + knob / 2 - halo,
+               static_cast<int>(at) + halo, top + knob / 2 + halo, halo);
+        Record(node, "", {x, y, width, height}, {left, top, right - left, knob});
+        return;
+      }
+      case Kind::kChoice: {
+        const AlphaMask& label = Text(node.label, own.font);
+        canvas.Mask(label, x, y + Offset(Align::kCenter, height - label.height), own.color);
+        const int box_width = std::min(width, ChoiceBoxWidth(node, own.font));
+        const int bx = x + width - box_width;
+        const float radius = Px(node.style.radius.value_or(kControlRadius));
+        canvas.Box(bx, y, bx + box_width, y + height, radius,
+                   node.style.background.value_or(kControl));
+        const AlphaMask& back = Label("<", own.font);
+        const AlphaMask& next = Label(">", own.font);
+        const AlphaMask& shown = Label(ChoiceText(node), own.font);
+        const int text_y = y + Offset(Align::kCenter, height - shown.height);
+        canvas.Mask(back, bx + Px(kControlPadX), text_y, own.secondary);
+        canvas.Mask(next, bx + box_width - Px(kControlPadX) - next.width, text_y, own.secondary);
+        canvas.Mask(shown, bx + Offset(Align::kCenter, box_width - shown.width), text_y,
+                    own.color);
+        States(canvas, node, bx, y, bx + box_width, y + height, radius);
+        Record(node, "", {x, y, width, height}, {bx, y, box_width, height});
+        return;
+      }
+      case Kind::kInput: {
+        const AlphaMask& label = Text(node.label, own.font);
+        int box_y = y;
+        if (label.width > 0) {
+          canvas.Mask(label, x, y, own.secondary);
+          box_y += line + Px(kLabelGap);
+        }
+        const int box_height = y + height - box_y;
+        const float radius = Px(node.style.radius.value_or(kControlRadius));
+        canvas.Box(x, box_y, x + width, box_y + box_height, radius,
+                   node.style.background.value_or(kField));
+        if (!Focused(node)) {
+          canvas.Ring(x, box_y, x + width, box_y + box_height, radius, std::max(1, Px(1)),
+                      node.style.border_color.value_or(kTrack));
+        }
+        const AlphaMask& text = Text(node.text, own.font);
+        const int text_x = x + Px(kControlPadX);
+        const int text_y = box_y + Offset(Align::kCenter, box_height - line);
+        canvas.Mask(text, text_x, text_y, own.color);
+        if (Focused(node) && interaction_->caret >= 0) {
+          AlphaMask before;
+          const std::string prefix =
+              node.text.substr(0, PrefixBytes(node.text, interaction_->caret));
+          if (!prefix.empty()) glyphs_.Render(prefix, own.font, scale_, &before);
+          const int cx = text_x + before.width;
+          canvas.Box(cx, text_y, cx + std::max(1, Px(1)), text_y + line, 0, own.color);
+        }
+        States(canvas, node, x, box_y, x + width, box_y + box_height, radius);
+        Record(node, "", {x, y, width, height}, {x, box_y, width, box_height});
+        return;
+      }
+      case Kind::kList: {
+        const int row = line + 2 * Px(kRowPad);
+        for (std::size_t i = 0; i < node.items.size(); ++i) {
+          const ListItem& item = node.items[i];
+          const int ry = y + static_cast<int>(i) * row;
+          const float radius = Px(4);
+          if (node.selectable && node.text == item.id) {
+            canvas.Box(x, ry, x + width, ry + row, radius, node.style.background.value_or(kSelected));
+          }
+          if (interaction_ != nullptr && interaction_->hovered == node.id &&
+              interaction_->hovered_item == item.id) {
+            canvas.Box(x, ry, x + width, ry + row, radius, kHover);
+          }
+          const AlphaMask& text = Label(item.text, own.font);
+          const AlphaMask& detail = Label(item.detail, own.font);
+          canvas.Mask(text, x + Px(kControlPadX), ry + Px(kRowPad), own.color);
+          canvas.Mask(detail, x + width - Px(kControlPadX) - detail.width, ry + Px(kRowPad),
+                      own.secondary);
+          Record(node, item.id, {x, ry, width, row}, {x, ry, width, row});
+        }
+        if (Focused(node)) {
+          canvas.Ring(x, y, x + width, y + height, Px(4), Px(kFocusRing), kAccent);
+        }
+        return;
+      }
     }
   }
 
@@ -335,16 +592,20 @@ class Painter {
   ImageSource* images_;
   float scale_;
   std::vector<std::string>* notes_;
+  const Interaction* interaction_;
+  std::vector<Hit>* hits_;
   std::unordered_map<const void*, AlphaMask> masks_;
+  std::map<std::string, AlphaMask> labels_;
   std::unordered_map<const Node*, Image> pictures_;
 };
 
 }
 
 Rendered RenderHudPanel(const HudPanel& panel, std::string_view title, float scale,
-                        GlyphSource& glyphs, ImageSource* images) {
+                        GlyphSource& glyphs, ImageSource* images,
+                        const Interaction* interaction) {
   Rendered out;
-  Painter painter(glyphs, images, scale, &out.notes);
+  Painter painter(glyphs, images, scale, &out.notes, interaction, &out.hits);
   const Inherited top = Painter::Inherit(Inherited{}, panel.style);
   const Size body = painter.Measure(panel.root, top);
 
@@ -359,8 +620,10 @@ Rendered RenderHudPanel(const HudPanel& panel, std::string_view title, float sca
   const int inner_width = std::max(body.width, title_mask.width);
   const int natural_width = inner_width + 2 * inset;
   const int natural_height = body.height + title_block + 2 * inset;
-  const int width = std::min(natural_width, painter.Px(kHudMaxWidth));
-  const int height = std::min(natural_height, painter.Px(kHudMaxHeight));
+  const int width = std::min(
+      natural_width, painter.Px(panel.interactive ? kInteractiveMaxWidth : kHudMaxWidth));
+  const int height = std::min(
+      natural_height, painter.Px(panel.interactive ? kInteractiveMaxHeight : kHudMaxHeight));
   out.clipped = width < natural_width || height < natural_height;
   if (width <= 0 || height <= 0) return out;
 

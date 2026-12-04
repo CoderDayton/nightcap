@@ -17,6 +17,28 @@ namespace nightcap::plugins {
 
 inline constexpr std::size_t kMaxManifestBytes = 64 * 1024;
 
+// F1 to F12 with any of Ctrl, Alt and Shift. Never F11: Nightcap's
+// fullscreen key, whatever the modifiers.
+struct Hotkey {
+  int function_key = 0;
+  bool ctrl = false;
+  bool alt = false;
+  bool shift = false;
+  // Written the one way, such as "Ctrl+Shift+F9".
+  std::string text;
+};
+
+enum class PanelDock { kCenter, kLeft, kRight };
+
+// The interactive panel a plugin offers. Only the user opens it.
+struct PanelDeclaration {
+  std::string title;
+  Hotkey hotkey;
+  // The panel hears the arrows, W, A, S, D, Space and Enter.
+  bool keys = false;
+  PanelDock dock = PanelDock::kCenter;
+};
+
 struct Manifest {
   std::string id;
   std::string name;
@@ -31,7 +53,7 @@ struct Manifest {
   // "*.example.org" (subdomains only).
   std::vector<std::string> network;
   std::vector<PrefField> preferences;
-  nlohmann::json panel;
+  std::optional<PanelDeclaration> panel;
   // Keys this version does not know. They are logged, not refused.
   std::vector<std::string> ignored_keys;
 
@@ -50,6 +72,8 @@ bool IsModulePath(std::string_view path);
 
 // No control characters.
 bool IsPlainText(std::string_view text);
+// UTF-8 characters, as limits are stated: not bytes.
+std::size_t Characters(std::string_view text);
 // ASCII only, as host and header names are.
 std::string Lowercase(std::string text);
 

@@ -186,13 +186,6 @@ std::string TextParam(const nlohmann::json& params, const char* key) {
                                                      : std::string();
 }
 
-// UTF-8 characters, as the limits are stated: not bytes.
-std::size_t Characters(std::string_view text) {
-  return static_cast<std::size_t>(std::count_if(text.begin(), text.end(), [](char c) {
-    return (static_cast<unsigned char>(c) & 0xc0) != 0x80;
-  }));
-}
-
 bool IsPlainText(const nlohmann::json& value, std::size_t max_characters,
                  bool allow_empty = false) {
   if (!value.is_string()) return false;

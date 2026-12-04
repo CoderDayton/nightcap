@@ -157,6 +157,112 @@ bool IsPublicHostName(std::string_view host) {
   return labels >= 2 && !ends_with(".localhost") && !ends_with(".local");
 }
 
+constexpr std::size_t kMaxPanelTitleLength = 64;
+
+bool ParseHotkey(const nlohmann::json& value, Hotkey* out, std::string* error) {
+  const std::string usage =
+      "the panel's hotkey is F1 to F12, with any of Ctrl, Alt and Shift, such "
+      "as \"F9\" or \"Ctrl+F9\"";
+  if (!value.is_string()) {
+    *error = usage;
+    return false;
+  }
+  Hotkey hotkey;
+  std::string_view rest = value.get_ref<const std::string&>();
+  while (true) {
+    const std::size_t plus = rest.find('+');
+    const std::string part = Lowercase(std::string(rest.substr(0, plus)));
+    if (plus == std::string_view::npos) {
+      const bool digits = part.size() >= 2 && part.size() <= 3 && part[0] == 'f' &&
+                          std::all_of(part.begin() + 1, part.end(), [](char c) {
+                            return c >= '0' && c <= '9';
+                          });
+      const int number = digits ? std::stoi(part.substr(1)) : 0;
+      if (number < 1 || number > 12 || part[1] == '0') {
+        *error = usage;
+        return false;
+      }
+      if (number == 11) {
+        *error = "the panel's hotkey can't use F11, Nightcap's fullscreen key";
+        return false;
+      }
+      hotkey.function_key = number;
+      break;
+    }
+    bool* modifier = part == "ctrl"    ? &hotkey.ctrl
+                     : part == "alt"   ? &hotkey.alt
+                     : part == "shift" ? &hotkey.shift
+                                       : nullptr;
+    if (modifier == nullptr || *modifier) {
+      *error = usage;
+      return false;
+    }
+    *modifier = true;
+    rest.remove_prefix(plus + 1);
+  }
+  hotkey.text = std::string(hotkey.ctrl ? "Ctrl+" : "") + (hotkey.alt ? "Alt+" : "") +
+                (hotkey.shift ? "Shift+" : "") + "F" +
+                std::to_string(hotkey.function_key);
+  *out = std::move(hotkey);
+  return true;
+}
+
+bool ParsePanelDeclaration(const nlohmann::json& panel, const Manifest& manifest,
+                           PanelDeclaration* out, std::string* error) {
+  if (!panel.is_object()) {
+    *error = "\"panel\" must be an object";
+    return false;
+  }
+  if (std::find(manifest.capabilities.begin(), manifest.capabilities.end(),
+                Capability::kPanels) == manifest.capabilities.end()) {
+    *error = "\"panel\" needs \"panels\" in \"capabilities\"";
+    return false;
+  }
+  for (const auto& item : panel.items()) {
+    if (item.key() != "title" && item.key() != "hotkey" && item.key() != "keys" &&
+        item.key() != "dock") {
+      *error = "\"panel\" has no " + Quoted(item.key()) +
+               "; it takes title, hotkey, keys and dock";
+      return false;
+    }
+  }
+  PanelDeclaration declaration;
+  declaration.title = manifest.name;
+  if (const auto title = panel.find("title"); title != panel.end()) {
+    if (!title->is_string() || title->get_ref<const std::string&>().empty() ||
+        Characters(title->get_ref<const std::string&>()) > kMaxPanelTitleLength ||
+        !IsPlainText(title->get_ref<const std::string&>())) {
+      *error = "the panel's title must be one line of 1 to 64 characters";
+      return false;
+    }
+    declaration.title = *title;
+  }
+  const auto hotkey = panel.find("hotkey");
+  if (hotkey == panel.end()) {
+    *error = "the panel needs a hotkey, such as \"F9\": it's the only way to open it";
+    return false;
+  }
+  if (!ParseHotkey(*hotkey, &declaration.hotkey, error)) return false;
+  if (const auto keys = panel.find("keys"); keys != panel.end()) {
+    if (!keys->is_boolean()) {
+      *error = "the panel's keys must be true or false";
+      return false;
+    }
+    declaration.keys = *keys;
+  }
+  if (const auto dock = panel.find("dock"); dock != panel.end()) {
+    if (*dock == "center") declaration.dock = PanelDock::kCenter;
+    else if (*dock == "left") declaration.dock = PanelDock::kLeft;
+    else if (*dock == "right") declaration.dock = PanelDock::kRight;
+    else {
+      *error = "the panel's dock must be \"center\", \"left\" or \"right\"";
+      return false;
+    }
+  }
+  *out = std::move(declaration);
+  return true;
+}
+
 }  // namespace
 
 bool IsPlainText(std::string_view text) {
@@ -164,6 +270,12 @@ bool IsPlainText(std::string_view text) {
     const auto byte = static_cast<unsigned char>(c);
     return byte < 0x20 || byte == 0x7f;
   });
+}
+
+std::size_t Characters(std::string_view text) {
+  return static_cast<std::size_t>(std::count_if(text.begin(), text.end(), [](char c) {
+    return (static_cast<unsigned char>(c) & 0xc0) != 0x80;
+  }));
 }
 
 std::string Lowercase(std::string text) {
@@ -386,8 +498,11 @@ ManifestResult ParseManifest(std::string_view text,
     }
   }
   if (const auto panel = document.find("panel"); panel != document.end()) {
-    if (!panel->is_object()) return Refuse("\"panel\" must be an object");
-    manifest.panel = *panel;
+    PanelDeclaration declaration;
+    if (!ParsePanelDeclaration(*panel, manifest, &declaration, &error)) {
+      return Refuse(error);
+    }
+    manifest.panel = std::move(declaration);
   }
 
   static constexpr std::string_view kKnownKeys[] = {

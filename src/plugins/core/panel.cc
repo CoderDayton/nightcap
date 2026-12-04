@@ -43,6 +43,7 @@ bool ParsePercent(const std::string& text, float* out) {
 
 struct Parser {
   std::string* error;
+  bool interactive = false;
   std::size_t nodes = 0;
   std::size_t text_bytes = 0;
   std::set<std::string> ids;
@@ -190,18 +191,19 @@ struct Parser {
       return Fail("each node is an object with a \"type\"");
     }
     const std::string type = in["type"];
-    static const std::set<std::string> interactive = {"button", "toggle", "slider",
-                                                      "choice", "input", "list"};
-    if (interactive.count(type) != 0) {
-      return Fail(type + " needs an interactive panel; HUD panels take no input");
-    }
     static const std::map<std::string, Kind> kinds = {
         {"column", Kind::kColumn}, {"row", Kind::kRow},           {"text", Kind::kText},
         {"value", Kind::kValue},   {"progress", Kind::kProgress}, {"divider", Kind::kDivider},
-        {"grid", Kind::kGrid},     {"image", Kind::kImage}};
+        {"grid", Kind::kGrid},     {"image", Kind::kImage},       {"button", Kind::kButton},
+        {"toggle", Kind::kToggle}, {"slider", Kind::kSlider},     {"choice", Kind::kChoice},
+        {"input", Kind::kInput},   {"list", Kind::kList}};
     const auto kind = kinds.find(type);
     if (kind == kinds.end()) return Fail("there is no node type \"" + type + "\"");
     node->kind = kind->second;
+    const bool takes_input = node->kind >= Kind::kButton;
+    if (takes_input && !interactive) {
+      return Fail(type + " needs an interactive panel; HUD panels take no input");
+    }
     switch (node->kind) {
       case Kind::kColumn:
       case Kind::kRow:
@@ -227,6 +229,33 @@ struct Parser {
       case Kind::kImage:
         if (!Keys(in, type, {"type", "id", "style", "file"})) return false;
         break;
+      case Kind::kButton:
+        if (!Keys(in, type, {"type", "id", "style", "label", "variant"})) return false;
+        break;
+      case Kind::kToggle:
+        if (!Keys(in, type, {"type", "id", "style", "label", "value"})) return false;
+        break;
+      case Kind::kSlider:
+        if (!Keys(in, type, {"type", "id", "style", "label", "min", "max", "step", "value"})) {
+          return false;
+        }
+        break;
+      case Kind::kChoice:
+        if (!Keys(in, type, {"type", "id", "style", "label", "options", "value"})) return false;
+        break;
+      case Kind::kInput:
+        if (!Keys(in, type, {"type", "id", "style", "label", "value", "maxLength"})) {
+          return false;
+        }
+        break;
+      case Kind::kList:
+        if (!Keys(in, type, {"type", "id", "style", "items", "selectable", "value"})) {
+          return false;
+        }
+        break;
+    }
+    if (takes_input && !in.contains("id")) {
+      return Fail(type + " needs an id: it names the node in panel.action");
     }
     if (in.contains("id")) {
       if (!in["id"].is_string() || in["id"].get_ref<const std::string&>().empty() ||
@@ -319,6 +348,136 @@ struct Parser {
         if (!Text(in, "file", &node->file, type, true)) return false;
         if (node->file.empty()) return Fail("image needs a file");
         break;
+      case Kind::kButton:
+        if (!Text(in, "label", &node->label, type, true)) return false;
+        if (const auto variant = in.find("variant"); variant != in.end()) {
+          if (*variant == "normal") node->variant = Variant::kNormal;
+          else if (*variant == "primary") node->variant = Variant::kPrimary;
+          else if (*variant == "danger") node->variant = Variant::kDanger;
+          else return Fail("button's variant must be \"normal\", \"primary\" or \"danger\"");
+        }
+        break;
+      case Kind::kToggle:
+        if (!Text(in, "label", &node->label, type)) return false;
+        if (const auto value = in.find("value"); value != in.end()) {
+          if (!value->is_boolean()) return Fail("toggle's value must be true or false");
+          node->on = *value;
+        }
+        break;
+      case Kind::kSlider:
+        if (!Text(in, "label", &node->label, type) || !ParseSlider(in, node)) return false;
+        break;
+      case Kind::kChoice:
+        if (!Text(in, "label", &node->label, type) || !ParseChoice(in, node)) return false;
+        break;
+      case Kind::kInput:
+        if (!Text(in, "label", &node->label, type) ||
+            !Int(in, "maxLength", 1, kMaxInputLength, &node->max_length, type) ||
+            !Text(in, "value", &node->text, type)) {
+          return false;
+        }
+        if (Characters(node->text) > static_cast<std::size_t>(node->max_length)) {
+          return Fail("input's value is longer than its maxLength");
+        }
+        break;
+      case Kind::kList:
+        if (!ParseList(in, node)) return false;
+        break;
+    }
+    return true;
+  }
+
+  bool Number(const json& object, const char* key, double* out, std::string_view what,
+              bool required) {
+    const auto found = object.find(key);
+    if (found == object.end()) {
+      return !required || Fail(std::string(what) + " needs \"" + key + "\"");
+    }
+    if (!found->is_number() || !std::isfinite(found->get<double>())) {
+      return Fail(std::string(what) + "'s " + key + " must be a number");
+    }
+    *out = found->get<double>();
+    return true;
+  }
+
+  bool ParseSlider(const json& in, Node* node) {
+    if (!Number(in, "min", &node->minimum, "slider", true) ||
+        !Number(in, "max", &node->maximum, "slider", true) ||
+        !Number(in, "step", &node->step, "slider", false) ||
+        !Number(in, "value", &node->number, "slider", true)) {
+      return false;
+    }
+    if (!(node->minimum < node->maximum)) return Fail("slider needs its min below max");
+    if (in.contains("step")) {
+      if (!(node->step > 0)) return Fail("slider's step must be above 0");
+      if ((node->maximum - node->minimum) / node->step > kMaxSliderSteps) {
+        return Fail("a slider has at most 10000 steps from min to max");
+      }
+    }
+    if (node->number < node->minimum || node->number > node->maximum) {
+      return Fail("slider's value must be from min to max");
+    }
+    return true;
+  }
+
+  bool ParseChoice(const json& in, Node* node) {
+    const auto options = in.find("options");
+    if (options == in.end() || !options->is_array() || options->empty() ||
+        options->size() > kMaxChoiceOptions) {
+      return Fail("choice needs 1 to 32 options, each {value, label}");
+    }
+    std::set<std::string> values;
+    for (const json& option : *options) {
+      if (!option.is_object()) return Fail("choice's options are each {value, label}");
+      if (!Keys(option, "a choice option", {"value", "label"})) return false;
+      ChoiceOption parsed;
+      if (!Text(option, "value", &parsed.value, "a choice option", true) ||
+          !Text(option, "label", &parsed.label, "a choice option", true)) {
+        return false;
+      }
+      if (!values.insert(parsed.value).second) {
+        return Fail("choice lists the value \"" + parsed.value + "\" twice");
+      }
+      node->options.push_back(std::move(parsed));
+    }
+    if (!Text(in, "value", &node->text, "choice", true)) return false;
+    if (values.count(node->text) == 0) return Fail("choice's value must be one of its options");
+    return true;
+  }
+
+  bool ParseList(const json& in, Node* node) {
+    const auto items = in.find("items");
+    if (items == in.end() || !items->is_array() || items->size() > kMaxListItems) {
+      return Fail("list needs items: at most 64 items, each {id, text, detail}");
+    }
+    std::set<std::string> ids_seen;
+    for (const json& item : *items) {
+      if (!item.is_object()) return Fail("list's items are each {id, text, detail}");
+      if (!Keys(item, "a list item", {"id", "text", "detail"})) return false;
+      ListItem parsed;
+      if (!Text(item, "id", &parsed.id, "a list item", true) ||
+          !Text(item, "text", &parsed.text, "a list item", true) ||
+          !Text(item, "detail", &parsed.detail, "a list item")) {
+        return false;
+      }
+      if (parsed.id.empty() || parsed.id.size() > kMaxIdLength) {
+        return Fail("a list item's id must be text of 1 to 64 characters");
+      }
+      if (!ids_seen.insert(parsed.id).second) {
+        return Fail("list has the item id \"" + parsed.id + "\" twice");
+      }
+      node->items.push_back(std::move(parsed));
+    }
+    if (const auto selectable = in.find("selectable"); selectable != in.end()) {
+      if (!selectable->is_boolean()) return Fail("list's selectable must be true or false");
+      node->selectable = *selectable;
+    }
+    if (in.contains("value")) {
+      if (!node->selectable) return Fail("list's value needs selectable: true");
+      if (!Text(in, "value", &node->text, "list")) return false;
+      if (!node->text.empty() && ids_seen.count(node->text) == 0) {
+        return Fail("list's value must be one of its items' ids");
+      }
     }
     return true;
   }
@@ -328,11 +487,15 @@ struct Parser {
       Fail("give an object with a body");
       return std::nullopt;
     }
-    if (!Keys(params, "a HUD panel",
-              {"id", "anchor", "x", "y", "opacity", "titleBar", "style", "body"})) {
+    // An interactive panel's place and title come from the manifest.
+    if (interactive ? !Keys(params, "an interactive panel", {"opacity", "style", "body"})
+                    : !Keys(params, "a HUD panel",
+                            {"id", "anchor", "x", "y", "opacity", "titleBar", "style",
+                             "body"})) {
       return std::nullopt;
     }
     HudPanel panel;
+    panel.interactive = interactive;
     if (const auto anchor = params.find("anchor"); anchor != params.end()) {
       static const std::map<std::string, Anchor> anchors = {
           {"top-left", Anchor::kTopLeft},       {"top", Anchor::kTop},
@@ -386,7 +549,7 @@ struct Parser {
     }
     const auto body = params.find("body");
     if (body == params.end()) {
-      Fail("a HUD panel needs a body");
+      Fail("a panel needs a body");
       return std::nullopt;
     }
     if (!ParseNode(*body, 1, &panel.root)) return std::nullopt;
@@ -413,6 +576,13 @@ json* FindById(json& node, const std::string& id) {
 std::optional<HudPanel> ParseHudPanel(const json& params, std::string* error) {
   Parser parser;
   parser.error = error;
+  return parser.Panel(params);
+}
+
+std::optional<HudPanel> ParseInteractivePanel(const json& params, std::string* error) {
+  Parser parser;
+  parser.error = error;
+  parser.interactive = true;
   return parser.Panel(params);
 }
 
@@ -453,7 +623,8 @@ bool UpdateHudPanel(HudPanel* panel, const json& params, std::string* error) {
     }
     next[key] = value;
   }
-  auto parsed = ParseHudPanel(next, error);
+  auto parsed = panel->interactive ? ParseInteractivePanel(next, error)
+                                   : ParseHudPanel(next, error);
   if (!parsed) return false;
   *panel = std::move(*parsed);
   return true;

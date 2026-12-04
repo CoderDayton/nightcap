@@ -39,7 +39,7 @@ TEST(PluginManifestTest, AcceptsACodePlugin) {
     "entry": "src/main.js",
     "capabilities": ["panels", "game.read", "panels"],
     "requires": ["other-plugin"],
-    "preferences": [], "panel": {"title": "Region"}
+    "preferences": [], "panel": {"title": "Region", "hotkey": "F9"}
   })");
   ASSERT_TRUE(result.manifest.has_value()) << result.error;
   const Manifest& manifest = *result.manifest;
@@ -48,7 +48,60 @@ TEST(PluginManifestTest, AcceptsACodePlugin) {
   EXPECT_EQ(manifest.capabilities,
             (std::vector<Capability>{Capability::kGameRead, Capability::kPanels}));
   EXPECT_EQ(manifest.requires_plugins, std::vector<std::string>{"other-plugin"});
-  EXPECT_TRUE(manifest.panel.is_object());
+  ASSERT_TRUE(manifest.panel.has_value());
+  EXPECT_EQ(manifest.panel->title, "Region");
+}
+
+TEST(PluginManifestTest, ReadsThePanelDeclaration) {
+  const ManifestResult result = Parse(R"({
+    "id": "server-region", "name": "Server region", "version": "1.0.0",
+    "entry": "main.js", "capabilities": ["panels"],
+    "panel": {"title": "Server tools", "hotkey": "Shift+Ctrl+F9", "keys": true,
+              "dock": "right"}
+  })");
+  ASSERT_TRUE(result.manifest.has_value()) << result.error;
+  const PanelDeclaration& panel = *result.manifest->panel;
+  EXPECT_EQ(panel.title, "Server tools");
+  EXPECT_EQ(panel.hotkey.function_key, 9);
+  EXPECT_TRUE(panel.hotkey.ctrl);
+  EXPECT_FALSE(panel.hotkey.alt);
+  EXPECT_TRUE(panel.hotkey.shift);
+  EXPECT_EQ(panel.hotkey.text, "Ctrl+Shift+F9");
+  EXPECT_TRUE(panel.keys);
+  EXPECT_EQ(panel.dock, PanelDock::kRight);
+
+  const ManifestResult plain = Parse(R"({
+    "id": "server-region", "name": "Server region", "version": "1.0.0",
+    "entry": "main.js", "capabilities": ["panels"], "panel": {"hotkey": "F2"}
+  })");
+  ASSERT_TRUE(plain.manifest.has_value()) << plain.error;
+  EXPECT_EQ(plain.manifest->panel->title, "Server region");
+  EXPECT_FALSE(plain.manifest->panel->keys);
+  EXPECT_EQ(plain.manifest->panel->dock, PanelDock::kCenter);
+  EXPECT_FALSE(plain.manifest->panel->hotkey.ctrl);
+}
+
+TEST(PluginManifestTest, RefusesABadPanelDeclaration) {
+  const std::string head = R"({"id":"server-region","name":"x","version":"1.0.0",)"
+                           R"("entry":"main.js","capabilities":["panels"],"panel":)";
+  ExpectRefused(head + R"({"title":"x"}})", "hotkey");
+  ExpectRefused(head + R"({"hotkey":"F11"}})", "F11");
+  ExpectRefused(head + R"({"hotkey":"Ctrl+F11"}})", "F11");
+  ExpectRefused(head + R"({"hotkey":"F13"}})", "F1 to F12");
+  ExpectRefused(head + R"({"hotkey":"Ctrl+A"}})", "F1 to F12");
+  ExpectRefused(head + R"({"hotkey":"Ctrl+Ctrl+F9"}})", "hotkey");
+  ExpectRefused(head + R"({"hotkey":"Meta+F9"}})", "hotkey");
+  ExpectRefused(head + R"({"hotkey":9}})", "hotkey");
+  ExpectRefused(head + R"({"hotkey":"F9","dock":"top"}})", "dock");
+  ExpectRefused(head + R"({"hotkey":"F9","keys":"yes"}})", "keys");
+  ExpectRefused(head + R"({"hotkey":"F9","title":""}})", "title");
+  ExpectRefused(head + R"({"hotkey":"F9","title":"a\nb"}})", "title");
+  ExpectRefused(head + R"({"hotkey":"F9","size":1}})", "\"size\"");
+  ExpectRefused(R"({"id":"server-region","name":"x","version":"1.0.0",)"
+                R"("entry":"main.js","panel":{"hotkey":"F9"}})",
+                "panels");
+  ExpectRefused(R"({"id":"server-region","name":"x","panel":{"hotkey":"F9"}})",
+                "panels");
 }
 
 TEST(PluginManifestTest, KeepsUnknownKeysAsIgnored) {
