@@ -124,39 +124,6 @@ std::string WithoutDotSegments(std::string_view path) {
   }
 }
 
-// A DNS name of at least two labels, ending in a label with a letter, so an
-// IPv4 address never passes. Local-only names are refused.
-bool IsPublicHostName(std::string_view host) {
-  if (host.empty() || host.size() > 253) return false;
-  std::size_t labels = 0;
-  bool letter_in_label = false;
-  std::size_t start = 0;
-  for (std::size_t at = 0; at <= host.size(); ++at) {
-    if (at < host.size() && host[at] != '.') {
-      const char c = host[at];
-      const bool letter = c >= 'a' && c <= 'z';
-      if (!letter && !(c >= '0' && c <= '9') && c != '-') return false;
-      letter_in_label = letter_in_label || letter;
-      continue;
-    }
-    const std::string_view label = host.substr(start, at - start);
-    if (label.empty() || label.size() > 63 || label.front() == '-' ||
-        label.back() == '-') {
-      return false;
-    }
-    ++labels;
-    if (at == host.size() && !letter_in_label) return false;
-    letter_in_label = false;
-    start = at + 1;
-  }
-  const auto ends_with = [&](std::string_view tail) {
-    return host == tail.substr(1) ||
-           (host.size() > tail.size() &&
-            host.substr(host.size() - tail.size()) == tail);
-  };
-  return labels >= 2 && !ends_with(".localhost") && !ends_with(".local");
-}
-
 constexpr std::size_t kMaxPanelTitleLength = 64;
 
 bool ParseHotkey(const nlohmann::json& value, Hotkey* out, std::string* error) {
@@ -285,29 +252,17 @@ std::string Lowercase(std::string text) {
   return text;
 }
 
-bool IsAllowedHost(std::string_view entry) {
-  for (std::string_view allowed : kAllowedHosts) {
-    if (entry == allowed) return true;
-  }
-  if (entry.rfind("*.", 0) == 0) return false;
-  static const std::vector<std::string> list(std::begin(kAllowedHosts),
-                                             std::end(kAllowedHosts));
-  return NetworkAllows(list, entry);
-}
-
-bool NetworkAllows(const std::vector<std::string>& network,
-                   std::string_view host) {
+bool IsAllowedHost(std::string_view host) {
   const std::string wanted = Lowercase(std::string(host));
-  if (wanted.empty()) return false;
-  for (const std::string& pattern : network) {
-    if (pattern.rfind("*.", 0) == 0) {
-      const std::string_view suffix = std::string_view(pattern).substr(1);
+  if (wanted.empty() || wanted.find('*') != std::string::npos) return false;
+  for (std::string_view allowed : kAllowedHosts) {
+    if (allowed.rfind("*.", 0) == 0) {
+      const std::string_view suffix = allowed.substr(1);
       if (wanted.size() > suffix.size() &&
-          wanted.compare(wanted.size() - suffix.size(), suffix.size(),
-                         suffix) == 0) {
+          wanted.compare(wanted.size() - suffix.size(), suffix.size(), suffix) == 0) {
         return true;
       }
-    } else if (wanted == pattern) {
+    } else if (wanted == allowed) {
       return true;
     }
   }
@@ -347,6 +302,40 @@ bool IsModulePath(std::string_view path) {
     if (slash == std::string_view::npos) return true;
     start = slash + 1;
   }
+}
+
+bool ReadModules(const std::filesystem::path& folder,
+                 std::map<std::string, std::string>* modules, std::string* error) {
+  std::error_code walk_error;
+  std::filesystem::recursive_directory_iterator walk(
+      folder, std::filesystem::directory_options::none, walk_error);
+  std::size_t total = 0;
+  for (; !walk_error && walk != std::filesystem::recursive_directory_iterator();
+       walk.increment(walk_error)) {
+    std::error_code type_error;
+    if (!walk->is_regular_file(type_error) || walk->is_symlink(type_error) ||
+        walk->path().extension() != ".js") {
+      continue;
+    }
+    const std::string relative = walk->path().lexically_relative(folder).generic_string();
+    if (!IsModulePath(relative)) continue;
+    auto read = files::ReadRegularFile(walk->path(), kMaxCodeBytes);
+    if (read.status != files::ReadStatus::kOk) {
+      *error = relative + ": " + read.error;
+      return false;
+    }
+    total += read.contents.size() + relative.size();
+    if (total > kMaxCodeBytes) {
+      *error = "the code is over 1 MiB";
+      return false;
+    }
+    (*modules)[relative] = std::move(read.contents);
+  }
+  if (walk_error) {
+    *error = walk_error.message();
+    return false;
+  }
+  return true;
 }
 
 bool IsValidPluginId(std::string_view id) {
@@ -450,47 +439,6 @@ ManifestResult ParseManifest(std::string_view text,
     }
   }
 
-  std::vector<std::string> network;
-  if (!ReadStringArray(document, "network", &network, &error)) {
-    return Refuse(error);
-  }
-  if (network.size() > kMaxNetworkHosts) {
-    return Refuse("\"network\" lists " + std::to_string(network.size()) +
-                  " hosts; the limit is 32");
-  }
-  for (std::string& host : network) {
-    host = Lowercase(std::move(host));
-    const std::string_view name = host.rfind("*.", 0) == 0
-                                      ? std::string_view(host).substr(2)
-                                      : std::string_view(host);
-    if (!IsPublicHostName(name)) {
-      return Refuse("\"network\" lists " + Quoted(host) +
-                    "; list host names such as \"api.example.com\" or "
-                    "\"*.example.com\", without a scheme, port or path. "
-                    "Addresses and local names are not allowed");
-    }
-  }
-  const bool fetches =
-      std::find(manifest.capabilities.begin(), manifest.capabilities.end(),
-                Capability::kNetFetch) != manifest.capabilities.end();
-  if (fetches && network.empty()) {
-    return Refuse(
-        "\"net.fetch\" needs a \"network\" list of the hosts it talks to, "
-        "such as [\"api.example.com\"]");
-  }
-  if (!fetches && !network.empty()) {
-    return Refuse("\"network\" needs \"net.fetch\" in \"capabilities\"");
-  }
-  for (const std::string& host : network) {
-    if (!IsAllowedHost(host)) {
-      return Refuse("\"network\" lists " + Quoted(host) +
-                    ", which plugins can't reach. Plugins may use only "
-                    "Roblox's public APIs, such as users.roblox.com, and "
-                    "discord.com");
-    }
-  }
-  manifest.network = std::move(network);
-
   if (const auto preferences = document.find("preferences");
       preferences != document.end()) {
     if (!ParsePreferences(*preferences, &manifest.preferences, &error)) {
@@ -507,8 +455,7 @@ ManifestResult ParseManifest(std::string_view text,
 
   static constexpr std::string_view kKnownKeys[] = {
       "id",           "name",     "version",     "author", "description",
-      "entry",        "requires", "preferences", "panel",  "capabilities",
-      "network"};
+      "entry",        "requires", "preferences", "panel",  "capabilities"};
   for (const auto& item : document.items()) {
     if (std::find(std::begin(kKnownKeys), std::end(kKnownKeys), item.key()) ==
         std::end(kKnownKeys)) {

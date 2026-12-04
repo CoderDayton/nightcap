@@ -8,9 +8,13 @@ Release notes on GitHub are taken from the matching section here.
 ### Added
 
 - Early plugin support: JavaScript plugins in a `plugins` folder beside `config.yaml` run in a sandboxed
-  helper, each with its own memory, run-time and CPU limits. A plugin runs only once `plugins/state.json`
-  enables it, and can use only the capabilities granted there. Enabled plugins can set FastFlags for the
-  next launch, from a shipped `flags.json` or, with `flags.write`, while running; your `fflags.json` wins.
+  helper, each with its own memory, run-time and CPU limits. A plugin runs only once it is switched on
+  and can use only the permissions granted to it. The Plugins page in Settings lists each plugin with its
+  status, switches it on or off, edits its preferences, shows its recent output, and removes it. It also
+  creates a new plugin from the TypeScript starter, and imports a plugin folder or a `.zip` of one: it
+  checks the plugin can run, lists what it can do and any risky code, and installs it only if you agree.
+  Enabled plugins can set FastFlags for the next launch, from a shipped `flags.json` or, with
+  `flags.write`, while running; your `fflags.json` wins.
   With `panels`, a plugin can show up to two HUD panels over the game, styled and placed as it likes.
   Every plugin hears which Roblox version is running, and when Roblox has drawn its first frame.
   With `server.read`, it sees the server's location, your ping and FPS, as the server-info HUD does.

@@ -14,21 +14,14 @@ joining or playing a game.
 
 ## Make it yours
 
-1. Copy this folder into `~/.config/mocktail/plugins/` and rename it, for
-   example to `my-plugin`. The folder's name must match `id` in
-   `plugin.json`.
-2. In `plugin.json`, change `id`, `name`, `author` and `description`.
-3. Turn it on in `~/.config/mocktail/plugins/state.json`:
-
-   ```json
-   {
-     "version": 1,
-     "plugins": {
-       "my-plugin": { "enabled": true, "granted": ["game.read", "panels"] }
-     }
-   }
-   ```
-
+1. If you made this plugin with **New plugin** in Settings, its `id` and
+   `name` are already set. Otherwise, copy this folder into
+   `~/.config/mocktail/plugins/` and rename it, for example to `my-plugin`;
+   the folder's name must match `id` in `plugin.json`.
+2. In `plugin.json`, change `author` and `description`, and `id` and `name`
+   if you copied it by hand.
+3. In Settings, open it under **Plugins** and switch on **Use this plugin**.
+   If you copied it by hand, then pick **Review…** and **Allow**.
 4. Start Nightcap. The panel shows in the top-left corner.
 
 ## Change the code
@@ -45,8 +38,8 @@ joining or playing a game.
 3. Restart Nightcap.
 
 When you use a new part of the SDK, add its permission to `capabilities` in
-`plugin.json` and to `granted` in `state.json`. Hover over a call in your
-editor to see which permission it needs.
+`plugin.json`, then allow it on the plugin's page in Settings. Hover over a
+call in your editor to see which permission it needs.
 
 See [the reference](../../reference.md) for everything you can use, and
 [panels.md](../../panels.md) for panels.

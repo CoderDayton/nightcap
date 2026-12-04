@@ -49,9 +49,6 @@ struct Manifest {
   std::string entry;
   std::vector<Capability> capabilities;
   std::vector<std::string> requires_plugins;
-  // Hosts net.fetch may reach, lowercase: "api.example.com" or
-  // "*.example.org" (subdomains only).
-  std::vector<std::string> network;
   std::vector<PrefField> preferences;
   std::optional<PanelDeclaration> panel;
   // Keys this version does not know. They are logged, not refused.
@@ -70,18 +67,19 @@ bool IsValidPluginId(std::string_view id);
 // Relative, inside the plugin folder, without "..", ending in .js.
 bool IsModulePath(std::string_view path);
 
+inline constexpr std::size_t kMaxCodeBytes = 1024 * 1024;
+
+// Every .js file in the plugin folder, by its path inside it. Links are
+// skipped, so nothing outside the folder is read.
+bool ReadModules(const std::filesystem::path& folder,
+                 std::map<std::string, std::string>* modules, std::string* error);
+
 // No control characters.
 bool IsPlainText(std::string_view text);
 // UTF-8 characters, as limits are stated: not bytes.
 std::size_t Characters(std::string_view text);
 // ASCII only, as host and header names are.
 std::string Lowercase(std::string text);
-
-inline constexpr std::size_t kMaxNetworkHosts = 32;
-
-// True when `host` is in `network`, ignoring case.
-bool NetworkAllows(const std::vector<std::string>& network,
-                   std::string_view host);
 
 // The only hosts any plugin may reach: read-only Roblox APIs, where writing
 // needs a credential plugins never get. Plugins can't reach a server of their
@@ -100,9 +98,9 @@ inline constexpr std::string_view kAllowedHosts[] = {
 // what it knows there (a Discord webhook, say).
 inline constexpr std::string_view kReadOnlyHosts[] = {"discord.com"};
 
-// True for a `network` entry inside kAllowedHosts. A wildcard must be one
-// of the list's own.
-bool IsAllowedHost(std::string_view entry);
+// True for a host in kAllowedHosts, ignoring case. "*.x" there matches
+// subdomains of x only.
+bool IsAllowedHost(std::string_view host);
 
 // Ids with the plugins each requires first; a cycle falls back to id order.
 std::vector<std::string> StartOrder(

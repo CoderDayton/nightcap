@@ -135,6 +135,8 @@ TEST_F(PluginHostTest, RunsAnEnabledPluginAndLogsItsOutput) {
   ASSERT_TRUE(status.is_object());
   EXPECT_EQ(status["helper"]["state"], "stopped");
   EXPECT_EQ(status["helper"]["starts"], 1);
+  EXPECT_EQ(status["plugins"]["greeter"].value("log", nlohmann::json()),
+            nlohmann::json({"hello from nightcap 1.2.3", "warning: careful", "bye"}));
 }
 
 TEST_F(PluginHostTest, ARefusedCallNamesTheCapability) {
@@ -191,10 +193,14 @@ TEST_F(PluginHostTest, ConsoleFloodsAreCappedAndCounted) {
                           milliseconds(3000)))
       << Lines().substr(Lines().size() > 2000 ? Lines().size() - 2000 : 0);
   int kept = 0;
+  std::string last;
   {
     std::lock_guard<std::mutex> lock(mutex_);
     for (const std::string& line : lines_) {
-      if (line.rfind("chatty: line ", 0) == 0) ++kept;
+      if (line.rfind("chatty: line ", 0) == 0) {
+        ++kept;
+        last = line.substr(8);
+      }
     }
   }
   // A burst of 100, plus whatever refilled while the flood was read.
@@ -204,6 +210,25 @@ TEST_F(PluginHostTest, ConsoleFloodsAreCappedAndCounted) {
   EXPECT_EQ(host.Status()["plugins"]["chatty"]["dropped_console_lines"]
                 .get<int>(),
             5000 - kept);
+  const nlohmann::json log =
+      host.Status()["plugins"]["chatty"].value("log", nlohmann::json::array());
+  ASSERT_EQ(log.size(), 20u);
+  EXPECT_EQ(log.back(), last);
+}
+
+TEST_F(PluginHostTest, RecentOutputIsCutOnACharacterBoundary) {
+  AddPlugin("cutter", R"(
+    console.log("a".repeat(239) + "é");
+  )", "[]");
+  WriteState(R"({"cutter":{"enabled":true,"granted":[]}})");
+  PluginHost host(Options());
+  host.Start();
+  EXPECT_TRUE(WaitForLine("cutter: aaa")) << Lines();
+  host.Shutdown(milliseconds(0));
+  const nlohmann::json log =
+      host.Status()["plugins"]["cutter"].value("log", nlohmann::json::array());
+  ASSERT_EQ(log.size(), 1u);
+  EXPECT_EQ(log[0], std::string(239, 'a'));
 }
 
 TEST_F(PluginHostTest, AProbeStopsWhenCancelled) {

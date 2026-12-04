@@ -76,6 +76,15 @@ target_link_libraries(sound_slots_test PRIVATE
   GTest::gtest_main
 )
 
+add_executable(plugins_page_model_test plugins_page_model_test.cc)
+target_link_libraries(plugins_page_model_test PRIVATE
+  Mocktail::SettingsModel
+  GTest::gtest_main
+)
+target_compile_definitions(plugins_page_model_test PRIVATE
+  NIGHTCAP_EXAMPLES_DIR="${PROJECT_SOURCE_DIR}/docs/plugins/examples")
+gtest_discover_tests(plugins_page_model_test)
+
 add_executable(sky_pack_test sky_pack_test.cc)
 target_link_libraries(sky_pack_test PRIVATE
   Mocktail::SettingsModel

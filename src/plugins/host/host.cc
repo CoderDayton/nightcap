@@ -36,7 +36,6 @@ namespace {
 
 using Clock = std::chrono::steady_clock;
 
-constexpr std::size_t kMaxCodeBytes = 1024 * 1024;
 constexpr std::size_t kOutgoingHighWater = 256 * 1024;
 constexpr std::chrono::milliseconds kProbeTimeout{3000};
 constexpr std::chrono::milliseconds kStatusInterval{1000};
@@ -44,6 +43,9 @@ constexpr std::chrono::milliseconds kStatusInterval{1000};
 // with, not enough to fill a slow disk.
 constexpr double kConsoleBurst = 100;
 constexpr double kConsolePerSecond = 20;
+// The Plugins page shows these from status.json: at most 20 x 240 bytes each.
+constexpr std::size_t kRecentConsoleLines = 20;
+constexpr std::size_t kRecentConsoleBytes = 240;
 constexpr double kRequestBurst = 100;
 constexpr double kRequestsPerSecond = 20;
 constexpr double kNotifyBurst = 3;
@@ -95,6 +97,7 @@ struct Plugin {
   Clock::time_point console_refill = Clock::now();
   std::uint64_t console_dropped = 0;
   std::uint64_t console_unreported = 0;
+  std::deque<std::string> recent_console;
   Bucket requests{kRequestBurst};
   Bucket notifies{kNotifyBurst};
   int fetches = 0;
@@ -121,44 +124,6 @@ std::string_view ExitState(ExitReason reason) {
     case ExitReason::kError: break;
   }
   return "error";
-}
-
-// Every .js file in the plugin folder, by its path inside it. Links are
-// skipped, so nothing outside the folder is read.
-bool ReadModules(const std::filesystem::path& folder,
-                 std::map<std::string, std::string>* modules,
-                 std::string* error) {
-  std::error_code walk_error;
-  std::filesystem::recursive_directory_iterator walk(
-      folder, std::filesystem::directory_options::none, walk_error);
-  std::size_t total = 0;
-  for (; !walk_error && walk != std::filesystem::recursive_directory_iterator();
-       walk.increment(walk_error)) {
-    std::error_code type_error;
-    if (!walk->is_regular_file(type_error) || walk->is_symlink(type_error) ||
-        walk->path().extension() != ".js") {
-      continue;
-    }
-    const std::string relative =
-        walk->path().lexically_relative(folder).generic_string();
-    if (!IsModulePath(relative)) continue;
-    auto read = files::ReadRegularFile(walk->path(), kMaxCodeBytes);
-    if (read.status != files::ReadStatus::kOk) {
-      *error = relative + ": " + read.error;
-      return false;
-    }
-    total += read.contents.size() + relative.size();
-    if (total > kMaxCodeBytes) {
-      *error = "the code is over 1 MiB";
-      return false;
-    }
-    (*modules)[relative] = std::move(read.contents);
-  }
-  if (walk_error) {
-    *error = walk_error.message();
-    return false;
-  }
-  return true;
 }
 
 // A plugin's text, with terminal controls shown rather than obeyed: the log
@@ -472,6 +437,9 @@ struct PluginHost::State {
       if (plugin.console_dropped != 0) {
         entry["dropped_console_lines"] = plugin.console_dropped;
       }
+      if (!plugin.recent_console.empty()) {
+        entry["log"] = plugin.recent_console;
+      }
       out["plugins"][id] = std::move(entry);
     }
     return out;
@@ -646,7 +614,24 @@ struct PluginHost::State {
                           : console->level == ConsoleLevel::kWarn ? "warning: "
                                                                   : "";
       Log(console->plugin + ": " + level + text);
+      RememberConsoleLine(console->plugin, level + text);
     }
+  }
+
+  void RememberConsoleLine(const std::string& id, std::string line) {
+    if (line.size() > kRecentConsoleBytes) {
+      // Back off continuation bytes so a character isn't cut in half.
+      std::size_t end = kRecentConsoleBytes;
+      while (end > 0 && (static_cast<unsigned char>(line[end]) & 0xC0) == 0x80) --end;
+      line.resize(end);
+    }
+    std::lock_guard<std::mutex> lock(mutex);
+    const auto found = plugins.find(id);
+    if (found == plugins.end()) return;
+    std::deque<std::string>& recent = found->second.recent_console;
+    recent.push_back(std::move(line));
+    if (recent.size() > kRecentConsoleLines) recent.pop_front();
+    status_dirty = true;
   }
 
   bool TakeConsoleLine(const std::string& id) {
@@ -772,9 +757,8 @@ struct PluginHost::State {
       fetch_options.allow_any_port = options.fetch_allow_any_port;
       fetch_options.ca_file = options.fetch_ca_file;
       fetch_options.connect_to = options.fetch_connect_to;
-      fetch_work.Post([this, request, from, fetch = std::move(*fetch),
-                       network = plugin.manifest.network, fetch_options] {
-        const host::FetchResponse got = host::Fetch(fetch, network, fetch_options);
+      fetch_work.Post([this, request, from, fetch = std::move(*fetch), fetch_options] {
+        const host::FetchResponse got = host::Fetch(fetch, fetch_options);
         {
           std::lock_guard<std::mutex> lock(mutex);
           const auto found = plugins.find(request.plugin);

@@ -9,27 +9,18 @@ tab playing YouTube. Spotify always comes first.
 
 ## Install it
 
-1. Copy this `now-playing` folder into `~/.config/mocktail/plugins/`.
-2. Turn it on in `~/.config/mocktail/plugins/state.json`:
-
-   ```json
-   {
-     "version": 1,
-     "plugins": {
-       "now-playing": { "enabled": true, "granted": ["media.read", "panels"] }
-     }
-   }
-   ```
-
-   Add `"presence.set"` to `granted` too if you want the song in your Discord
-   status.
+1. In Settings, go to **Plugins → Import a plugin → Folder…** and pick this
+   `now-playing` folder.
+2. Pick **Install**. The song stays out of your Discord status unless you
+   switch on **Show the song in Discord** on its page.
 3. Start Nightcap and play a song.
 
 ## Settings
 
-Change these in `~/.config/mocktail/plugins/prefs/now-playing.json`, for
-example `{ "corner": "top-right", "move-down": 10 }`. Changes show right
-away, without restarting Nightcap.
+Change these under **Preferences** on its page in Settings, or in
+`~/.config/mocktail/plugins/prefs/now-playing.json`, for example
+`{ "corner": "top-right", "move-down": 10 }`. Changes show right away,
+without restarting Nightcap.
 
 | Setting | What it does | Default |
 | --- | --- | --- |

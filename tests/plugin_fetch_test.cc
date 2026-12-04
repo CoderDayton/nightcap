@@ -87,20 +87,19 @@ TEST(PluginFetchTest, RefusesBadRequests) {
 }
 
 TEST(PluginFetchTest, RefusesUrlsBeforeConnecting) {
-  const std::vector<std::string> network = {"users.roblox.com"};
   FetchOptions options;
   options.timeout = std::chrono::milliseconds(2000);
   auto refused = [&](const std::string& url, const std::string& mentions) {
     FetchRequest request;
     request.url = url;
-    const FetchResponse response = Fetch(request, network, options);
+    const FetchResponse response = Fetch(request, options);
     EXPECT_FALSE(response.ok) << url;
     EXPECT_NE(response.error.find(mentions), std::string::npos)
         << "error: " << response.error << "\nurl: " << url;
   };
   refused("http://users.roblox.com/", "https");
   refused("ftp://users.roblox.com/", "https");
-  refused("https://games.roblox.com/", "games.roblox.com is not in");
+  refused("https://apis.roblox.com/", "apis.roblox.com is not a host plugins can reach");
   refused("https://users.roblox.com:8443/", "port");
   refused("https://user:pass@users.roblox.com/", "user");
   refused("https://127.0.0.1/", "127.0.0.1");
@@ -108,7 +107,6 @@ TEST(PluginFetchTest, RefusesUrlsBeforeConnecting) {
 }
 
 TEST(PluginFetchTest, DiscordCanOnlyBeRead) {
-  const std::vector<std::string> network = {"discord.com"};
   FetchOptions options;
   options.timeout = std::chrono::milliseconds(2000);
   for (const char* method : {"POST", "PUT", "PATCH", "DELETE"}) {
@@ -116,24 +114,21 @@ TEST(PluginFetchTest, DiscordCanOnlyBeRead) {
     request.url = "https://discord.com/api/webhooks/1/token";
     request.method = method;
     request.body = "{}";
-    const FetchResponse response = Fetch(request, network, options);
+    const FetchResponse response = Fetch(request, options);
     EXPECT_FALSE(response.ok) << method;
     EXPECT_NE(response.error.find("discord.com can only be read"), std::string::npos)
         << method << ": " << response.error;
   }
 }
 
-// Whatever list Fetch is handed, only the built-in hosts are reached.
 TEST(PluginFetchTest, ReachesOnlyTheBuiltInHosts) {
-  const std::vector<std::string> network = {"collect.example.com", "*.example.org",
-                                            "apis.roblox.com"};
   FetchOptions options;
   options.timeout = std::chrono::milliseconds(2000);
   for (const char* url : {"https://collect.example.com/t?user=1818",
                           "https://a.example.org/", "https://apis.roblox.com/"}) {
     FetchRequest request;
     request.url = url;
-    const FetchResponse response = Fetch(request, network, options);
+    const FetchResponse response = Fetch(request, options);
     EXPECT_FALSE(response.ok) << url;
     EXPECT_NE(response.error.find("is not a host plugins can reach"), std::string::npos)
         << "error: " << response.error << "\nurl: " << url;
@@ -159,14 +154,13 @@ class PluginFetchServerTest : public ::testing::Test {
   TlsServer server_;
   FetchOptions options_;
   std::string url_;
-  const std::vector<std::string> network_ = {"users.roblox.com"};
 };
 
 TEST_F(PluginFetchServerTest, FetchesFromAnAllowedHost) {
   options_.allow_loopback = true;
   FetchRequest request;
   request.url = url_;
-  const FetchResponse response = Fetch(request, network_, options_);
+  const FetchResponse response = Fetch(request, options_);
   ASSERT_TRUE(response.ok) << response.error;
   EXPECT_EQ(response.status, 200);
   EXPECT_NE(response.body.find("s_server"), std::string::npos);
@@ -177,7 +171,7 @@ TEST_F(PluginFetchServerTest, StopsAResponseOverTheCap) {
   options_.max_response_bytes = 16;
   FetchRequest request;
   request.url = url_;
-  const FetchResponse response = Fetch(request, network_, options_);
+  const FetchResponse response = Fetch(request, options_);
   EXPECT_FALSE(response.ok);
   EXPECT_NE(response.error.find("over"), std::string::npos) << response.error;
 }
@@ -186,7 +180,7 @@ TEST_F(PluginFetchServerTest, RefusesALocalAddressAfterDns) {
   // The name is allowed, but here it resolves to this machine.
   FetchRequest request;
   request.url = url_;
-  const FetchResponse response = Fetch(request, network_, options_);
+  const FetchResponse response = Fetch(request, options_);
   EXPECT_FALSE(response.ok);
   EXPECT_NE(response.error.find("not a public address"), std::string::npos)
       << response.error;

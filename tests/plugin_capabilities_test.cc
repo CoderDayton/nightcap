@@ -53,7 +53,7 @@ class PluginCapabilitiesTest : public ::testing::Test {
     fs::remove_all(root_, ignored);
   }
 
-  // `extra` is more plugin.json, such as `"network":["users.roblox.com"]`.
+  // `extra` is more plugin.json, such as `"panel":{...}`.
   void AddPlugin(const std::string& id, const std::string& code,
                  const std::string& capabilities, bool granted = true,
                  const std::string& extra = "") {
@@ -830,10 +830,10 @@ TEST_F(PluginCapabilitiesTest, FetchReachesOnlyListedHosts) {
     const text = await response.text();
     console.log("got", response.status, response.ok, text.includes("s_server"),
                 typeof response.headers);
-    await net.fetch("https://games.roblox.com/").catch(report("other"));
+    await net.fetch("https://apis.roblox.com/").catch(report("other"));
     await net.fetch("http://users.roblox.com/").catch(report("http"));
     await net.fetch(")" + base + R"(", { body: { a: 1 }, method: "POST" }).catch(report("object"));
-  )", R"(["net.fetch"])", true, R"("network":["users.roblox.com"])");
+  )", R"(["net.fetch"])");
   HostOptions options = Options();
   options.fetch_allow_loopback = true;
   options.fetch_allow_any_port = true;
@@ -844,17 +844,13 @@ TEST_F(PluginCapabilitiesTest, FetchReachesOnlyListedHosts) {
   EXPECT_TRUE(WaitForLine("fetcher: got 200 true true object", milliseconds(8000)))
       << Lines();
   EXPECT_TRUE(WaitForLine("fetcher: other failed: RequestError: net.fetch: "
-                          "games.roblox.com is not in \"network\""))
+                          "apis.roblox.com is not a host plugins can reach"))
       << Lines();
   EXPECT_TRUE(WaitForLine("fetcher: http failed: RequestError: net.fetch: only https"))
       << Lines();
   EXPECT_TRUE(WaitForLine("fetcher: object failed: TypeError: net.fetch: give text"))
       << Lines();
 }
-
-constexpr char kRobloxHosts[] =
-    R"("network":["users.roblox.com","friends.roblox.com","presence.roblox.com",)"
-    R"("games.roblox.com","thumbnails.roblox.com","groups.roblox.com"])";
 
 HostOptions RobloxOptions(HostOptions options, const TlsServer& server) {
   options.fetch_allow_loopback = true;
@@ -896,7 +892,7 @@ TEST_F(PluginCapabilitiesTest, RobloxHelpersReadThePublicApis) {
     const groups = await roblox.groups.ofUser();
     console.log("groups", groups.map((g) => `${g.group.name}/${g.role.name}`).join(","));
     console.log("group", (await roblox.groups.get(7)).name);
-  )", R"(["net.fetch","account.read"])", true, kRobloxHosts);
+  )", R"(["net.fetch","account.read"])");
   HostOptions options = RobloxOptions(Options(), server);
   options.account_user_id = 1234;
   PluginHost host(std::move(options));
@@ -930,10 +926,8 @@ TEST_F(PluginCapabilitiesTest, RobloxHelpersExplainWhatWentWrong) {
     await roblox.users.get("1").catch(report("text-id"));
     await roblox.games.get([]).catch(report("no-ids"));
     await roblox.groups.get(404).catch(report("missing"));
-    await roblox.friends.count(1).catch(report("unlisted"));
     console.log("done");
-  )", R"(["net.fetch","account.read"])", true,
-            R"("network":["users.roblox.com","games.roblox.com","groups.roblox.com"])");
+  )", R"(["net.fetch","account.read"])");
   PluginHost host(RobloxOptions(Options(), server));
   host.Start();
   ASSERT_TRUE(WaitForLine("careless: done", milliseconds(8000))) << Lines();
@@ -944,9 +938,7 @@ TEST_F(PluginCapabilitiesTest, RobloxHelpersExplainWhatWentWrong) {
         "Roblox ID",
         "careless: no-ids failed: TypeError: roblox.games.get: give 1 to 100 IDs",
         "careless: missing failed: RequestError: roblox.groups.get: Roblox "
-        "answered 404",
-        "careless: unlisted failed: RequestError: net.fetch: friends.roblox.com "
-        "is not in \"network\""}) {
+        "answered 404"}) {
     EXPECT_TRUE(WaitForLine(line)) << Lines();
   }
 }
@@ -1141,7 +1133,7 @@ TEST_F(PluginCapabilitiesTest, PluginsSendNoCredentials) {
     for (const name of ["x-api-key", "Authorization", "Cookie", "x-csrf-token", "X-Other"]) {
       await net.fetch(")" + base + R"(", { headers: { [name]: "k" } }).catch(report(name));
     }
-  )", R"(["net.fetch"])", true, R"("network":["users.roblox.com"])");
+  )", R"(["net.fetch"])");
   HostOptions options = Options();
   options.fetch_allow_loopback = true;
   options.fetch_allow_any_port = true;

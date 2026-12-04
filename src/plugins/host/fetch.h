@@ -59,11 +59,9 @@ std::optional<FetchRequest> ParseFetchRequest(const nlohmann::json& params,
 // addresses, IPv4 or IPv6.
 bool IsPublicAddress(std::string_view address);
 
-// https only, to hosts in `network`, following redirects only to them. The
+// https only, to kAllowedHosts, following redirects only to them. The
 // connected address is checked after DNS, so rebinding can't reach the LAN.
-FetchResponse Fetch(FetchRequest request,
-                    const std::vector<std::string>& network,
-                    const FetchOptions& options);
+FetchResponse Fetch(FetchRequest request, const FetchOptions& options);
 
 }
 

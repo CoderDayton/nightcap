@@ -42,9 +42,8 @@ struct Checked {
   std::string host;
 };
 
-std::optional<Checked> CheckUrl(const std::string& url,
-                                const std::vector<std::string>& network,
-                                const FetchOptions& options, std::string* error) {
+std::optional<Checked> CheckUrl(const std::string& url, const FetchOptions& options,
+                                std::string* error) {
   if (url.size() > kMaxUrlBytes) {
     *error = "the url is over 4096 bytes";
     return std::nullopt;
@@ -71,12 +70,9 @@ std::optional<Checked> CheckUrl(const std::string& url,
     *error = "only the https port, 443, can be used";
   } else {
     const std::string host = Lowercase(part(CURLUPART_HOST).value_or(""));
-    // Checked here, under every request and redirect, so no list passed in
-    // can widen it.
+    // Checked under every request and redirect.
     if (!IsAllowedHost(host)) {
       *error = host + " is not a host plugins can reach";
-    } else if (!NetworkAllows(network, host)) {
-      *error = host + " is not in \"network\" in plugin.json";
     } else if (const auto full = part(CURLUPART_URL)) {
       result = Checked{*full, host};
     } else {
@@ -295,13 +291,12 @@ bool IsPublicAddress(std::string_view address) {
   return true;
 }
 
-FetchResponse Fetch(FetchRequest request, const std::vector<std::string>& network,
-                    const FetchOptions& options) {
+FetchResponse Fetch(FetchRequest request, const FetchOptions& options) {
   FetchResponse response;
   InitCurl();
   const Clock::time_point deadline = Clock::now() + options.timeout;
   for (int hop = 0;; ++hop) {
-    const auto checked = CheckUrl(request.url, network, options, &response.error);
+    const auto checked = CheckUrl(request.url, options, &response.error);
     if (!checked) return response;
     if (request.method != "GET" && request.method != "HEAD" &&
         std::find(std::begin(kReadOnlyHosts), std::end(kReadOnlyHosts), checked->host) !=

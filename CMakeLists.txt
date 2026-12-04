@@ -473,9 +473,27 @@ target_include_directories(nightcap_plugins PRIVATE src)
 target_link_libraries(nightcap_plugins PRIVATE Nightcap::PluginCore qjs)
 mocktail_apply_compile_options(nightcap_plugins)
 
+# "New plugin…" writes the TypeScript starter from these copies, so no install
+# rule has to ship docs/.
+set(NIGHTCAP_STARTER_DIR "${CMAKE_SOURCE_DIR}/docs/plugins/examples/typescript-starter")
+set(_nightcap_starter_cc "#include \"ui/plugin_starter.h\"\n\nnamespace mocktail {\nnamespace ui {\n\nconst std::vector<StarterFile>& PluginStarterFiles() {\n  static const std::vector<StarterFile> files = {\n")
+foreach(_starter_file plugin.json main.ts main.js nightcap-plugin.d.ts tsconfig.json README.md)
+  file(READ "${NIGHTCAP_STARTER_DIR}/${_starter_file}" _starter_contents)
+  set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+               "${NIGHTCAP_STARTER_DIR}/${_starter_file}")
+  string(APPEND _nightcap_starter_cc
+         "      {\"${_starter_file}\", R\"nightcap_starter(${_starter_contents})nightcap_starter\"},\n")
+endforeach()
+string(APPEND _nightcap_starter_cc "  };\n  return files;\n}\n\n}\n}\n")
+file(WRITE "${CMAKE_BINARY_DIR}/generated/plugin_starter.cc.in" "${_nightcap_starter_cc}")
+configure_file("${CMAKE_BINARY_DIR}/generated/plugin_starter.cc.in"
+               "${CMAKE_BINARY_DIR}/generated/plugin_starter.cc" COPYONLY)
+
 add_library(mocktail_settings_model STATIC
   src/ui/cursor_slots.cc
   src/ui/fflag_presets.cc
+  src/ui/plugins_page_model.cc
+  "${CMAKE_BINARY_DIR}/generated/plugin_starter.cc"
   src/ui/settings_model.cc
   src/ui/sky_pack.cc
   src/ui/slot_files.cc
@@ -486,6 +504,7 @@ target_include_directories(mocktail_settings_model PUBLIC include)
 target_link_libraries(mocktail_settings_model PUBLIC
   Mocktail::Runtime
   Mocktail::Update
+  Nightcap::PluginCore
   mocktail_services
 )
 mocktail_apply_compile_options(mocktail_settings_model)
@@ -493,6 +512,7 @@ mocktail_apply_compile_options(mocktail_settings_model)
 add_executable(mocktail_settings
   src/ui/fflag_editor.cc
   src/ui/mocktail_settings.cc
+  src/ui/plugins_page.cc
 )
 target_include_directories(mocktail_settings PRIVATE
   ${MOCKTAIL_PLATFORM_GENERATED_INCLUDE_DIR}

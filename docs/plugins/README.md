@@ -4,8 +4,9 @@ Plugins add small features to Nightcap: a panel that shows the song you're
 listening to, your Discord status for the game you're in, a notification
 when a friend comes online, and so on.
 
-Plugins are an early feature. There's no plugin store or Settings page for
-them yet, so you install and turn them on by hand, as this page shows.
+Plugins are an early feature. There's no plugin store: you get a plugin as a
+folder or a `.zip` from someone you trust, and manage it on the **Plugins**
+page in Settings (`mocktail --settings`).
 
 - [What a plugin can and can't do](#what-a-plugin-can-and-cant-do)
 - [Install a plugin](#install-a-plugin)
@@ -21,41 +22,44 @@ A plugin is a small JavaScript program. Nightcap runs every plugin in a
 locked sandbox:
 
 - It can't read your files, run programs or reach the internet on its own.
-- It can only do what you allowed in its [permissions](#permissions).
+- It can only do what you agreed to when you installed it. See
+  [Permissions](#permissions).
 - It gets a fixed slice of memory and CPU, so a broken plugin can't slow your
   game down. If it misbehaves, Nightcap stops that plugin and keeps the
   others running.
 
 ## Install a plugin
 
-A plugin is a folder with a `plugin.json` file in it. Here's how to install
-one:
+A plugin is a folder with a `plugin.json` file in it. To share one, zip the
+folder. Here's how to install one:
 
-1. Open Nightcap's config folder: `~/.config/mocktail/`.
-2. Make a folder named `plugins` there, if it doesn't exist yet.
-3. Copy the plugin's folder into `plugins`. The folder's name must match the
-   plugin's `id` in its `plugin.json`.
-4. Turn it on in `plugins/state.json`. Create the file if it doesn't exist:
+1. Open Settings and go to **Plugins**.
+2. Under **Add plugins**, pick **Import a plugin**, then **Folder…** for a
+   plugin folder or **Zip…** for a `.zip`. In the zip, `plugin.json` can be at
+   the top or inside one folder.
+3. Nightcap checks it and shows what it can do. Pick **Install** to add it,
+   switched on with those permissions, or **Cancel** to leave nothing behind.
+4. Start Nightcap. The plugin starts with it.
 
-   ```json
-   {
-     "version": 1,
-     "plugins": {
-       "now-playing": {
-         "enabled": true,
-         "granted": ["media.read", "panels"]
-       }
-     }
-   }
-   ```
+Import refuses a plugin that Nightcap couldn't start: a missing or invalid
+`plugin.json`, a missing entry script, or more than 1 MiB of code. It also
+refuses a plugin whose id is already installed, and a zip with links, paths
+that leave its folder, more than 4096 files or more than 64 MiB. If a plugin
+removed earlier left data, preferences or files under the same id, the dialog
+says so, and installing clears them.
 
-   - `enabled` turns the plugin on.
-   - `granted` lists the permissions you allow. Pick them from the plugin's
-     `capabilities` in its `plugin.json`, and read [Permissions](#permissions)
-     first.
-5. Start Nightcap. The plugin starts with it.
+Import also looks through the code for things a plugin shouldn't need, such
+as Node or QuickJS system modules, Roblox's sign-in cookie, Discord webhooks,
+`eval` or long encoded blobs. When it finds any, the dialog lists each one by
+file and line, and **Cancel** becomes the default. The check catches careless
+or copied payloads, not a determined author; the sandbox is what holds either
+way.
 
-Your folder now looks like this:
+To install by hand instead, copy the folder into `~/.config/mocktail/plugins/`
+(its name must match `id` in its `plugin.json`). It starts **Off**. Switch on
+**Use this plugin** on its page in Settings, and it shows **Needs approval**:
+it runs without its permissions until you pick **Review…** and allow them.
+Your folder looks like this:
 
 ```text
 ~/.config/mocktail/
@@ -67,15 +71,24 @@ Your folder now looks like this:
         └── main.js
 ```
 
+Settings keeps which plugins are on, and what each may do, in
+`plugins/state.json`.
+
 > [!TIP]
-> To check that a plugin started, look in Nightcap's log for lines that
-> start with `[plugins]`. Logs are in `~/.local/state/mocktail/logs/sessions/`.
+> Each plugin's row on the Plugins page shows whether it's running, and its
+> page shows its last lines of output. The full log has lines that start with
+> `[plugins]`, in `~/.local/state/mocktail/logs/sessions/`.
 
 ## Permissions
 
-A plugin lists what it wants under `capabilities` in its `plugin.json`. It
-gets only the ones you also put under `granted` in `state.json`. Anything you
-leave out, it can't use.
+A plugin lists what it wants under `capabilities` in its `plugin.json`.
+Installing it allows all of them; if you don't want it to have one, don't
+install it. Its page in Settings lists them under **What it can do**. Calls
+for anything it didn't ask for fail with an error the plugin can handle.
+
+When an update asks for more, the plugin shows **Needs approval**. It keeps
+running with what it had until you pick **Review…** on its page and
+**Allow**.
 
 | Permission | What it allows |
 | --- | --- |
@@ -95,22 +108,25 @@ leave out, it can't use.
 | `events.subscribe` | Hears other plugins' events. |
 
 > [!WARNING]
-> Only install plugins from people you trust, and grant only what a plugin
-> needs. A plugin that asks for more than its job needs deserves a second look.
+> Only install plugins from people you trust. A plugin that asks for more
+> than its job needs deserves a second look.
 
 ## Turn a plugin off or remove it
 
-- **Turn it off:** set `"enabled": false` for it in `plugins/state.json`, then
-  restart Nightcap.
-- **Hide its panels but keep it running:** set `"hud_hidden": true` for it.
-- **Remove it:** delete its folder from `plugins/` and its entry from
-  `state.json`. Its saved data is in `plugins/data/<id>.json`; delete that too
-  if you want it gone.
+Open the plugin's page under **Plugins** in Settings:
+
+- **Turn it off:** switch off **Use this plugin**, then restart Nightcap.
+- **Hide its panels but keep it running:** switch on **Hide its HUD panels**.
+- **Remove it:** pick **Remove…**. This deletes its folder, preferences,
+  saved data, files and the FastFlags it set.
 
 ## Write your own
 
-You need a text editor and a little JavaScript. Make a folder in `plugins/`,
-named after your plugin, with two files.
+You need a text editor and a little JavaScript. The quickest start is
+**New plugin → Create…** on the Plugins page: it writes the
+[TypeScript starter](#writing-in-typescript) into a new folder and opens it.
+To start from nothing, make a folder in `plugins/`, named after your plugin,
+with two files.
 
 **`plugins/hello-world/plugin.json`** describes the plugin:
 
@@ -136,7 +152,8 @@ await panel.hud({
 console.log("hello-world is running");
 ```
 
-Grant it `panels` in `state.json`, start Nightcap, and a small panel shows in
+Switch it on and allow `panels` on its page in Settings, start Nightcap, and a
+small panel shows in
 the top-right corner. The `console.log` line shows in Nightcap's log as
 `[plugins] hello-world: hello-world is running`.
 
@@ -154,8 +171,10 @@ so you write `main.ts` and compile it to `main.js`.
 
 The [TypeScript starter](examples/typescript-starter/) has everything set up:
 
-1. Copy the `typescript-starter` folder into `plugins/`, and rename it to your
-   plugin's id. Change `id` and `name` in its `plugin.json` to match.
+1. In Settings, go to **Plugins → New plugin → Create…**, give it a name, and
+   Nightcap writes the starter into its own folder and opens it. Or copy the
+   `typescript-starter` folder into `plugins/` by hand, rename it to your
+   plugin's id, and change `id` and `name` in its `plugin.json` to match.
 2. Edit `main.ts`.
 3. Compile it. You need [Node.js](https://nodejs.org):
 

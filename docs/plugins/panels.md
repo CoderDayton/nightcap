@@ -225,5 +225,5 @@ If a panel takes more than 2 ms to draw, Nightcap redraws it less often and
 says so in the log, so a heavy panel stays cheap on slow computers. Keep
 panels small and update only what changed, and this never comes up.
 
-People can hide every panel of a plugin by setting `"hud_hidden": true` for it
-in `state.json`.
+People can hide every panel of a plugin with **Hide its HUD panels** on its
+page in Settings. The plugin keeps running.

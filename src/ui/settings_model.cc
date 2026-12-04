@@ -1104,6 +1104,8 @@ const std::vector<SettingsPage>& SettingsPages() {
             "Empty CA certificate uses Fleasion's own, in "
             "~/.config/Fleasion/proxy_ca."},
        }},
+      // Built by plugins_page.cc from plugins/, not from config.yaml.
+      {"plugins", "Plugins", "view-app-grid-symbolic", "Integrations", {}},
       {"advanced",
        "Advanced",
        "applications-engineering-symbolic",

@@ -319,8 +319,8 @@ export const flags = Object.freeze({
 });
 
 // Roblox's public APIs, the ones that answer without signing in. Each needs
-// net.fetch and its host in "network"; leaving out the user ID means the
-// signed-in account, which needs account.read.
+// net.fetch; leaving out the user ID means the signed-in account, which needs
+// account.read.
 function robloxId(id, where) {
   if (!Number.isSafeInteger(id) || id <= 0) {
     throw new TypeError(`roblox.${where}: ${JSON.stringify(id)} is not a Roblox ID`);

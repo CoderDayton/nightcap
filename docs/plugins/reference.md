@@ -25,7 +25,6 @@ is `version` when the plugin has code (an `entry`).
   "description": "Shows which region your server is in.",
   "entry": "main.js",
   "capabilities": ["game.read", "net.fetch", "panels"],
-  "network": ["games.roblox.com"],
   "requires": [],
   "preferences": []
 }
@@ -39,7 +38,6 @@ is `version` when the plugin has code (an `entry`).
 | `author`, `description` | Shown to people. | Up to 64 and 300 characters. |
 | `entry` | The JavaScript file to run. | A `.js` file inside the folder. Leave it out for a plugin that only ships [FastFlags](#fastflags). |
 | `capabilities` | The permissions it asks for. | See [Permissions](README.md#permissions). |
-| `network` | Hosts `net.fetch` may reach. | Needed with `net.fetch`. Up to 32 host names, such as `games.roblox.com`. Only Roblox's public APIs, `*.rbxcdn.com` and `discord.com` are allowed. |
 | `requires` | Other plugins' ids that start first. | |
 | `preferences` | Settings people can change. | See [Preferences](#preferences). |
 
@@ -73,8 +71,8 @@ a `description` (up to 300 characters) and a `group`. Keys are lowercase
 letters, digits, `_`, `-` and `.`. A plugin can have up to 64.
 
 The values people pick are saved in `plugins/prefs/<id>.json`, as
-`{ "key": value }`. Until the Settings page exists, you change them by editing
-that file. Changes reach a running plugin within a moment, through
+`{ "key": value }`. People change them on the plugin's page in Settings, or by
+editing that file. Changes reach a running plugin within a moment, through
 `prefs.on("change")`. A value that doesn't fit its preference falls back to the
 default, and the log says so.
 
@@ -242,7 +240,7 @@ a `config.json`, up to 4 MiB each.
 
 ### net
 
-Needs `net.fetch`, plus each host in `network`.
+Needs `net.fetch`.
 
 ```js
 const response = await net.fetch("https://games.roblox.com/v1/games?universeIds=1");
@@ -252,17 +250,18 @@ if (response.ok) console.log(await response.json());
 - `net.fetch(url, { method, headers, body })` works like the browser's
   `fetch`. The response has `status`, `ok`, `headers`, `text()`, `json()` and
   `bytes()`.
-- Only `https` on port 443, to hosts that are both allowed and in your
-  `network` list. Redirects are checked the same way.
+- Only `https` on port 443, to Roblox's public APIs (`users`, `friends`,
+  `presence`, `games`, `thumbnails`, `groups`, `badges`, `avatar` and
+  `catalog.roblox.com`), `*.rbxcdn.com` and `discord.com`. Redirects are
+  checked the same way.
 - `discord.com` can only be read: GET and HEAD.
 - Up to 4 requests at once, a 1 MiB request body, a 4 MiB response, and 15
   seconds each.
 
 ### roblox
 
-Shortcuts for Roblox's public APIs. Each needs `net.fetch` and its host in
-`network`. Leaving out a user ID means the signed-in account, which also needs
-`account.read`.
+Shortcuts for Roblox's public APIs. Each needs `net.fetch`. Leaving out a
+user ID means the signed-in account, which also needs `account.read`.
 
 | Call | Host |
 | --- | --- |
@@ -381,7 +380,8 @@ Everything lives in `~/.config/mocktail/plugins/`:
 | Path | What it holds |
 | --- | --- |
 | `<id>/` | The plugin itself. |
-| `state.json` | Which plugins are on, and what each may do. |
+| `state.json` | Which plugins are on, and what each may do. Settings writes it. |
+| `status.json` | What the game last saw of each plugin: its state, why it stopped, and its last 20 lines of console output. The game writes it. |
 | `prefs/<id>.json` | The preferences people picked. |
 | `data/<id>.json` | The plugin's `data`. |
 | `flags/<id>.json` | Flags set with `flags.set`. |

@@ -141,7 +141,7 @@ declare module "nightcap:plugin" {
     json<T = Json>(): Promise<T>;
     bytes(): Promise<Uint8Array>;
   }
-  /** Needs "net.fetch", and the host in plugin.json "network". */
+  /** Needs "net.fetch". Reaches Roblox's public APIs, *.rbxcdn.com and discord.com. */
   export const net: {
     fetch(url: string, init?: FetchInit): Promise<FetchResponse>;
   };
@@ -189,7 +189,7 @@ declare module "nightcap:plugin" {
     url: string;
   }
   /**
-   * Each needs "net.fetch" and its host in "network". Leaving out a user ID
+   * Each needs "net.fetch". Leaving out a user ID
    * means the signed-in account, which needs "account.read". Lists take 1 to 100 IDs.
    */
   export const roblox: {
