@@ -53,6 +53,17 @@
     <binary>mocktail</binary>
   </provides>
   <releases>
+    <release version="0.6.0" date="2026-12-04">
+      <description>
+        <ul>
+          <li>Early plugin support: sandboxed JavaScript plugins that run only with the permissions you give them.</li>
+          <li>Discord can show your activity as Roblox's own app, and more settings apply while Roblox runs.</li>
+          <li>Voice chat connects again, and the audio device menu is back, on Roblox 2.749.</li>
+          <li>Icons no longer stay blank after moving quickly through the app.</li>
+          <li>Crash reports are complete more often.</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.5.7" date="2026-12-02">
       <description>
         <ul>

@@ -9,7 +9,7 @@
 
 cmake_minimum_required(VERSION 3.20)
 project(Mocktail
-  VERSION 0.5.7
+  VERSION 0.6.0
   DESCRIPTION "Android Roblox compatibility runtime for Linux"
   LANGUAGES CXX
 )
@@ -915,6 +915,11 @@ install(FILES
     config/roblox_host_abi_reference.json
     config/roblox_signing_certificates.json
   DESTINATION "${MOCKTAIL_INSTALL_DATA_DIR}/metadata"
+)
+# MIT requires the notice to travel with nightcap_plugins.
+install(FILES third_party/quickjs-ng/LICENSE
+  DESTINATION "${MOCKTAIL_INSTALL_DATA_DIR}/licenses"
+  RENAME quickjs-ng.txt
 )
 # The installed desktop entry names the binary by its install path, so it
 # launches from sessions whose PATH lacks the install prefix. Uses the prefix

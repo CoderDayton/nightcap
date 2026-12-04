@@ -5,6 +5,8 @@ Release notes on GitHub are taken from the matching section here.
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-04
+
 ### Added
 
 - Settings > Discord can show your activity as Roblox's own Discord app instead of Nightcap's. Changing
@@ -43,7 +45,6 @@ Release notes on GitHub are taken from the matching section here.
   under Roblox's rate limit; your own values for the two thumbnail flags still win.
 - Nix builds of Nightcap can now move to Roblox builds newer than the pinned one. The runtime always
   carries an ELF build ID, and the updater reads it from the real binary instead of a package's wrapper.
-
 - Server-info overlay settings saved while Roblox is updating or loading now apply, instead of being
   ignored until you change them again.
 - More settings apply while Roblox runs: audio devices, raw mouse input, stick deadzone, window title,
@@ -784,7 +785,8 @@ First Nightcap release, forked from komaruworld/mocktail.
 - The FMOD output-device bridge is optional, so the updater no longer fails without it.
 - The AppImage build no longer fails on stale checksums for the slimmed Arch packages.
 
-[Unreleased]: https://github.com/CoderDayton/nightcap/compare/v0.5.7...HEAD
+[Unreleased]: https://github.com/CoderDayton/nightcap/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/CoderDayton/nightcap/releases/tag/v0.6.0
 [0.5.7]: https://github.com/CoderDayton/nightcap/releases/tag/v0.5.7
 [0.5.6]: https://github.com/CoderDayton/nightcap/releases/tag/v0.5.6
 [0.5.5]: https://github.com/CoderDayton/nightcap/releases/tag/v0.5.5
