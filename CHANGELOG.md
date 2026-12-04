@@ -20,6 +20,8 @@ Release notes on GitHub are taken from the matching section here.
 - Roblox 2.749 keeps the audio device menu; its device list moved within FMOD's object.
 - Icons no longer stay blank after moving quickly through the app. Thumbnail requests are paced to stay
   under Roblox's rate limit; your own values for the two thumbnail flags still win.
+- Nix builds of Nightcap can now move to Roblox builds newer than the pinned one. The runtime always
+  carries an ELF build ID, and the updater reads it from the real binary instead of a package's wrapper.
 
 ### Changed
 

@@ -107,6 +107,15 @@ PayloadStoreResult AddMissingVoiceLibrary(
     const ExpectedPayloadIdentity& identity,
     const std::filesystem::path& workspace);
 
+// An installed updater launches <prefix>/bin/mocktail, which a package may make
+// a wrapper with no build ID, so the runtime beside the updater identifies the
+// build.
+struct RuntimeLocation {
+  std::filesystem::path launcher;
+  std::filesystem::path binary;
+};
+RuntimeLocation LocateRuntime(const std::filesystem::path& updater);
+
 UpdateResult RunUpdate(const UpdatePaths& paths, const UpdateRequest& request,
                        const ApkProvider* source = nullptr);
 

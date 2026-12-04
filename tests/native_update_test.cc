@@ -213,6 +213,32 @@ nlohmann::json WriteVoicePayload(const std::filesystem::path& prepared,
 
 // Nothing restages the newest Roblox, so a 2.749 approved by an older
 // Nightcap has to be repaired in place.
+TEST(LocateRuntimeTest, IdentifiesTheRealRuntimeBehindAWrapper) {
+  TemporaryDirectory temporary;
+  const std::filesystem::path prefix = temporary.root();
+  const std::filesystem::path runtime_dir = prefix / "lib/mocktail";
+  const std::filesystem::path updater = runtime_dir / "mocktail_updater";
+  Write(updater, "updater");
+  Write(prefix / "bin/mocktail", "#!/bin/sh\nexec real\n");
+
+  // Without a runtime beside the updater, the launcher is all there is.
+  RuntimeLocation location = LocateRuntime(updater);
+  EXPECT_EQ(location.launcher, prefix / "bin/mocktail");
+  EXPECT_EQ(location.binary, prefix / "bin/mocktail");
+
+  Write(runtime_dir / "mocktail", "real runtime");
+  location = LocateRuntime(updater);
+  EXPECT_EQ(location.launcher, prefix / "bin/mocktail");
+  EXPECT_EQ(location.binary, runtime_dir / "mocktail");
+
+  // A build tree has no bin/ wrapper.
+  const std::filesystem::path build = prefix / "build";
+  Write(build / "mocktail", "real runtime");
+  location = LocateRuntime(build / "mocktail_updater");
+  EXPECT_EQ(location.launcher, build / "mocktail");
+  EXPECT_EQ(location.binary, build / "mocktail");
+}
+
 TEST(RepairCurrentTest, RepairsAnApprovedBuildMissingTheVoiceLibraryOrBridge) {
   TemporaryDirectory temporary;
   const std::string split =

@@ -898,6 +898,28 @@ PayloadStoreResult AddMissingVoiceLibrary(
   return result;
 }
 
+RuntimeLocation LocateRuntime(const std::filesystem::path& updater) {
+  const std::filesystem::path directory = updater.parent_path();
+  RuntimeLocation location;
+  location.launcher = directory / "mocktail";
+  const std::string library = directory.parent_path().filename().string();
+  if (directory.filename() == "mocktail" &&
+      (library == "lib" || library == "lib64" || library == "libexec")) {
+    const std::filesystem::path public_runtime =
+        directory.parent_path().parent_path() / "bin/mocktail";
+    std::error_code error;
+    if (std::filesystem::is_regular_file(public_runtime, error)) {
+      location.launcher = public_runtime;
+    }
+  }
+  // The runtime beside the updater is the same build without any wrapper.
+  std::error_code error;
+  location.binary = std::filesystem::is_regular_file(directory / "mocktail", error)
+                        ? directory / "mocktail"
+                        : location.launcher;
+  return location;
+}
+
 UpdateResult RunUpdate(const UpdatePaths& paths, const UpdateRequest& request,
                        const ApkProvider* source) {
   UpdateResult result;

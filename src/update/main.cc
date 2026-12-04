@@ -152,23 +152,14 @@ mocktail::update::UpdatePaths ResolvePaths() {
   paths.host_abi_reference_profile =
       Environment("MOCKTAIL_UPDATE_HOST_ABI_REFERENCE")
           .value_or(default_host_abi_reference.string());
-  const std::filesystem::path executable = ExecutablePath();
-  std::filesystem::path runtime = executable.parent_path() / "mocktail";
-  if (executable.parent_path().filename() == "mocktail" &&
-      (executable.parent_path().parent_path().filename() == "lib" ||
-       executable.parent_path().parent_path().filename() == "lib64" ||
-       executable.parent_path().parent_path().filename() == "libexec")) {
-    const std::filesystem::path public_runtime =
-        executable.parent_path().parent_path().parent_path() / "bin/mocktail";
-    std::error_code error;
-    if (std::filesystem::is_regular_file(public_runtime, error)) {
-      runtime = public_runtime;
-    }
-  }
-  paths.runtime_launcher =
-      Environment("MOCKTAIL_UPDATE_CANARY_BIN").value_or(runtime.string());
-  paths.runtime_binary = Environment("MOCKTAIL_UPDATE_RUNTIME_BINARY")
-                             .value_or(paths.runtime_launcher.string());
+  const mocktail::update::RuntimeLocation runtime =
+      mocktail::update::LocateRuntime(ExecutablePath());
+  const std::optional<std::string> canary_bin =
+      Environment("MOCKTAIL_UPDATE_CANARY_BIN");
+  paths.runtime_launcher = canary_bin.value_or(runtime.launcher.string());
+  paths.runtime_binary =
+      Environment("MOCKTAIL_UPDATE_RUNTIME_BINARY")
+          .value_or(canary_bin ? *canary_bin : runtime.binary.string());
   return paths;
 }
 
