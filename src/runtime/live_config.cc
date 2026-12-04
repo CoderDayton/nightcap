@@ -51,10 +51,10 @@ std::shared_ptr<const Environment> CopyProcessEnvironment() {
   return std::make_shared<CopiedEnvironment>();
 }
 
-// The on/off switch and application ID wait for a restart.
+// The on/off switch waits for a restart.
 bool SameDiscordDisplay(const DiscordRpcConfig& a, const DiscordRpcConfig& b) {
   const auto shown = [](const DiscordRpcConfig& c) {
-    return std::tie(c.show_place_name, c.show_elapsed_time, c.join_enabled,
+    return std::tie(c.application_id, c.show_place_name, c.show_elapsed_time, c.join_enabled,
                     c.public_servers_only, c.join_button_label, c.text.title,
                     c.text.browsing, c.text.joining, c.text.playing,
                     c.text.state, c.text.unknown_place, c.images.large,

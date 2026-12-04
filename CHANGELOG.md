@@ -5,6 +5,11 @@ Release notes on GitHub are taken from the matching section here.
 
 ## [Unreleased]
 
+### Added
+
+- Settings > Discord can show your activity as Roblox's own Discord app instead of Nightcap's. Changing
+  the app or application ID applies while Roblox runs.
+
 ### Fixed
 
 - Crash reports are complete more often. When two threads crash at once, the second waits for the first

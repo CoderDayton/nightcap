@@ -493,8 +493,16 @@ RuntimeConfig RuntimeConfig::FromEnvironment(const Environment& environment) {
   config.discord_rpc_.join_button_label = environment.GetOr(
       "MOCKTAIL_DISCORD_RPC_JOIN_BUTTON_LABEL",
       config.discord_rpc_.join_button_label);
-  config.discord_rpc_.application_id = environment.GetOr(
+  // An ID of your own wins over the app picked; the bundled one saved by hand
+  // does not count as your own.
+  const std::string app = environment.GetOr("MOCKTAIL_DISCORD_APP", "nightcap");
+  std::string application_id = environment.GetOr(
       "MOCKTAIL_DISCORD_APPLICATION_ID", MOCKTAIL_DISCORD_APPLICATION_ID);
+  if (app == "roblox" && (application_id.empty() ||
+                          application_id == MOCKTAIL_DISCORD_APPLICATION_ID)) {
+    application_id = kRobloxDiscordApplicationId;
+  }
+  config.discord_rpc_.application_id = std::move(application_id);
   config.discord_rpc_.text.browsing = environment.GetOr(
       "MOCKTAIL_DISCORD_RPC_TEXT_BROWSING",
       config.discord_rpc_.text.browsing);
@@ -531,6 +539,7 @@ RuntimeConfig RuntimeConfig::FromEnvironment(const Environment& environment) {
   }
   config.discord_rpc_valid_ =
       discord_booleans_valid && discord_presence_valid &&
+      (app == "nightcap" || app == "roblox") &&
       IsDiscordApplicationId(config.discord_rpc_.application_id) &&
       IsDiscordText(config.discord_rpc_.join_button_label, 32) &&
       IsDiscordText(config.discord_rpc_.text.browsing, 128) &&

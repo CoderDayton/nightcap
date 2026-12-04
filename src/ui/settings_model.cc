@@ -35,8 +35,7 @@ std::vector<SettingsPage> MarkLive(std::vector<SettingsPage> pages) {
       for (Setting& setting : group.settings) {
         const std::string_view key = setting.key;
         const bool presence = key.substr(0, kDiscord.size()) == kDiscord &&
-                              key != "integrations.discord_rpc.enabled" &&
-                              key != "integrations.discord_rpc.application_id";
+                              key != "integrations.discord_rpc.enabled";
         if (presence || key == "window.title" || key == "input.raw_mouse" ||
             key == "input.controller_deadzone" ||
             key == "performance.memory_limit_mb" ||
@@ -1022,13 +1021,20 @@ const std::vector<SettingsPage>& SettingsPages() {
                 {"integrations.discord_rpc.show_elapsed_time",
                  "Show elapsed time", "", SettingKind::kToggle, {}, "true",
                  {}},
+                {"integrations.discord_rpc.app",
+                 "Discord app",
+                 "Roblox shows your activity as Roblox itself.",
+                 SettingKind::kChoice,
+                 {{"nightcap", "Nightcap"}, {"roblox", "Roblox"}},
+                 "nightcap",
+                 {}},
                 {"integrations.discord_rpc.application_id",
                  "Application ID", "", SettingKind::kText, {}, "", {}},
             },
             {},
             {},
             false,
-            "Empty Application ID uses Nightcap's own Discord app."},
+            "Empty Application ID uses the Discord app picked above."},
            {"Join button",
             {
                 {"integrations.discord_rpc.join.enabled",

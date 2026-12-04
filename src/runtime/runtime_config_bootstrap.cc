@@ -196,7 +196,10 @@ integrations:
     #   large_text: "{place_name}"
     #   small: roblox_small
     #   small_text: Roblox
-    # Advanced: overrides the application bundled by the package maintainer.
+    # nightcap (default) or roblox: which Discord app shows your activity.
+    # Roblox's app has no asset keys, so only image URLs show with it.
+    # app: nightcap
+    # Advanced: your own Discord application. It replaces app.
     # application_id: 123456789012345678
 
 window:

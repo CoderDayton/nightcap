@@ -219,6 +219,7 @@ bool ValidateAndMap(const ValueMap& yaml, ValueMap* environment,
       "integrations.discord_rpc.enabled",
       "integrations.discord_rpc.show_place_name",
       "integrations.discord_rpc.show_elapsed_time",
+      "integrations.discord_rpc.app",
       "integrations.discord_rpc.application_id",
       "integrations.discord_rpc.join.enabled",
       "integrations.discord_rpc.join.public_servers_only",
@@ -678,6 +679,13 @@ bool ValidateAndMap(const ValueMap& yaml, ValueMap* environment,
        }) {
     if (const auto configured = value(key))
       (*environment)[std::string(variable)] = *configured;
+  }
+  if (const auto app = value("integrations.discord_rpc.app")) {
+    if (*app != "nightcap" && *app != "roblox") {
+      *error = "integrations.discord_rpc.app must be nightcap or roblox";
+      return false;
+    }
+    (*environment)["MOCKTAIL_DISCORD_APP"] = *app;
   }
   if (const auto application_id =
           value("integrations.discord_rpc.application_id");

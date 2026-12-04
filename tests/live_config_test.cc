@@ -109,5 +109,14 @@ TEST_F(LiveConfigTest, ReportsPresenceTextAndTitle) {
   EXPECT_FALSE(change->after.discord_rpc().show_place_name);
 }
 
+TEST_F(LiveConfigTest, ReportsAChangedDiscordApp) {
+  LiveConfigReloader reloader = Reloader();
+  Save("version: 1\nintegrations:\n  discord_rpc:\n    app: roblox\n");
+  const auto change = reloader.Poll();
+
+  ASSERT_TRUE(change.has_value());
+  EXPECT_EQ(change->after.discord_rpc().application_id, "363445589247131668");
+}
+
 }  // namespace
 }  // namespace mocktail::runtime
