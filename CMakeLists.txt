@@ -765,6 +765,10 @@ add_custom_target(mocktail_freebsd_socket_helper_build ALL
 add_dependencies(mocktail mocktail_freebsd_socket_helper_build)
 endif()
 
+# Update approvals are tied to the runtime's build ID. Some toolchains, such as
+# nixpkgs', do not emit one by default.
+target_link_options(mocktail PRIVATE "LINKER:--build-id=sha1")
+
 set_target_properties(mocktail PROPERTIES
   BUILD_RPATH   "\$ORIGIN"
   INSTALL_RPATH "\$ORIGIN;\$ORIGIN/../${CMAKE_INSTALL_LIBDIR}/mocktail"
