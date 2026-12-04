@@ -158,13 +158,19 @@ TEST_F(PluginStateStoreTest, ConcurrentUpdatesAreNotLost) {
   auto worker = [this](const std::string& id) {
     for (int round = 0; round < kRounds; ++round) {
       std::string error;
-      ASSERT_TRUE(UpdateState(
-          path_,
-          [&](PluginStates& plugins) {
-            plugins[id].consented_version = std::to_string(round + 1);
-          },
-          &error))
-          << error;
+      bool saved = false;
+      // On a slow disk one worker can keep the other off the lock past its
+      // wait. That is refused, not lost, so ask again.
+      do {
+        error.clear();
+        saved = UpdateState(
+            path_,
+            [&](PluginStates& plugins) {
+              plugins[id].consented_version = std::to_string(round + 1);
+            },
+            &error);
+      } while (!saved && error.find("still locked") != std::string::npos);
+      ASSERT_TRUE(saved) << error;
     }
   };
   std::thread first(worker, "first-plugin");
