@@ -7,20 +7,20 @@ Release notes on GitHub are taken from the matching section here.
 
 ### Added
 
-- Early plugin support: JavaScript plugins in a `plugins` folder beside `config.yaml` run in a sandboxed
-  helper, each with its own memory, run-time and CPU limits. A plugin runs only once it is switched on
-  and can use only the permissions granted to it. The Plugins page in Settings lists each plugin with its
-  status, switches it on or off, edits its preferences, shows its recent output, and removes it. It also
-  creates a new plugin from the TypeScript starter, and imports a plugin folder or a `.zip` of one: it
-  checks the plugin can run, lists what it can do and any risky code, and installs it only if you agree.
-  Enabled plugins can set FastFlags for the next launch, from a shipped `flags.json` or, with
-  `flags.write`, while running; your `fflags.json` wins.
-  With `panels`, a plugin can show up to two HUD panels over the game, styled and placed as it likes.
-  Every plugin hears which Roblox version is running, and when Roblox has drawn its first frame.
-  With `server.read`, it sees the server's location, your ping and FPS, as the server-info HUD does.
-  With `media.read`, it can see the song playing in Spotify or another media player. `net.fetch` can
-  also read from `discord.com`. [docs/plugins](docs/plugins/README.md) explains how to write one, with
-  a Now Playing example and a TypeScript starter.
+#### Plugins
+
+- Early plugin support. JavaScript plugins live in a `plugins` folder next to `config.yaml`. Each runs
+  in its own sandbox with memory and CPU limits, only when you switch it on, and only with the
+  permissions you give it.
+- A Plugins page in Settings shows each plugin's status and recent output, switches it on or off, edits
+  its settings, and removes it.
+- Import a plugin from a folder or `.zip`. Nightcap checks it runs, shows what it can do and any risky
+  code, and installs it only if you agree. New plugins can start from a TypeScript starter.
+- Plugins can set FastFlags for your next launch. Your own `fflags.json` still wins.
+- Plugins can show up to two HUD panels over the game.
+- Plugins can see the Roblox version, your server's location, ping and FPS, and the song playing in
+  Spotify or another media player, if you allow it.
+- [docs/plugins](docs/plugins/README.md) covers writing a plugin, with a Now Playing example.
 
 ### Fixed
 
