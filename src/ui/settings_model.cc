@@ -26,6 +26,29 @@ Setting Live(Setting setting) {
   return setting;
 }
 
+// Followed by LiveConfigReloader. The mic row is not: turning it on or off
+// still takes a restart.
+std::vector<SettingsPage> MarkLive(std::vector<SettingsPage> pages) {
+  constexpr std::string_view kDiscord = "integrations.discord_rpc.";
+  for (SettingsPage& page : pages) {
+    for (SettingsGroup& group : page.groups) {
+      for (Setting& setting : group.settings) {
+        const std::string_view key = setting.key;
+        const bool presence = key.substr(0, kDiscord.size()) == kDiscord &&
+                              key != "integrations.discord_rpc.enabled" &&
+                              key != "integrations.discord_rpc.application_id";
+        if (presence || key == "window.title" || key == "input.raw_mouse" ||
+            key == "input.controller_deadzone" ||
+            key == "performance.memory_limit_mb" ||
+            key == "audio.output_device") {
+          setting.live = true;
+        }
+      }
+    }
+  }
+  return pages;
+}
+
 Setting ConfirmOff(Setting setting, std::string_view title,
                    std::string_view body) {
   setting.confirm_off_title = title;
@@ -470,7 +493,7 @@ bool IsUtf8Text(std::string_view text) {
 }  // namespace
 
 const std::vector<SettingsPage>& SettingsPages() {
-  static const std::vector<SettingsPage> pages = {
+  static std::vector<SettingsPage> built = {
       {"graphics",
        "Graphics",
        "video-display-symbolic",
@@ -698,8 +721,7 @@ const std::vector<SettingsPage>& SettingsPages() {
                 {"input.controller_deadzone",
                  "Stick deadzone",
                  "How far a stick moves before it counts, in percent. Raise "
-                 "it if the camera or character drifts on its own. Requires a "
-                 "restart.",
+                 "it if the camera or character drifts on its own.",
                  SettingKind::kNumber,
                  {},
                  "5",
@@ -1246,6 +1268,7 @@ const std::vector<SettingsPage>& SettingsPages() {
             }},
        }},
   };
+  static const std::vector<SettingsPage> pages = MarkLive(std::move(built));
   return pages;
 }
 
