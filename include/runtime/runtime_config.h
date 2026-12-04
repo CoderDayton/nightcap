@@ -108,6 +108,10 @@ struct DiscordRpcImagesConfig {
   std::string small_text = "Roblox";
 };
 
+// Roblox's own Discord application. It has none of Nightcap's asset keys.
+inline constexpr std::string_view kRobloxDiscordApplicationId =
+    "363445589247131668";
+
 struct DiscordRpcConfig {
   bool enabled = true;
   bool show_place_name = true;

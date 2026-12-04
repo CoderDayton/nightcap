@@ -478,6 +478,102 @@ TEST(DiscordRpcTest, PublishesLifecycleActivitiesOverDiscordIpc) {
   std::filesystem::remove_all(directory, ignored);
 }
 
+TEST(DiscordRpcTest, RobloxAppKeepsUrlImagesAndDropsAssetKeys) {
+  DiscordRpcConfig config;
+  config.application_id = "363445589247131668";
+  const RobloxExperienceLaunchRequest request = PublicServer();
+
+  const DiscordRpcActivity activity = BuildDiscordRpcActivity(
+      config, RobloxExperiencePresencePhase::kPlaying, &request, "Place", 1,
+      "https://tr.rbxcdn.com/example/512/512/Image/Png");
+
+  EXPECT_EQ(activity.large_image,
+            "https://tr.rbxcdn.com/example/512/512/Image/Png");
+  EXPECT_TRUE(activity.small_image.empty());
+}
+
+TEST(DiscordRpcTest, ReconnectsWhenTheApplicationChanges) {
+  char directory_pattern[] = "/tmp/mocktail_discord_rpc_XXXXXX";
+  char* directory = mkdtemp(directory_pattern);
+  ASSERT_NE(directory, nullptr);
+  const std::string socket_path = std::string(directory) + "/discord-ipc-0";
+  const int listener = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+  ASSERT_GE(listener, 0);
+  sockaddr_un address{};
+  address.sun_family = AF_UNIX;
+  ASSERT_LT(socket_path.size(), sizeof(address.sun_path));
+  std::memcpy(address.sun_path, socket_path.c_str(), socket_path.size() + 1);
+  ASSERT_EQ(bind(listener, reinterpret_cast<const sockaddr*>(&address),
+                 sizeof(address)),
+            0);
+  ASSERT_EQ(listen(listener, 2), 0);
+  const timeval timeout{4, 0};
+  // Bounds accept(), so a client that never reconnects fails instead of hanging.
+  ASSERT_EQ(setsockopt(listener, SOL_SOCKET, SO_RCVTIMEO, &timeout,
+                       sizeof(timeout)),
+            0);
+  const char* previous_runtime = std::getenv("XDG_RUNTIME_DIR");
+  const std::optional<std::string> saved_runtime =
+      previous_runtime != nullptr ? std::optional<std::string>(previous_runtime)
+                                  : std::nullopt;
+  ASSERT_EQ(setenv("XDG_RUNTIME_DIR", directory, 1), 0);
+
+  std::mutex mutex;
+  std::condition_variable condition;
+  std::vector<std::string> handshakes;
+  std::thread server([&]() {
+    for (int connection = 0; connection < 2; ++connection) {
+      const int client = accept4(listener, nullptr, nullptr, SOCK_CLOEXEC);
+      if (client < 0) return;
+      (void)setsockopt(client, SOL_SOCKET, SO_RCVTIMEO, &timeout,
+                       sizeof(timeout));
+      uint32_t opcode = 0;
+      std::string payload;
+      if (ReadTestFrame(client, &opcode, &payload) &&
+          WriteTestFrame(client, 1,
+                         R"({"cmd":"DISPATCH","data":{},"evt":"READY"})")) {
+        {
+          std::lock_guard<std::mutex> lock(mutex);
+          handshakes.push_back(payload);
+          condition.notify_all();
+        }
+        while (ReadTestFrame(client, &opcode, &payload)) {
+        }
+      }
+      (void)close(client);
+    }
+  });
+  const auto connected = [&](std::size_t count) {
+    std::unique_lock<std::mutex> lock(mutex);
+    return condition.wait_for(lock, std::chrono::seconds(4),
+                              [&]() { return handshakes.size() >= count; });
+  };
+
+  DiscordRpcConfig config;
+  config.application_id = "123456789012345678";
+  DiscordRpcSession session(config);
+  std::string detail;
+  ASSERT_TRUE(session.Start(&detail)) << detail;
+  EXPECT_TRUE(connected(1));
+  config.application_id = "363445589247131668";
+  session.Reconfigure(config);
+  EXPECT_TRUE(connected(2));
+  session.Stop();
+  server.join();
+
+  ASSERT_EQ(handshakes.size(), 2U);
+  EXPECT_NE(handshakes[1].find("363445589247131668"), std::string::npos);
+
+  if (saved_runtime.has_value()) {
+    EXPECT_EQ(setenv("XDG_RUNTIME_DIR", saved_runtime->c_str(), 1), 0);
+  } else {
+    EXPECT_EQ(unsetenv("XDG_RUNTIME_DIR"), 0);
+  }
+  (void)close(listener);
+  std::error_code ignored;
+  std::filesystem::remove_all(directory, ignored);
+}
+
 }  // namespace
 }  // namespace runtime
 }  // namespace mocktail

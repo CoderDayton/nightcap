@@ -545,8 +545,10 @@ DiscordRpcActivity BuildDiscordRpcActivity(
   const auto render_text = [&](std::string_view text) {
     return TruncateUtf8(render(text), 128);
   };
-  const auto is_image = [](std::string_view image) {
-    return IsSafeExternalImageUrl(image) || IsDiscordAssetKey(image);
+  // Asset keys belong to the app they were uploaded to.
+  const bool keys = config.application_id != kRobloxDiscordApplicationId;
+  const auto is_image = [keys](std::string_view image) {
+    return IsSafeExternalImageUrl(image) || (keys && IsDiscordAssetKey(image));
   };
 
   DiscordRpcActivity activity;
@@ -600,7 +602,9 @@ class DiscordRpcSession::Impl final {
     std::lock_guard<std::mutex> lock(mutex_);
     shown_ = next;
     shown_.enabled = config_.enabled;
-    shown_.application_id = config_.application_id;
+    if (shown_.application_id.empty()) {
+      shown_.application_id = config_.application_id;
+    }
     ++revision_;
     condition_.notify_all();
   }
@@ -746,6 +750,7 @@ class DiscordRpcSession::Impl final {
 
   void Run() {
     int descriptor = -1;
+    std::string connected_application;
     uint64_t published_revision = 0;
     uint64_t nonce = 1;
     std::deque<std::chrono::steady_clock::time_point> activity_updates;
@@ -768,10 +773,17 @@ class DiscordRpcSession::Impl final {
           resolve_metadata_after_publish = true;
         }
       }
+      // Discord fixes the application at the handshake.
+      if (descriptor >= 0 &&
+          connected_application != desired.config.application_id) {
+        (void)SetDiscordActivity(descriptor, nullptr, nonce++);
+        (void)close(descriptor);
+        descriptor = -1;
+      }
       if (descriptor < 0) {
         descriptor = ConnectDiscord();
         if (descriptor < 0 ||
-            !HandshakeDiscord(descriptor, config_.application_id)) {
+            !HandshakeDiscord(descriptor, desired.config.application_id)) {
           if (descriptor >= 0) {
             (void)close(descriptor);
             descriptor = -1;
@@ -782,6 +794,7 @@ class DiscordRpcSession::Impl final {
           continue;
         }
         std::fprintf(stderr, "  [discord-rpc] connected to Discord Desktop\n");
+        connected_application = desired.config.application_id;
         published_revision = 0;
       }
       const bool wait_for_place_metadata =
