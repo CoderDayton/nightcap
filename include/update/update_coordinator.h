@@ -82,6 +82,40 @@ std::vector<UpdateCandidatePlan> PlanUpdateCandidates(
     const SupportedPayloadProfile& preferred, const ProviderVersion* latest,
     const PayloadStoreResult& current, const PayloadStoreResult& installed);
 
+// Guest-ABI native libraries the candidate payload's APKs ship that the
+// reference payload's did not, other than those Nightcap loads itself. Empty
+// when the reference has no APKs to compare against.
+std::vector<std::string> NewNativeLibraries(
+    const std::filesystem::path& reference_payload,
+    const std::filesystem::path& candidate_payload, std::string* error);
+
+// True when a compatibility manifest's profile has no FMOD output-device
+// bridge, so an approved build keeps no audio device menu. False when the
+// manifest cannot be read.
+bool LacksFmodBridge(const std::filesystem::path& compatibility_manifest);
+
+// True when `current` was approved by probation and its payload lacks the
+// voice chat library its APK ships, or its profile lacks the FMOD bridge.
+// Nothing restages the newest Roblox, so these are repaired in place.
+bool NeedsRepair(const PayloadStoreResult& current);
+
+// Restages `staged` from its own APKs when they ship librobloxwebrtc.so and
+// the payload, staged before Nightcap kept that library, lacks it. Returns
+// `staged` unchanged when there is nothing to add.
+PayloadStoreResult AddMissingVoiceLibrary(
+    const UpdatePaths& paths, const PayloadStoreResult& staged,
+    const ExpectedPayloadIdentity& identity,
+    const std::filesystem::path& workspace);
+
+// An installed updater launches <prefix>/bin/mocktail, which a package may make
+// a wrapper with no build ID, so the runtime beside the updater identifies the
+// build.
+struct RuntimeLocation {
+  std::filesystem::path launcher;
+  std::filesystem::path binary;
+};
+RuntimeLocation LocateRuntime(const std::filesystem::path& updater);
+
 UpdateResult RunUpdate(const UpdatePaths& paths, const UpdateRequest& request,
                        const ApkProvider* source = nullptr);
 

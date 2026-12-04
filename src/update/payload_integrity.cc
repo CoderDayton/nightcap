@@ -372,6 +372,21 @@ PayloadIntegrityResult InspectPreparedPayload(
       document["assets"]["file_count"].get<std::size_t>();
   result.metadata.asset_tree_sha256 =
       document["assets"].value("sha256_tree", "");
+  if (document["sha256"].contains("librobloxwebrtc")) {
+    const auto& webrtc = document["sha256"]["librobloxwebrtc"];
+    const auto status = std::filesystem::symlink_status(
+        directory / "librobloxwebrtc.so", filesystem_error);
+    if (!webrtc.is_string() || !LowerHex(webrtc.get<std::string>(), 64)) {
+      result.error = "payload metadata identity or hashes are invalid";
+      return result;
+    }
+    if (filesystem_error || !std::filesystem::is_regular_file(status) ||
+        std::filesystem::is_symlink(status)) {
+      result.error = "payload is missing regular file: librobloxwebrtc.so";
+      return result;
+    }
+    result.metadata.webrtc_library_sha256 = webrtc.get<std::string>();
+  }
   if (result.metadata.package_name != "com.roblox.client" ||
       result.metadata.version_name.empty() ||
       result.metadata.version_code == 0 ||
@@ -393,12 +408,16 @@ PayloadIntegrityResult VerifyPreparedPayload(
     const std::filesystem::path& digest_record_directory) {
   PayloadIntegrityResult result = InspectPreparedPayload(directory);
   if (!result) return result;
-  const std::array<std::pair<std::filesystem::path, std::string>, 3> files = {{
+  std::vector<std::pair<std::filesystem::path, std::string>> files = {
       {"libroblox.so", result.metadata.library_sha256},
       {"sober_apk/base.apk", result.metadata.base_apk_sha256},
       {std::filesystem::path("sober_apk") / compat::kGuestSplitApkFile,
        result.metadata.split_apk_sha256},
-  }};
+  };
+  if (!result.metadata.webrtc_library_sha256.empty()) {
+    files.emplace_back("librobloxwebrtc.so",
+                       result.metadata.webrtc_library_sha256);
+  }
   for (const auto& [relative, expected] : files) {
     const std::filesystem::path path = directory / relative;
     const std::string actual = compat::RememberedFileDigest(

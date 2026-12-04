@@ -171,4 +171,38 @@ BuildIdResult ReadElfBuildId(const std::string& path) {
   return Failure(path + " has no GNU build ID");
 }
 
+std::vector<std::string> ReadElfUndefinedImports(const std::string& path) {
+  std::vector<std::string> imports;
+  if (path.empty() || elf_version(EV_CURRENT) == EV_NONE) return imports;
+  const FileDescriptor descriptor(open(path.c_str(), O_RDONLY | O_CLOEXEC));
+  if (descriptor.get() < 0) return imports;
+  const std::unique_ptr<Elf, ElfDeleter> elf(
+      elf_begin(descriptor.get(), ELF_C_READ_MMAP, nullptr));
+  if (elf == nullptr || elf_kind(elf.get()) != ELF_K_ELF ||
+      gelf_getclass(elf.get()) != ELFCLASS64) {
+    return imports;
+  }
+  // libelf bounds-checks the headers, the symbol data and every name.
+  Elf_Scn* section = nullptr;
+  while ((section = elf_nextscn(elf.get(), section)) != nullptr) {
+    GElf_Shdr header{};
+    if (gelf_getshdr(section, &header) == nullptr) return {};
+    if (header.sh_type != SHT_DYNSYM || header.sh_entsize == 0) continue;
+    Elf_Data* data = elf_getdata(section, nullptr);
+    if (data == nullptr) return {};
+    const std::size_t count = data->d_size / header.sh_entsize;
+    for (std::size_t index = 0; index < count; ++index) {
+      GElf_Sym symbol{};
+      if (gelf_getsym(data, static_cast<int>(index), &symbol) == nullptr ||
+          symbol.st_shndx != SHN_UNDEF) {
+        continue;
+      }
+      const char* name =
+          elf_strptr(elf.get(), header.sh_link, symbol.st_name);
+      if (name != nullptr && name[0] != '\0') imports.emplace_back(name);
+    }
+  }
+  return imports;
+}
+
 }  // namespace mocktail::compat

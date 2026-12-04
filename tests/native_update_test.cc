@@ -100,14 +100,12 @@ std::string MetadataRecord(std::string_view version_name,
   return record;
 }
 
-bool CreateZip(const std::filesystem::path& path) {
+bool CreateZipWith(
+    const std::filesystem::path& path,
+    const std::vector<std::pair<std::string, std::string>>& entries) {
+  std::filesystem::create_directories(path.parent_path());
   zipFile archive = zipOpen64(path.c_str(), APPEND_STATUS_CREATE);
   if (archive == nullptr) return false;
-  const std::vector<std::pair<std::string, std::string>> entries = {
-      {"ignored.txt", "ignored"},
-      {"assets/content/first.txt", "first"},
-      {"assets/nested/second.txt", "second"},
-  };
   for (const auto& [name, contents] : entries) {
     if (zipOpenNewFileInZip64(archive, name.c_str(), nullptr, nullptr, 0,
                               nullptr, 0, nullptr, Z_DEFLATED,
@@ -120,6 +118,211 @@ bool CreateZip(const std::filesystem::path& path) {
     }
   }
   return zipClose(archive, nullptr) == ZIP_OK;
+}
+
+bool CreateZip(const std::filesystem::path& path) {
+  return CreateZipWith(path, {
+                                 {"ignored.txt", "ignored"},
+                                 {"assets/content/first.txt", "first"},
+                                 {"assets/nested/second.txt", "second"},
+                             });
+}
+
+// 2.749 moved voice chat into a new library. A build shipping a library the
+// reference lacks needs Nightcap to load it before probation can pass it.
+TEST(NativeLibraryCheckTest, NamesLibrariesTheReferenceDidNotShip) {
+  TemporaryDirectory temporary;
+  const std::filesystem::path reference = temporary.root() / "reference";
+  const std::filesystem::path candidate = temporary.root() / "candidate";
+  const std::string lib = "lib/" + std::string(compat::kGuestAbi) + "/";
+  const std::string split =
+      "sober_apk/" + std::string(compat::kGuestSplitApkFile);
+  ASSERT_TRUE(CreateZipWith(reference / "sober_apk/base.apk",
+                            {{lib + "libroblox.so", "x"},
+                             {lib + "libother.so", "x"}}));
+  ASSERT_TRUE(CreateZipWith(reference / split, {{lib + "libroblox.so", "x"}}));
+  ASSERT_TRUE(CreateZipWith(candidate / "sober_apk/base.apk",
+                            {{lib + "libroblox.so", "x"},
+                             {lib + "libother.so", "x"},
+                             {"lib/mips/libelsewhere.so", "x"}}));
+  ASSERT_TRUE(CreateZipWith(candidate / split,
+                            {{lib + "libroblox.so", "x"},
+                             {lib + "libnewfeature.so", "x"}}));
+
+  std::string error;
+  EXPECT_EQ(NewNativeLibraries(reference, candidate, &error),
+            std::vector<std::string>{"libnewfeature.so"})
+      << error;
+  // Without the reference's archives there is nothing to compare against.
+  EXPECT_TRUE(
+      NewNativeLibraries(temporary.root() / "missing", candidate, &error)
+          .empty());
+}
+
+// 2.749 was approved before its bridge could be derived; its profile has to
+// be derived again instead of being approved a second time.
+TEST(ReusedProfileTest, FindsAManifestWithoutTheFmodBridge) {
+  TemporaryDirectory temporary;
+  const auto with = temporary.root() / "with.json";
+  const auto without = temporary.root() / "without.json";
+  Write(with, nlohmann::json{{"profiles",
+                              {{{"elf_build_id", std::string(40, 'c')},
+                                {"fmod_output_device_bridge",
+                                 {{"vtable_rva", "0x10"}}}}}}}
+                  .dump());
+  Write(without,
+        nlohmann::json{{"profiles", {{{"elf_build_id", std::string(40, 'c')}}}}}
+            .dump());
+
+  EXPECT_FALSE(LacksFmodBridge(with));
+  EXPECT_TRUE(LacksFmodBridge(without));
+  // An unreadable manifest is left to the approval check that already reads it.
+  EXPECT_FALSE(LacksFmodBridge(temporary.root() / "missing.json"));
+}
+
+// A prepared payload for 2.749.0, with or without the voice chat library.
+nlohmann::json WriteVoicePayload(const std::filesystem::path& prepared,
+                                 bool with_webrtc) {
+  Write(prepared / "libroblox.so", "library");
+  Write(prepared / "sober_apk/base.apk", "base");
+  Write(prepared / "sober_apk" / compat::kGuestSplitApkFile, "split");
+  Write(prepared / "assets/content/fixture", "asset");
+  std::size_t asset_count = 0;
+  const auto asset_hash = HashAssetTree(prepared / "assets", &asset_count);
+  nlohmann::json metadata = {
+      {"schema_version", 1},
+      {"package", "com.roblox.client"},
+      {"version_name", "2.749.0"},
+      {"version_code", 749},
+      {"elf_build_id", std::string(40, 'c')},
+      {"sha256",
+       {{"libroblox", HashRegularFile(prepared / "libroblox.so")},
+        {"base_apk", HashRegularFile(prepared / "sober_apk/base.apk")},
+        {std::string(compat::kGuestSplitApkHashKey),
+         HashRegularFile(prepared / "sober_apk" /
+                         compat::kGuestSplitApkFile)}}},
+      {"assets", {{"file_count", asset_count}, {"sha256_tree", asset_hash}}}};
+  if (with_webrtc) {
+    Write(prepared / "librobloxwebrtc.so", "webrtc");
+    metadata["sha256"]["librobloxwebrtc"] =
+        HashRegularFile(prepared / "librobloxwebrtc.so");
+  }
+  Write(prepared / "roblox_payload.json", metadata.dump());
+  return metadata;
+}
+
+// Nothing restages the newest Roblox, so a 2.749 approved by an older
+// Nightcap has to be repaired in place.
+TEST(LocateRuntimeTest, IdentifiesTheRealRuntimeBehindAWrapper) {
+  TemporaryDirectory temporary;
+  const std::filesystem::path prefix = temporary.root();
+  const std::filesystem::path runtime_dir = prefix / "lib/mocktail";
+  const std::filesystem::path updater = runtime_dir / "mocktail_updater";
+  Write(updater, "updater");
+  Write(prefix / "bin/mocktail", "#!/bin/sh\nexec real\n");
+
+  // Without a runtime beside the updater, the launcher is all there is.
+  RuntimeLocation location = LocateRuntime(updater);
+  EXPECT_EQ(location.launcher, prefix / "bin/mocktail");
+  EXPECT_EQ(location.binary, prefix / "bin/mocktail");
+
+  Write(runtime_dir / "mocktail", "real runtime");
+  location = LocateRuntime(updater);
+  EXPECT_EQ(location.launcher, prefix / "bin/mocktail");
+  EXPECT_EQ(location.binary, runtime_dir / "mocktail");
+
+  // A build tree has no bin/ wrapper.
+  const std::filesystem::path build = prefix / "build";
+  Write(build / "mocktail", "real runtime");
+  location = LocateRuntime(build / "mocktail_updater");
+  EXPECT_EQ(location.launcher, build / "mocktail");
+  EXPECT_EQ(location.binary, build / "mocktail");
+}
+
+TEST(RepairCurrentTest, RepairsAnApprovedBuildMissingTheVoiceLibraryOrBridge) {
+  TemporaryDirectory temporary;
+  const std::string split =
+      "sober_apk/" + std::string(compat::kGuestSplitApkFile);
+  const std::string lib = "lib/" + std::string(compat::kGuestAbi) + "/";
+  const auto manifest = [&](const char* name, bool bridge) {
+    nlohmann::json profile = {{"elf_build_id", std::string(40, 'c')}};
+    if (bridge) profile["fmod_output_device_bridge"] = {{"vtable_rva", "0x10"}};
+    const auto path = temporary.root() / name;
+    Write(path, nlohmann::json{{"profiles", {profile}}}.dump());
+    return path;
+  };
+  const auto payload = [&](const char* name, bool ships, bool kept) {
+    const auto directory = temporary.root() / name;
+    WriteVoicePayload(directory, kept);
+    std::filesystem::remove(directory / split);
+    std::vector<std::pair<std::string, std::string>> entries = {
+        {lib + "libroblox.so", "x"}};
+    if (ships) entries.push_back({lib + "librobloxwebrtc.so", "x"});
+    EXPECT_TRUE(CreateZipWith(directory / split, entries));
+    return directory;
+  };
+  const auto approved = [&](const std::filesystem::path& directory,
+                            const std::filesystem::path& compatibility) {
+    PayloadStoreResult current;
+    current.payload_directory = directory;
+    current.host_abi_profile = temporary.root() / "profile.json";
+    current.compatibility_manifest = compatibility;
+    return current;
+  };
+  const auto bridged = manifest("bridged.json", true);
+
+  EXPECT_TRUE(NeedsRepair(approved(payload("lost", true, false), bridged)));
+  EXPECT_FALSE(NeedsRepair(approved(payload("kept", true, true), bridged)));
+  EXPECT_FALSE(NeedsRepair(approved(payload("none", false, false), bridged)));
+  EXPECT_TRUE(NeedsRepair(approved(payload("nobridge", false, false),
+                                   manifest("bare.json", false))));
+  // A shipped, exact-supported build carries no probation profile to redo.
+  PayloadStoreResult exact = approved(payload("exact", true, false), bridged);
+  exact.host_abi_profile.clear();
+  exact.compatibility_manifest.clear();
+  EXPECT_FALSE(NeedsRepair(exact));
+}
+
+TEST(VoiceLibraryPayloadTest, ARecordedVoiceLibraryMustMatchItsHash) {
+  TemporaryDirectory temporary;
+  const auto prepared = temporary.root() / "prepared";
+  WriteVoicePayload(prepared, true);
+  ASSERT_TRUE(VerifyPreparedPayload(prepared));
+
+  std::filesystem::permissions(prepared / "librobloxwebrtc.so",
+                               std::filesystem::perms::owner_write,
+                               std::filesystem::perm_options::add);
+  Write(prepared / "librobloxwebrtc.so", "tampered");
+  const auto tampered = VerifyPreparedPayload(prepared);
+  EXPECT_FALSE(tampered);
+  EXPECT_NE(tampered.error.find("librobloxwebrtc.so"), std::string::npos)
+      << tampered.error;
+
+  std::filesystem::remove(prepared / "librobloxwebrtc.so");
+  EXPECT_FALSE(InspectPreparedPayload(prepared));
+}
+
+TEST(VoiceLibraryPayloadTest, StagingWithTheVoiceLibraryReplacesAPayloadWithout) {
+  TemporaryDirectory temporary;
+  const auto data = temporary.root() / "data";
+  const auto compatibility = temporary.root() / "compatibility.json";
+  Write(compatibility,
+        nlohmann::json{{"schema_version", 1},
+                       {"profiles", nlohmann::json::array()}}
+            .dump());
+  PayloadStore store(data, compatibility);
+  WriteVoicePayload(temporary.root() / "without", false);
+  const auto first = store.Stage(temporary.root() / "without");
+  ASSERT_TRUE(first) << first.error;
+  ASSERT_FALSE(
+      std::filesystem::exists(first.payload_directory / "librobloxwebrtc.so"));
+
+  WriteVoicePayload(temporary.root() / "with", true);
+  const auto second = store.Stage(temporary.root() / "with");
+  ASSERT_TRUE(second) << second.error;
+  EXPECT_EQ(second.payload_directory, first.payload_directory);
+  EXPECT_EQ(ReadFile(second.payload_directory / "librobloxwebrtc.so"),
+            "webrtc");
 }
 
 TEST(UpdateFileLockTest, GivesUpOnAHeldLockAndTakesAFreeOne) {
@@ -750,6 +953,26 @@ TEST(ReadinessCanaryTest, AcceptsRealPresentWithoutShaderPackSummary) {
   EXPECT_FALSE(ValidateReadinessLog(CanaryGraphicsBackend::kDirectVulkan,
                                     missing_real_present, &error));
   EXPECT_NE(error.find("real queue present"), std::string::npos);
+}
+
+// 2.749 moved voice chat into a library the payload lacked. It still reached
+// the home screen and passed, and voice chat never connected.
+TEST(ReadinessCanaryTest, RejectsALibraryRobloxCouldNotLoad) {
+  const std::string valid =
+      "[compat] legacy binary patches: disabled\n"
+      "[compat] signal-recovery handler disabled\n"
+      "[compat] native allocator retained; host allocator bridges disabled\n"
+      "[window] vkQueuePresentKHR #240 window=0x1234\n"
+      "[window] first Roblox Vulkan frame presented\n"
+      "[vulkan] SDL WSI adapter shut down\n"
+      "[main] Roblox lifecycle shutdown: Stopped\n";
+  const std::string missing =
+      "[W/RBXWebRTC] librobloxwebrtc.so not available: dlopen failed: "
+      "library \"librobloxwebrtc.so\" not found\n";
+  std::string error;
+  EXPECT_FALSE(ValidateReadinessLog(CanaryGraphicsBackend::kDirectVulkan,
+                                    valid + missing, &error));
+  EXPECT_NE(error.find("librobloxwebrtc.so"), std::string::npos) << error;
 }
 
 TEST(ReadinessCanaryTest, ValidatesRealOpenGlEsThreeSwap) {
@@ -3156,6 +3379,171 @@ TEST(HostAbiDeriverRealPayloadTest, FallbackLibrarySuppliesMissingFmodBridge) {
 
   std::error_code filesystem_error;
   std::filesystem::remove_all(output, filesystem_error);
+}
+
+// 2.749 moved the device list fields (0x58 to 0x78, 0xa4 to 0x118); the bridge
+// only calls the methods through the vtable.
+TEST(HostAbiDeriverRealPayloadTest, Roblox2749KeepsTheFmodBridge) {
+  const char* data_root = std::getenv("MOCKTAIL_TEST_UPDATE_DATA_ROOT");
+  if (data_root == nullptr) {
+    GTEST_SKIP() << "real Roblox payloads were not explicitly provided";
+  }
+  const std::filesystem::path root = data_root;
+  const std::filesystem::path source = MOCKTAIL_TEST_SOURCE_DIR;
+  TemporaryDirectory temporary;
+  HostAbiDerivationOptions options;
+  options.reference_library =
+      root / "payloads/22294-00ce2627eafafafe6257fdf5a544879fa2da7424/libroblox.so";
+  options.reference_profile = source / "config/roblox_host_abi_reference.json";
+  options.reference_compatibility_manifests = {
+      source / "config/roblox_compatibility.json"};
+  options.candidate_payload_directory =
+      root / "payloads/23328-4b14fd9636e1f009a892a8040c1364394e7ac7e4";
+  options.output_directory = temporary.root() / "derived";
+  const HostAbiDerivationResult derived = DeriveHostAbiProfile(options);
+  ASSERT_TRUE(derived) << derived.error;
+  const auto bridge = nlohmann::json::parse(ReadFile(
+      derived.compatibility_manifest))["profiles"][0]["fmod_output_device_bridge"];
+  EXPECT_EQ(bridge["input_count_method_rva"], "0x2ba6692");
+  EXPECT_EQ(bridge["input_info_method_rva"], "0x2ba66a2");
+  EXPECT_EQ(bridge["input_current_method_rva"], "0x2ba6b8c");
+  EXPECT_EQ(bridge["input_select_method_rva"], "0x2ba58a6");
+}
+
+// The updater re-derives an approved build from the shipped reference, never
+// from itself; a derivation against itself must say why it stopped.
+TEST(HostAbiDeriverRealPayloadTest, NamesWhyItCannotDeriveABuildFromItself) {
+  const char* data_root = std::getenv("MOCKTAIL_TEST_UPDATE_DATA_ROOT");
+  if (data_root == nullptr) {
+    GTEST_SKIP() << "real Roblox payloads were not explicitly provided";
+  }
+  const std::filesystem::path root = data_root;
+  const std::string id = "23328-4b14fd9636e1f009a892a8040c1364394e7ac7e4";
+  std::string sidecar;
+  std::error_code scan_error;
+  for (const auto& entry : std::filesystem::directory_iterator(
+           root / "host_abi_profiles", scan_error)) {
+    const std::string name = entry.path().filename().string();
+    if (name.rfind(id + "-", 0) == 0 &&
+        std::filesystem::exists(root / "compatibility_profiles" / name)) {
+      sidecar = name;
+    }
+  }
+  ASSERT_FALSE(sidecar.empty());
+  TemporaryDirectory temporary;
+  HostAbiDerivationOptions options;
+  options.reference_library = root / "payloads" / id / "libroblox.so";
+  options.reference_profile = root / "host_abi_profiles" / sidecar;
+  options.reference_compatibility_manifests = {
+      root / "compatibility_profiles" / sidecar,
+      std::filesystem::path(MOCKTAIL_TEST_SOURCE_DIR) /
+          "config/roblox_compatibility.json"};
+  options.runtime_fallback_library =
+      root / "payloads/22294-00ce2627eafafafe6257fdf5a544879fa2da7424/libroblox.so";
+  options.candidate_payload_directory = root / "payloads" / id;
+  options.output_directory = temporary.root() / "derived";
+  const HostAbiDerivationResult derived = DeriveHostAbiProfile(options);
+  EXPECT_FALSE(derived);
+  EXPECT_EQ(derived.error, "reference and candidate are the same Roblox build");
+}
+
+// Without its FMOD bridge a build plays sound only through the fallback path
+// and loses the output device menu, so it must not pass. The data root must
+// hold 2.748.1527 and 2.749.1425.
+TEST(HostAbiDeriverRealPayloadTest, FailsInsteadOfDroppingTheFmodBridge) {
+  const char* data_root = std::getenv("MOCKTAIL_TEST_UPDATE_DATA_ROOT");
+  if (data_root == nullptr) {
+    GTEST_SKIP() << "real Roblox payloads were not explicitly provided";
+  }
+  const std::filesystem::path root = data_root;
+  const std::filesystem::path source = MOCKTAIL_TEST_SOURCE_DIR;
+  TemporaryDirectory temporary;
+  auto manifest =
+      nlohmann::json::parse(ReadFile(source / "config/roblox_compatibility.json"));
+  for (auto& profile : manifest["profiles"]) {
+    if (profile["elf_build_id"] == "00ce2627eafafafe6257fdf5a544879fa2da7424") {
+      profile["fmod_output_device_bridge"]["input_select_method_rva"] = "0x1000";
+    }
+  }
+  const auto manifest_path = temporary.root() / "compatibility.json";
+  Write(manifest_path, manifest.dump());
+
+  HostAbiDerivationOptions options;
+  options.reference_library =
+      root / "payloads/22294-00ce2627eafafafe6257fdf5a544879fa2da7424/libroblox.so";
+  options.reference_profile = source / "config/roblox_host_abi_reference.json";
+  options.reference_compatibility_manifests = {manifest_path};
+  options.candidate_payload_directory =
+      root / "payloads/23328-4b14fd9636e1f009a892a8040c1364394e7ac7e4";
+  options.output_directory = temporary.root() / "derived";
+  const HostAbiDerivationResult derived = DeriveHostAbiProfile(options);
+
+  EXPECT_FALSE(derived);
+  EXPECT_NE(derived.error.find("FMOD output-device bridge"), std::string::npos)
+      << derived.error;
+}
+
+// Every 2.749 payload staged before Nightcap kept the voice chat library.
+TEST(NativeLibraryRealPayloadTest, RestagesA2749PayloadWithoutItsVoiceLibrary) {
+  const char* data_root = std::getenv("MOCKTAIL_TEST_UPDATE_DATA_ROOT");
+  if (data_root == nullptr) {
+    GTEST_SKIP() << "real Roblox payloads were not explicitly provided";
+  }
+  const std::string id = "23328-4b14fd9636e1f009a892a8040c1364394e7ac7e4";
+  TemporaryDirectory temporary;
+  UpdatePaths paths;
+  paths.data_root = temporary.root() / "data";
+  paths.compatibility_manifest = temporary.root() / "compatibility.json";
+  paths.signing_trust_manifest = std::filesystem::path(MOCKTAIL_TEST_SOURCE_DIR) /
+                                 "config/roblox_signing_certificates.json";
+  Write(paths.compatibility_manifest,
+        nlohmann::json{{"schema_version", 1},
+                       {"profiles", nlohmann::json::array()}}
+            .dump());
+  const auto apks = std::filesystem::path(data_root) / "payloads" / id /
+                    "sober_apk";
+  const PreparedPayload prepared = PreparePayloadFromArchives(
+      {apks / "base.apk", apks / compat::kGuestSplitApkFile},
+      {"2.749.1425", 23328, std::nullopt}, paths.signing_trust_manifest,
+      temporary.root() / "old", "test");
+  ASSERT_TRUE(prepared) << prepared.error;
+  std::filesystem::remove(prepared.directory / "librobloxwebrtc.so");
+  auto metadata = nlohmann::json::parse(
+      ReadFile(prepared.directory / "roblox_payload.json"));
+  metadata["sha256"].erase("librobloxwebrtc");
+  Write(prepared.directory / "roblox_payload.json", metadata.dump());
+  PayloadStore store(paths.data_root, paths.compatibility_manifest);
+  const PayloadStoreResult staged = store.Stage(prepared.directory);
+  ASSERT_TRUE(staged) << staged.error;
+  const auto old = staged.payload_directory;
+  ASSERT_FALSE(std::filesystem::exists(old / "librobloxwebrtc.so"));
+
+  const PayloadStoreResult restaged = AddMissingVoiceLibrary(
+      paths, staged, {"2.749.1425", 23328, std::nullopt},
+      temporary.root() / "workspace");
+
+  ASSERT_TRUE(restaged) << restaged.error;
+  EXPECT_EQ(restaged.payload_directory, old);
+  const PayloadIntegrityResult verified = VerifyPreparedPayload(old);
+  ASSERT_TRUE(verified) << verified.error;
+  EXPECT_EQ(verified.metadata.webrtc_library_sha256,
+            "e8b82e8eaa96cc080c57a1e6a445c57f80b924ff0d07bf63ff6ac18e3018a875");
+}
+
+TEST(NativeLibraryRealPayloadTest, Roblox2749AddsNoLibraryNightcapCannotLoad) {
+  const char* data_root = std::getenv("MOCKTAIL_TEST_UPDATE_DATA_ROOT");
+  if (data_root == nullptr) {
+    GTEST_SKIP() << "real Roblox payloads were not explicitly provided";
+  }
+  const std::filesystem::path payloads =
+      std::filesystem::path(data_root) / "payloads";
+  std::string error;
+  EXPECT_EQ(
+      NewNativeLibraries(
+          payloads / "22294-00ce2627eafafafe6257fdf5a544879fa2da7424",
+          payloads / "23328-4b14fd9636e1f009a892a8040c1364394e7ac7e4", &error),
+      std::vector<std::string>{})
+      << error;
 }
 
 }  // namespace

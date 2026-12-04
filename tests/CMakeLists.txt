@@ -1315,6 +1315,10 @@ target_link_libraries(elf_build_id_test PRIVATE
   Mocktail::Compat
   GTest::gtest_main
 )
+target_compile_definitions(elf_build_id_test PRIVATE
+  "NIGHTCAP_RUNTIME_BINARY=\"$<TARGET_FILE:mocktail>\""
+)
+add_dependencies(elf_build_id_test mocktail)
 
 add_executable(web_view_protocol_contract_test
   web_view_protocol_contract_test.cc

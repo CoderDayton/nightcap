@@ -204,6 +204,15 @@ bool ValidatePresentEvidence(CanaryGraphicsBackend backend,
     *error = "graphics readiness log contains a fatal process failure";
     return false;
   }
+  // A build can reach the home screen without a library a feature needs, as
+  // 2.749 did without its voice chat library.
+  constexpr std::string_view kMissingLibrary = "dlopen failed: library \"";
+  if (const std::size_t at = log.find(kMissingLibrary); at != log.npos) {
+    const std::size_t name = at + kMissingLibrary.size();
+    *error = "Roblox could not load " +
+             std::string(log.substr(name, log.find('"', name) - name));
+    return false;
+  }
   return true;
 }
 
