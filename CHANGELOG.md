@@ -7,6 +7,9 @@ Release notes on GitHub are taken from the matching section here.
 
 ### Added
 
+- Settings > Discord can show your activity as Roblox's own Discord app instead of Nightcap's. Changing
+  the app or application ID applies while Roblox runs.
+
 #### Plugins
 
 - Early plugin support. JavaScript plugins live in a `plugins` folder next to `config.yaml`. Each runs
