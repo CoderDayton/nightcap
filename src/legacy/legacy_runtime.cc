@@ -4764,15 +4764,17 @@ int mocktail::legacy::Run(const runtime::CommandLineOptions& options,
                 << "; continuing without Rich Presence\n";
     }
   }
+  mocktail::runtime::ServerMonitor server_monitor;
+  server_monitor.Start();
   mocktail::runtime::ServerInfoOverlay server_info(
-      runtime_config.overlay(), CurrentRuntimePaths().config_file());
+      server_monitor, runtime_config.overlay(), CurrentRuntimePaths().config_file());
   if (!runtime_config.headless()) {
     server_info.Start();
   }
   nightcap::plugins::NightcapPlugins plugins(
       process_environment, CurrentRuntimePaths().config_root(),
       CurrentRuntimePaths().data_root(),
-      dependencies.account_identity().user_id, discord_rpc);
+      dependencies.account_identity().user_id, discord_rpc, server_monitor);
   mocktail::runtime::LuauCodegenMenuSwitch luau_codegen_switch(
       [&process_environment]() -> std::uint8_t* {
         if (process_environment.GetOr("MOCKTAIL_LUAU_CODEGEN_MENU_SWITCH",

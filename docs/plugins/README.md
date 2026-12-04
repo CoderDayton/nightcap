@@ -82,6 +82,7 @@ leave out, it can't use.
 | `game.read` | Knows when you browse, join or play, and which place and server. Not your account or what you type. |
 | `account.read` | Knows which Roblox account you're on, by its user ID. |
 | `media.read` | Sees the title, artist and album of what's playing on your computer, in Spotify, a browser tab or any other player. |
+| `server.read` | Sees the game server's address and location, your ping and your frame rate. |
 | `panels` | Shows panels over the game, styled by the plugin, so they may not show its name. |
 | `notify.send` | Shows desktop notifications. |
 | `presence.set` | Sets your Discord status. Other people can see it. Works only while Nightcap's own Discord status is off. |

@@ -65,6 +65,21 @@ declare module "nightcap:plugin" {
     on(event: "track", handler: (track: Track | null) => void): Unsubscribe;
   };
 
+  export interface ServerInfo {
+    address: string | null;
+    port: number;
+    /** null for the first few seconds in a game. */
+    ping: number | null;
+    fps: number;
+    /** Such as "Frankfurt, Hesse, DE"; null until known. */
+    location: string | null;
+  }
+  /** Needs "server.read". */
+  export const server: {
+    /** About once a second in a game; null when you leave. */
+    on(event: "info", handler: (info: ServerInfo | null) => void): Unsubscribe;
+  };
+
   /** Needs "notify.send". */
   export const notify: {
     /** A burst of 3, then one every 5 seconds. */
@@ -159,6 +174,15 @@ declare module "nightcap:plugin" {
     universeId: number | null;
     lastLocation: string;
   }
+  export interface PublicServer {
+    /** Compare with game.state().jobId. */
+    id: string;
+    playing: number;
+    maxPlayers: number;
+    fps: number;
+    /** The players' average, not yours. */
+    averagePing: number;
+  }
   export interface Thumbnail {
     id: number;
     state: string;
@@ -176,7 +200,12 @@ declare module "nightcap:plugin" {
     };
     friends: { count(id?: number): Promise<number> };
     presence: { get(userIds: number[]): Promise<RobloxPresence[]> };
-    games: { get(universeIds: number[]): Promise<Record<string, Json>[]> };
+    games: {
+      get(universeIds: number[]): Promise<Record<string, Json>[]>;
+      /** Up to 100 public servers a page; pass next as cursor for more. */
+      servers(placeId: number, options?: { cursor?: string | null }):
+          Promise<{ servers: PublicServer[]; next: string | null }>;
+    };
     thumbnails: {
       headshots(userIds: number[], size?: string): Promise<Thumbnail[]>;
       placeIcons(placeIds: number[], size?: string): Promise<Thumbnail[]>;

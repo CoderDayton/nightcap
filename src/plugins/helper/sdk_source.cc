@@ -238,6 +238,10 @@ export const media = Object.freeze({
   },
 });
 
+export const server = Object.freeze({
+  on: subscriber("server", ["info"]),
+});
+
 export const notify = Object.freeze({
   send: (message = {}) => call("notify.send", message),
 });
@@ -403,6 +407,20 @@ export const roblox = Object.freeze({
       const answer = await robloxJson("games.get",
           `https://games.roblox.com/v1/games?universeIds=${list}`);
       return answer.data;
+    },
+    // Public servers, 100 a page. averagePing is the players' average, not yours.
+    async servers(placeId, { cursor } = {}) {
+      const place = robloxId(placeId, "games.servers");
+      const page = cursor ? `&cursor=${encodeURIComponent(cursor)}` : "";
+      const answer = await robloxJson("games.servers",
+          `https://games.roblox.com/v1/games/${place}/servers/Public?limit=100${page}`);
+      return {
+        servers: answer.data.map((s) => ({
+          id: s.id, playing: s.playing, maxPlayers: s.maxPlayers,
+          fps: Math.round(s.fps), averagePing: s.ping,
+        })),
+        next: answer.nextPageCursor ?? null,
+      };
     },
   }),
   thumbnails: Object.freeze({

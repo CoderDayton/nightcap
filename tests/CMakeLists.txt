@@ -116,6 +116,14 @@ target_link_libraries(server_info_test PRIVATE
 )
 mocktail_apply_compile_options(server_info_test)
 
+add_executable(server_monitor_test server_monitor_test.cc)
+target_link_libraries(server_monitor_test PRIVATE
+  Mocktail::InputRuntime
+  GTest::gtest_main
+)
+mocktail_apply_compile_options(server_monitor_test)
+gtest_discover_tests(server_monitor_test)
+
 add_executable(https_json_test https_json_test.cc)
 target_link_libraries(https_json_test PRIVATE
   Mocktail::Runtime

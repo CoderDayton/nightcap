@@ -24,6 +24,12 @@ def get(host, path, query):
         return {"data": [{"id": u, "rootPlaceId": u * 10, "name": f"Game {u}",
                           "creator": {"id": 1, "name": "Roblox", "type": "User"},
                           "playing": 3, "visits": 100} for u in ids(query, "universeIds")]}
+    if host == "games.roblox.com" and re.fullmatch(r"/v1/games/\d+/servers/Public", path):
+        first = "cursor" not in query
+        return {"previousPageCursor": None, "nextPageCursor": "page2" if first else None,
+                "data": [{"id": "job-a" if first else "job-b", "maxPlayers": 15,
+                          "playing": 8, "playerTokens": [], "players": [],
+                          "fps": 60.232128, "ping": 177}]}
     if host == "thumbnails.roblox.com" and path in ("/v1/users/avatar-headshot",
                                                     "/v1/places/gameicons"):
         key = "userIds" if "users" in path else "placeIds"

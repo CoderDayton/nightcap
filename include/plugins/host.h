@@ -12,6 +12,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include "plugins/capability.h"
 #include "plugins/panel.h"
 
 namespace nightcap::plugins {
@@ -88,6 +89,9 @@ class PluginHost {
   // drops the event and counts it. The latest game.phase is kept, and each
   // plugin that can see it gets it first when it starts.
   void Publish(std::string_view event, const nlohmann::json& payload);
+
+  // Whether a starting or running plugin was granted `capability`.
+  bool AnyRunningWith(Capability capability) const;
 
   // Sends session.stop, waits up to `drain` for it to go out, then ends the
   // helper and saves every plugin's data.

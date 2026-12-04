@@ -46,6 +46,10 @@ const std::vector<CapabilityInfo>& Capabilities() {
        "Sees the title, artist and album of what's playing on your computer, "
        "in Spotify, a browser tab or any other player.",
        Applies::kNow},
+      {Capability::kServerRead, "server.read",
+       "Sees the game server's address and location, your ping and your frame "
+       "rate.",
+       Applies::kNow},
   };
   return table;
 }
@@ -89,6 +93,7 @@ const std::vector<EventInfo>& Events() {
       {"prefs.change", std::nullopt},
       {"game.phase", Capability::kGameRead},
       {"media.track", Capability::kMediaRead},
+      {"server.info", Capability::kServerRead},
       {"panel.action", Capability::kPanels},
       {"panel.key", Capability::kPanels},
       {"panel.open", Capability::kPanels},

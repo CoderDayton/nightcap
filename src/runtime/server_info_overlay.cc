@@ -2,9 +2,7 @@
 
 #include <SDL3/SDL.h>
 #include <SDL3_ttf/SDL_ttf.h>
-#include <arpa/inet.h>
 #include <fontconfig/fontconfig.h>
-#include <netinet/in.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -15,15 +13,10 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <future>
 #include <limits>
-#include <map>
 #include <optional>
 
-#include "compat/bionic_socket_runtime.h"
-#include "mocktail/platform/android_log_observer.h"
 #include "runtime/hud_font.h"
-#include "runtime/https_json.h"
 #include "runtime/server_info.h"
 #include "window/window.h"
 
@@ -31,10 +24,8 @@ namespace mocktail::runtime {
 namespace {
 
 constexpr std::int64_t kSecondUs = 1000000;
-constexpr std::int64_t kInGameSilenceUs = 5 * kSecondUs;
 constexpr std::int64_t kNoticeUs = 6 * kSecondUs;
 constexpr std::int64_t kNoticeWaitForPlaceUs = 3 * kSecondUs;
-constexpr std::int64_t kStatsLogUs = 30 * kSecondUs;
 constexpr auto kTick = std::chrono::milliseconds(250);
 constexpr auto kFadeTick = std::chrono::milliseconds(16);
 constexpr std::int64_t kFadeUs = 200000;
@@ -66,69 +57,6 @@ std::int64_t MonotonicMicros() {
   clock_gettime(CLOCK_MONOTONIC, &now);
   return static_cast<std::int64_t>(now.tv_sec) * kSecondUs +
          now.tv_nsec / 1000;
-}
-
-struct Shared {
-  std::atomic<std::uint64_t> target{0};
-  std::atomic<std::int64_t> last_packet_us{0};
-  AckPingEstimator ping;
-  std::mutex join_mutex;
-  std::string join_address;
-  std::uint64_t join_generation = 0;
-};
-
-Shared& State() {
-  static Shared* shared = new Shared();
-  return *shared;
-}
-
-std::uint64_t TargetKey(std::uint32_t network_address, std::uint16_t port) {
-  return (static_cast<std::uint64_t>(network_address) << 16) | port;
-}
-
-void ObserveLog(int, const char*, const char* message) {
-  if (message == nullptr) {
-    return;
-  }
-  const std::optional<GameServerEndpoint> endpoint =
-      ParseGameServerLog(message);
-  if (!endpoint.has_value()) {
-    return;
-  }
-  in_addr address{};
-  if (inet_pton(AF_INET, endpoint->address.c_str(), &address) != 1) {
-    return;
-  }
-  Shared& shared = State();
-  shared.ping.Reset();
-  shared.last_packet_us.store(0, std::memory_order_relaxed);
-  shared.target.store(TargetKey(address.s_addr, endpoint->port),
-                      std::memory_order_release);
-  std::lock_guard<std::mutex> lock(shared.join_mutex);
-  shared.join_address = endpoint->address;
-  ++shared.join_generation;
-}
-
-void ObserveDatagram(bool outgoing, const sockaddr* peer,
-                     socklen_t peer_length, ssize_t bytes) {
-  if (peer->sa_family != AF_INET || peer_length < sizeof(sockaddr_in)) {
-    return;
-  }
-  Shared& shared = State();
-  const std::uint64_t target = shared.target.load(std::memory_order_acquire);
-  const auto* address = reinterpret_cast<const sockaddr_in*>(peer);
-  if (target == 0 ||
-      TargetKey(address->sin_addr.s_addr, ntohs(address->sin_port)) !=
-          target) {
-    return;
-  }
-  const std::int64_t now = MonotonicMicros();
-  if (outgoing) {
-    shared.ping.OnSend(now);
-    return;
-  }
-  shared.ping.OnReceive(now, static_cast<std::size_t>(bytes));
-  shared.last_packet_us.store(now, std::memory_order_relaxed);
 }
 
 std::mutex g_instance_mutex;
@@ -469,13 +397,6 @@ void Blit(const Card& card, const OverlayRect& at, const OverlayRect& bounds,
   }
 }
 
-std::string LookupPlace(const std::string& address,
-                        const std::atomic<bool>* cancel) {
-  const std::optional<nlohmann::json> reply =
-      GetHttpsJson("https://ipinfo.io/" + address + "/json", cancel);
-  return reply.has_value() ? ParseIpInfoPlace(*reply) : std::string();
-}
-
 }
 
 namespace {
@@ -502,9 +423,9 @@ bool ServerInfoOverlay::Content::operator==(const Content& other) const {
          pixel_height == other.pixel_height && scale == other.scale;
 }
 
-ServerInfoOverlay::ServerInfoOverlay(OverlayConfig config,
+ServerInfoOverlay::ServerInfoOverlay(ServerMonitor& monitor, OverlayConfig config,
                                      std::filesystem::path config_file)
-    : config_(config), config_file_(std::move(config_file)) {}
+    : monitor_(monitor), config_(config), config_file_(std::move(config_file)) {}
 
 ServerInfoOverlay::~ServerInfoOverlay() { Stop(); }
 
@@ -521,9 +442,6 @@ void ServerInfoOverlay::Start() {
   }
   started_ = true;
   stopping_ = false;
-  cancel_lookup_.store(false, std::memory_order_relaxed);
-  (void)mocktail_android_log_add_observer(&ObserveLog);
-  mocktail_bionic_set_datagram_observer(&ObserveDatagram);
   worker_ = std::thread(&ServerInfoOverlay::Run, this);
   LogSettings(config_);
 }
@@ -532,9 +450,7 @@ void ServerInfoOverlay::Stop() {
   if (!started_) {
     return;
   }
-  mocktail_android_log_remove_observer(&ObserveLog);
-  mocktail_bionic_set_datagram_observer(nullptr);
-  cancel_lookup_.store(true, std::memory_order_relaxed);
+  monitor_.WantLocation(ServerMonitor::Wanter::kOverlay, false);
   {
     std::lock_guard<std::mutex> lock(wait_mutex_);
     stopping_ = true;
@@ -554,21 +470,10 @@ void ServerInfoOverlay::Stop() {
 void ServerInfoOverlay::Run() {
   const bool ttf_ready = TTF_Init();
   Fonts fonts;
-  Shared& shared = State();
-  std::map<std::string, std::string> places;
-  std::uint64_t seen_generation = 0;
-  std::string address;
-  std::string place;
+  std::uint64_t seen_join = monitor_.Snapshot().join;
   std::int64_t joined_at = 0;
   std::int64_t notice_until = 0;
   bool notice_armed = false;
-  bool place_pending = false;
-  std::future<std::string> lookup;
-  std::string lookup_address;
-  std::uint64_t frames_before = window::PresentedFrameCount();
-  std::int64_t frames_at = MonotonicMicros();
-  int fps = -1;
-  std::int64_t logged_at = 0;
   OverlayConfig config = config_;
   OverlayConfigReloader reloader(config_file_, config);
   bool hud_fps = config.fps;
@@ -601,60 +506,21 @@ void ServerInfoOverlay::Run() {
     }
     const bool looks_up = config.location;
     const bool shows_hud = config.fps || config.ping;
+    monitor_.WantLocation(ServerMonitor::Wanter::kOverlay, looks_up);
     if (shows_hud) {
       hud_fps = config.fps;
       hud_ping = config.ping;
     }
-    {
-      std::lock_guard<std::mutex> lock(shared.join_mutex);
-      if (shared.join_generation != seen_generation) {
-        seen_generation = shared.join_generation;
-        address = shared.join_address;
-        joined_at = now;
-        notice_armed = true;
-        place_pending = !address.empty() && looks_up;
-        place.clear();
-      }
+    const ServerSnapshot server = monitor_.Snapshot();
+    if (server.join != seen_join) {
+      seen_join = server.join;
+      joined_at = now;
+      notice_armed = true;
     }
-    if (lookup.valid() && lookup.wait_for(std::chrono::seconds(0)) ==
-                              std::future_status::ready) {
-      const std::string found = lookup.get();
-      if (cancel_lookup_.load(std::memory_order_relaxed)) {
-        break;
-      }
-      if (!found.empty()) {
-        places.emplace(lookup_address, found);
-      }
-      std::fprintf(stderr, "  [server-info] server=%s location=%s\n",
-                   lookup_address.c_str(),
-                   found.empty() ? "unknown" : found.c_str());
-      if (lookup_address == address) {
-        place = found;
-      }
-    }
-    if (place_pending && !lookup.valid()) {
-      place_pending = false;
-      const auto cached = places.find(address);
-      if (cached != places.end()) {
-        place = cached->second;
-      } else {
-        lookup_address = address;
-        lookup = std::async(std::launch::async, LookupPlace, address,
-                            &cancel_lookup_);
-      }
-    }
-    if (now - frames_at >= kSecondUs) {
-      const std::uint64_t frames = window::PresentedFrameCount();
-      fps = static_cast<int>(std::lround(
-          static_cast<double>(frames - frames_before) * kSecondUs /
-          static_cast<double>(now - frames_at)));
-      frames_before = frames;
-      frames_at = now;
-    }
-    const std::int64_t last_packet =
-        shared.last_packet_us.load(std::memory_order_relaxed);
-    const bool in_game = last_packet != 0 && now - last_packet < kInGameSilenceUs;
-    const std::optional<int> ping = shared.ping.EstimateMs(now);
+    const std::string& place = server.location;
+    const bool in_game = server.in_game;
+    const std::optional<int> ping = server.ping_ms;
+    const int fps = server.fps;
     if (notice_armed && in_game && looks_up &&
         (!place.empty() || now - joined_at >= kNoticeWaitForPlaceUs)) {
       notice_armed = false;
@@ -662,12 +528,6 @@ void ServerInfoOverlay::Run() {
         notice_until = now + kNoticeUs;
       }
     }
-    if (in_game && (looks_up || shows_hud) && now - logged_at >= kStatsLogUs) {
-      logged_at = now;
-      std::fprintf(stderr, "  [server-info] ping=%d ms fps=%d\n",
-                   ping.value_or(-1), fps);
-    }
-
     const window::WindowViewportSnapshot viewport =
         window::GetWindowViewportSnapshot();
     const bool can_show = ttf_ready && viewport.valid();

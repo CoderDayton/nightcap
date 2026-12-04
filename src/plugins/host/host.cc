@@ -1490,6 +1490,17 @@ void PluginHost::Start() {
   state_->thread = std::thread([state = state_.get()] { state->Run(); });
 }
 
+bool PluginHost::AnyRunningWith(Capability capability) const {
+  std::lock_guard<std::mutex> lock(state_->mutex);
+  for (const auto& [id, plugin] : state_->plugins) {
+    if ((plugin.state == "starting" || plugin.state == "running") &&
+        plugin.grant.count(capability) != 0) {
+      return true;
+    }
+  }
+  return false;
+}
+
 void PluginHost::Publish(std::string_view event, const nlohmann::json& payload) {
   const auto& events = Events();
   const auto info = std::find_if(events.begin(), events.end(),

@@ -298,6 +298,28 @@ TEST_F(PluginCapabilitiesTest, SessionFactsReachHandlersAddedAfterAnAwait) {
   EXPECT_TRUE(WaitForLine("late: roblox 2.748.1013")) << Lines();
 }
 
+TEST_F(PluginCapabilitiesTest, ServerInfoReachesOnlyPluginsThatMayReadIt) {
+  const char* code = R"(
+    import { server } from "nightcap:plugin";
+    server.on("info", (s) => console.log(s ? `${s.location} ${s.ping} ${s.fps} ${s.port}` : "left"));
+    console.log("subscribed");
+  )";
+  AddPlugin("watcher", code, R"(["server.read"])");
+  AddPlugin("nosy", code, "[]");
+  PluginHost host(Options());
+  host.Start();
+  ASSERT_TRUE(WaitForLine("watcher: subscribed")) << Lines();
+  ASSERT_TRUE(WaitForLine("nosy: subscribed")) << Lines();
+  host.Publish("server.info", {{"address", "128.116.1.2"}, {"port", 50000},
+                               {"ping", 42}, {"fps", 60},
+                               {"location", "Frankfurt, Hesse, DE"}});
+  EXPECT_TRUE(WaitForLine("watcher: Frankfurt, Hesse, DE 42 60 50000")) << Lines();
+  host.Publish("server.info", nullptr);
+  EXPECT_TRUE(WaitForLine("watcher: left")) << Lines();
+  EXPECT_EQ(Lines().find("nosy: Frankfurt"), std::string::npos) << Lines();
+  EXPECT_EQ(Lines().find("nosy: left"), std::string::npos) << Lines();
+}
+
 TEST_F(PluginCapabilitiesTest, GameGivesTheCurrentPhaseFirstAndOnRequest) {
   AddPlugin("watcher", std::string(R"(
     import { game } from "nightcap:plugin";
@@ -862,6 +884,11 @@ TEST_F(PluginCapabilitiesTest, RobloxHelpersReadThePublicApis) {
         `${p.userId}:${p.status}:${p.placeId}:${p.universeId}`).join(","));
     const [game] = await roblox.games.get([13058]);
     console.log("game", game.name, game.rootPlaceId);
+    const first = await roblox.games.servers(1818);
+    const second = await roblox.games.servers(1818, { cursor: first.next });
+    const s = first.servers[0];
+    console.log("servers", s.id, s.playing, s.maxPlayers, s.fps, s.averagePing,
+                first.next, second.servers[0].id, second.next);
     const heads = await roblox.thumbnails.headshots([1, 2]);
     console.log("heads", heads.map((h) => `${h.id}=${h.url}`).join(","));
     const icons = await roblox.thumbnails.placeIcons([1818], "512x512");
@@ -881,6 +908,8 @@ TEST_F(PluginCapabilitiesTest, RobloxHelpersReadThePublicApis) {
   EXPECT_TRUE(WaitForLine("social: presence 7:in-game:1818:13058,5:offline:null:null", wait))
       << Lines();
   EXPECT_TRUE(WaitForLine("social: game Game 13058 130580", wait)) << Lines();
+  EXPECT_TRUE(WaitForLine("social: servers job-a 8 15 60 177 page2 job-b null", wait))
+      << Lines();
   EXPECT_TRUE(WaitForLine("social: heads 1=https://tr.rbxcdn.com/1/150x150/Png,"
                           "2=https://tr.rbxcdn.com/2/150x150/Png", wait))
       << Lines();

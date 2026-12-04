@@ -15,6 +15,7 @@
 #include "runtime/discord_rpc.h"
 #include "runtime/environment.h"
 #include "runtime/roblox_experience_presence.h"
+#include "runtime/server_monitor.h"
 
 namespace nightcap::plugins {
 
@@ -26,7 +27,8 @@ class NightcapPlugins {
                   const std::filesystem::path& config_root,
                   const std::filesystem::path& data_root,
                   std::int64_t account_user_id,
-                  mocktail::runtime::DiscordRpcSession& discord);
+                  mocktail::runtime::DiscordRpcSession& discord,
+                  mocktail::runtime::ServerMonitor& server);
   ~NightcapPlugins();
   NightcapPlugins(const NightcapPlugins&) = delete;
   NightcapPlugins& operator=(const NightcapPlugins&) = delete;
@@ -43,6 +45,7 @@ class NightcapPlugins {
   ServiceReply Serve(const ServiceCall& call);
 
   mocktail::runtime::DiscordRpcSession& discord_;
+  mocktail::runtime::ServerMonitor& server_;
   mocktail::runtime::RobloxExperiencePresenceObserver next_;
   // Outlives host_, which draws through it.
   std::unique_ptr<PanelRenderer> panels_;

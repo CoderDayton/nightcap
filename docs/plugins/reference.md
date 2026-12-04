@@ -155,6 +155,25 @@ node type.
 | `handle.update(change)` | Changes the panel. A node replaces the body; anything else is a patch. |
 | `handle.close()` | Removes the panel. |
 
+### server
+
+Needs `server.read`.
+
+| Call | What it does |
+| --- | --- |
+| `server.on("info", fn)` | Runs `fn(info)` about once a second while you're in a game, and `fn(null)` when you leave. |
+
+`info` is `{ address, port, ping, fps, location }`:
+
+- `ping` is your ping to the server in milliseconds, the same as the server-info
+  HUD shows. It's `null` for the first few seconds in a game.
+- `location` is where the server is, such as `"Frankfurt, Hesse, DE"`, or
+  `null` until it's known. Nightcap asks ipinfo.io once per server, only while
+  a plugin with `server.read` is running or the location popup is on.
+
+For how many people are on the server, use
+[`roblox.games.servers`](#roblox) and find yours by `game.state().jobId`.
+
 ### notify
 
 Needs `notify.send`.
@@ -252,11 +271,28 @@ Shortcuts for Roblox's public APIs. Each needs `net.fetch` and its host in
 | `roblox.friends.count(id?)` | `friends.roblox.com` |
 | `roblox.presence.get([userId, ...])` | `presence.roblox.com` |
 | `roblox.games.get([universeId, ...])` | `games.roblox.com` |
+| `roblox.games.servers(placeId, { cursor }?)` | `games.roblox.com` |
 | `roblox.thumbnails.headshots([userId, ...])` | `thumbnails.roblox.com` |
 | `roblox.thumbnails.placeIcons([placeId, ...])` | `thumbnails.roblox.com` |
 | `roblox.groups.ofUser(id?)`, `roblox.groups.get(groupId)` | `groups.roblox.com` |
 
 Lists take 1 to 100 IDs.
+
+`roblox.games.servers` gives one page of up to 100 public servers as
+`{ servers, next }`. Each server is `{ id, playing, maxPlayers, fps,
+averagePing }`, where `averagePing` is the players' average, not yours. Pass
+`next` as `cursor` for the next page; it's `null` on the last one.
+
+```js
+const { jobId, placeId } = await game.state();
+let page = await roblox.games.servers(placeId);
+let mine = page.servers.find((s) => s.id === jobId);
+while (!mine && page.next) {
+  page = await roblox.games.servers(placeId, { cursor: page.next });
+  mine = page.servers.find((s) => s.id === jobId);
+}
+if (mine) console.log(`${mine.playing} / ${mine.maxPlayers} players`);
+```
 
 ### flags
 
@@ -307,6 +343,7 @@ Besides `events.on`, these arrive through the matching `.on`:
 | Roblox has drawn its first frame | `session.on("ready", fn)` | |
 | The game phase changed | `game.on("phase", fn)` | `game.read` |
 | The song changed | `media.on("track", fn)` | `media.read` |
+| Server info, once a second in a game | `server.on("info", fn)` | `server.read` |
 | A preference changed | `prefs.on("change", fn)` | |
 
 ## FastFlags

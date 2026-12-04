@@ -36,8 +36,9 @@ NightcapPlugins::NightcapPlugins(const mocktail::runtime::Environment& environme
                                  const std::filesystem::path& config_root,
                                  const std::filesystem::path& data_root,
                                  std::int64_t account_user_id,
-                                 mocktail::runtime::DiscordRpcSession& discord)
-    : discord_(discord) {
+                                 mocktail::runtime::DiscordRpcSession& discord,
+                                 mocktail::runtime::ServerMonitor& server)
+    : discord_(discord), server_(server) {
   std::error_code missing;
   const std::filesystem::path dir = config_root / "plugins";
   // No folder, no plugins: nothing starts and nothing is logged.
@@ -96,10 +97,32 @@ NightcapPlugins::NightcapPlugins(const mocktail::runtime::Environment& environme
                                                      nlohmann::json::object());
       },
       this);
+  server_.SetListener([this](const mocktail::runtime::ServerSnapshot& snapshot) {
+    // The location is looked up only while a plugin may read it.
+    server_.WantLocation(mocktail::runtime::ServerMonitor::Wanter::kPlugins,
+                         host_->AnyRunningWith(Capability::kServerRead));
+    if (!snapshot.in_game) {
+      Publish("server.info", nullptr);
+      return;
+    }
+    const auto or_null = [](const std::string& text) {
+      return text.empty() ? nlohmann::json() : nlohmann::json(text);
+    };
+    Publish("server.info",
+            {{"address", or_null(snapshot.address)},
+             {"port", snapshot.port},
+             {"ping", snapshot.ping_ms ? nlohmann::json(*snapshot.ping_ms) : nlohmann::json()},
+             {"fps", snapshot.fps},
+             {"location", or_null(snapshot.location)}});
+  });
 }
 
 NightcapPlugins::~NightcapPlugins() {
-  if (host_) mocktail::window::ClearFirstPresentListener();
+  if (host_) {
+    mocktail::window::ClearFirstPresentListener();
+    server_.SetListener(nullptr);
+    server_.WantLocation(mocktail::runtime::ServerMonitor::Wanter::kPlugins, false);
+  }
   // First: plugins' session.stop handlers can still call media.now through Serve.
   if (host_) host_->Shutdown(std::chrono::milliseconds(300));
   feed_.reset();
