@@ -14,9 +14,11 @@
 #include <ctime>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -38,6 +40,7 @@
 #include "update/state_file.h"
 #include "update/unsafe_latest_runner.h"
 #include "update/update_config.h"
+#include "update/zip_archive.h"
 
 namespace mocktail::update {
 namespace {
@@ -556,6 +559,11 @@ UpdateResult RunUnsafeLatest(
                                   paths, workspace / "candidate",
                                   request.progress_fd);
   }
+  if (candidate) {
+    const PayloadStoreResult restaged = AddMissingVoiceLibrary(
+        paths, candidate.staged, candidate.identity, workspace / "restage");
+    if (!restaged) candidate.error = restaged.error;
+  }
   if (!candidate) {
     result.error = "cannot prepare latest Roblox for unsafe launch: " +
                    candidate.error;
@@ -787,6 +795,98 @@ std::vector<UpdateCandidatePlan> PlanUpdateCandidates(
     }
   }
   return plans;
+}
+
+std::vector<std::string> NewNativeLibraries(
+    const std::filesystem::path& reference_payload,
+    const std::filesystem::path& candidate_payload, std::string* error) {
+  const std::string prefix = "lib/" + std::string(compat::kGuestAbi) + "/";
+  // False when the payload has no APKs or one cannot be listed.
+  const auto list = [&](const std::filesystem::path& payload,
+                        std::set<std::string>* names) {
+    bool found = false;
+    for (const std::string_view apk :
+         {std::string_view("base.apk"), compat::kGuestSplitApkFile}) {
+      const std::filesystem::path archive = payload / "sober_apk" / apk;
+      std::error_code missing;
+      if (!std::filesystem::is_regular_file(archive, missing)) continue;
+      const ZipListResult listed = ListZipEntries(archive);
+      if (!listed) {
+        *error = listed.error;
+        return false;
+      }
+      found = true;
+      for (const ZipEntry& entry : listed.entries) {
+        if (entry.directory || entry.name.rfind(prefix, 0) != 0) continue;
+        const std::string name = entry.name.substr(prefix.size());
+        if (name.find('/') == std::string::npos && name.size() > 3 &&
+            name.compare(name.size() - 3, 3, ".so") == 0) {
+          names->insert(name);
+        }
+      }
+    }
+    return found;
+  };
+  // The runtime registers librobloxwebrtc.so's imports itself.
+  std::set<std::string> known = {"libroblox.so", "librobloxwebrtc.so"};
+  std::set<std::string> shipped;
+  if (!list(reference_payload, &known) || !list(candidate_payload, &shipped)) {
+    return {};
+  }
+  std::vector<std::string> added;
+  std::set_difference(shipped.begin(), shipped.end(), known.begin(),
+                      known.end(), std::back_inserter(added));
+  return added;
+}
+
+bool LacksFmodBridge(const std::filesystem::path& compatibility_manifest) {
+  std::ifstream input(compatibility_manifest);
+  const nlohmann::json manifest = nlohmann::json::parse(input, nullptr, false);
+  if (!manifest.is_object() || !manifest.contains("profiles") ||
+      !manifest["profiles"].is_array() || manifest["profiles"].empty() ||
+      !manifest["profiles"][0].is_object()) {
+    return false;
+  }
+  return !manifest["profiles"][0].contains("fmod_output_device_bridge");
+}
+
+PayloadStoreResult AddMissingVoiceLibrary(
+    const UpdatePaths& paths, const PayloadStoreResult& staged,
+    const ExpectedPayloadIdentity& identity,
+    const std::filesystem::path& workspace) {
+  const std::filesystem::path apks = staged.payload_directory / "sober_apk";
+  const std::filesystem::path split = apks / compat::kGuestSplitApkFile;
+  const PayloadIntegrityResult current =
+      InspectPreparedPayload(staged.payload_directory);
+  if (!current || !current.metadata.webrtc_library_sha256.empty()) {
+    return staged;
+  }
+  const std::string entry = "lib/" + std::string(compat::kGuestAbi) +
+                            "/librobloxwebrtc.so";
+  const ZipListResult listed = ListZipEntries(split);
+  if (!listed || std::none_of(listed.entries.begin(), listed.entries.end(),
+                              [&](const ZipEntry& candidate) {
+                                return candidate.name == entry;
+                              })) {
+    return staged;
+  }
+  PayloadStoreResult result = staged;
+  StageTimer timer("restage-voice-library");
+  const PreparedPayload prepared = PreparePayloadFromArchives(
+      {apks / "base.apk", split}, identity, paths.signing_trust_manifest,
+      workspace, "restage");
+  if (!prepared) {
+    result.error = "cannot add librobloxwebrtc.so: " + prepared.error;
+    return result;
+  }
+  PayloadStore store(paths.data_root, paths.compatibility_manifest);
+  const PayloadStoreResult restaged = store.Stage(prepared.directory);
+  if (!restaged) {
+    result.error = "cannot add librobloxwebrtc.so: " + restaged.error;
+  } else if (restaged.payload_directory != staged.payload_directory) {
+    result.error = "restaged payload identity changed";
+  }
+  return result;
 }
 
 UpdateResult RunUpdate(const UpdatePaths& paths, const UpdateRequest& request,
@@ -1031,12 +1131,20 @@ UpdateResult RunUpdate(const UpdatePaths& paths, const UpdateRequest& request,
     const std::string description = PlanDescription(plan);
     ++attempt;
     Candidate candidate;
+    bool rederive_installed = false;
     if (plan.reuse_installed) {
       candidate.staged = installed;
       candidate.identity = plan.identity;
       candidate.exact_supported = plan.exact_supported;
       candidate.profile = installed.host_abi_profile;
       candidate.compatibility = installed.compatibility_manifest;
+      // Derived again from the shipped reference, which has the bridge.
+      if (!plan.exact_supported &&
+          LacksFmodBridge(installed.compatibility_manifest)) {
+        candidate.profile.clear();
+        candidate.compatibility.clear();
+        rederive_installed = true;
+      }
     } else {
       candidate =
           FindStagedCandidate(paths, plan.identity, plan.exact_supported);
@@ -1047,6 +1155,12 @@ UpdateResult RunUpdate(const UpdatePaths& paths, const UpdateRequest& request,
             workspace / ("candidate-" + std::to_string(attempt)),
             request.progress_fd);
       }
+    }
+    if (candidate) {
+      const PayloadStoreResult restaged = AddMissingVoiceLibrary(
+          paths, candidate.staged, candidate.identity,
+          workspace / ("restage-" + std::to_string(attempt)));
+      if (!restaged) candidate.error = restaged.error;
     }
     if (!candidate) {
       save_phase("blocked");
@@ -1082,13 +1196,32 @@ UpdateResult RunUpdate(const UpdatePaths& paths, const UpdateRequest& request,
     std::string candidate_error;
     bool candidate_rejected = false;
     bool retryable = false;
-    if (!candidate.exact_supported && candidate.profile.empty()) {
-      const ReferenceProfile reference =
-          ResolveReference(paths, installed, catalog.profiles, &provider,
-                           &store, workspace, request.progress_fd);
+    const auto check_libraries = [&](const std::filesystem::path& reference) {
+      const std::vector<std::string> added = NewNativeLibraries(
+          reference, candidate.staged.payload_directory, &candidate_error);
+      if (added.empty()) return;
+      candidate_error = "it ships native libraries Nightcap does not load:";
+      for (const std::string& name : added) candidate_error += " " + name;
+      candidate_rejected = true;
+    };
+    if (!candidate.exact_supported) {
+      check_libraries(paths.data_root / "payloads" /
+                      (std::to_string(preferred->version_code) + "-" +
+                       preferred->elf_build_id));
+    }
+    if (candidate_error.empty() && !candidate.exact_supported &&
+        candidate.profile.empty()) {
+      const ReferenceProfile reference = ResolveReference(
+          paths, rederive_installed ? PayloadStoreResult{} : installed,
+          catalog.profiles, &provider, &store, workspace,
+          request.progress_fd);
       if (!reference) {
         candidate_error = reference.error;
       } else {
+        // The preferred payload may not have been staged for the check above.
+        check_libraries(reference.library.parent_path());
+      }
+      if (candidate_error.empty() && reference) {
         HostAbiDerivationOptions derivation;
         derivation.reference_library = reference.library;
         derivation.reference_profile = reference.profile;

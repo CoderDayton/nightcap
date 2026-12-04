@@ -892,6 +892,8 @@ struct SignatureSpec {
   // differently. Each reference register must stand for one candidate
   // register across all of them, and the reverse.
   std::vector<std::size_t> renamed_register_indices = {};
+  // Memory operands may address other fields of the same object.
+  bool field_offsets_may_change = false;
 };
 
 struct SignatureMatch {
@@ -934,7 +936,8 @@ struct RegisterRenames {
 
 bool SameSemanticOperand(const Operand& left, const Operand& right,
                          bool control_flow, bool wildcard_size,
-                         RegisterRenames* renames = nullptr) {
+                         RegisterRenames* renames = nullptr,
+                         bool any_field_offset = false) {
   if (left.type != right.type || left.size != right.size) return false;
   if (left.type == Operand::Type::kRegister) {
     if (renames != nullptr) {
@@ -949,7 +952,7 @@ bool SameSemanticOperand(const Operand& left, const Operand& right,
          left.base_name == right.base_name &&
          left.index_name == right.index_name && left.scale == right.scale &&
          left.rip_relative == right.rip_relative &&
-         (left.rip_relative || left.value == right.value);
+         (left.rip_relative || any_field_offset || left.value == right.value);
 }
 
 bool ValidateSemantics(const std::vector<Instruction>& reference,
@@ -980,7 +983,8 @@ bool ValidateSemantics(const std::vector<Instruction>& reference,
     for (std::size_t operand = 0; operand < left.operands.size(); ++operand) {
       if (!SameSemanticOperand(left.operands[operand], right.operands[operand],
                                left.control_flow, wildcard,
-                               renamed ? &renames : nullptr)) {
+                               renamed ? &renames : nullptr,
+                               spec.field_offsets_may_change)) {
         *error = "normalized instruction operand changed at index " +
                  std::to_string(index);
         return false;
@@ -1546,17 +1550,20 @@ std::optional<Json> DeriveRuntimeCompatibility(
           fmod_error = "FMOD input vtable does not match its methods";
           return std::nullopt;
         }
-        const auto matches = FindSignatureMatches(
-            reference, candidate, disassembler,
-            {std::string(fields[i]), old.input_methods[i], lengths[i], false,
-             3},
-            true, &fmod_error);
-        if (!matches || !std::any_of(matches->begin(), matches->end(),
-                                     [&](const auto& match) {
-                                       return match.rva == new_method->second;
-                                     })) {
-          if (fmod_error.empty())
-            fmod_error = "candidate FMOD input contract changed";
+        // Compared in place: a byte search misses the method once a field
+        // offset needs a wider encoding, as 2.749's 0x80 did.
+        SignatureSpec spec{std::string(fields[i]), old.input_methods[i],
+                           lengths[i]};
+        spec.field_offsets_may_change = true;
+        std::string decode_error;
+        const auto old_body = disassembler.Decode(
+            reference, old.input_methods[i], lengths[i], 4096, &decode_error);
+        const auto new_body = disassembler.Decode(
+            candidate, new_method->second, lengths[i], 4096, &decode_error);
+        if (!old_body || !new_body ||
+            !ValidateSemantics(*old_body, *new_body, spec, &decode_error)) {
+          fmod_error = "candidate FMOD input contract changed: " +
+                       std::string(fields[i]) + ": " + decode_error;
           return std::nullopt;
         }
         bridge_json[fields[i]] = FormatRva(new_method->second);
@@ -2479,9 +2486,12 @@ std::optional<std::pair<Json, Json>> DeriveDocuments(const ElfImage& reference,
                                                      const RuntimeCompatibilityAnchors&
                                                          runtime_source,
                                                      std::string* error) {
+  if (reference.build_id() == candidate.build_id() ||
+      reference.sha256() == candidate.sha256()) {
+    *error = "reference and candidate are the same Roblox build";
+    return std::nullopt;
+  }
   if (!ValidateReferenceIdentity(sidecar, reference, error) ||
-      reference.build_id() == candidate.build_id() ||
-      reference.sha256() == candidate.sha256() ||
       !reference.ValidateToolchain(error) ||
       !candidate.ValidateToolchain(error) ||
       !candidate.HasRequiredExports(error)) {
@@ -2874,6 +2884,13 @@ HostAbiDerivationResult DeriveHostAbiProfile(
   auto documents = DeriveDocuments(reference, candidate, *sidecar, *metadata,
                                    *runtime_source, &result.error);
   if (!documents.has_value()) return result;
+  // Without it the build loses the output device menu and plays sound only
+  // through the fallback path, so probation must not pass it.
+  if (runtime_source->fmod.has_value() &&
+      !documents->second["profiles"][0].contains("fmod_output_device_bridge")) {
+    result.error = "the FMOD output-device bridge could not be derived";
+    return result;
+  }
   if (!runtime_source->fmod.has_value() &&
       !options.runtime_fallback_library.empty()) {
     AddFallbackFmodBridge(options.runtime_fallback_library,
