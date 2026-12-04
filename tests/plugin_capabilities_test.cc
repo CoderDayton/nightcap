@@ -573,6 +573,39 @@ TEST_F(PluginCapabilitiesTest, NotificationsAreCheckedAndRateLimited) {
   EXPECT_EQ(calls[0].params, nlohmann::json({{"title", "Round 1"}, {"body", "done"}}));
 }
 
+TEST_F(PluginCapabilitiesTest, ConfigNeedsItsPermissionsAndKeepsImageLinksSafe) {
+  AddPlugin("tuner", std::string(kReport) + R"(
+    import { config } from "nightcap:plugin";
+    const large = "integrations.discord_rpc.images.large";
+    await config.set(large, "https://example.com/?leak").catch(report("link"));
+    await config.set(large, "{place_icon}");
+    await config.set("overlay.fps", true);
+    console.log("done");
+  )", R"(["config.write"])");
+  AddPlugin("nosy", std::string(kReport) + R"(
+    import { config } from "nightcap:plugin";
+    await config.get("overlay.fps").catch(report("get"));
+    await config.set("overlay.fps", true).catch(report("set"));
+  )", "[]");
+  FakeService fake;
+  HostOptions options = Options();
+  options.service = fake.service();
+  PluginHost host(std::move(options));
+  host.Start();
+  EXPECT_TRUE(WaitForLine("tuner: done")) << Lines();
+  EXPECT_TRUE(WaitForLine("tuner: link failed: RequestError: config.set:"))
+      << Lines();
+  EXPECT_TRUE(WaitForLine("nosy: get failed: PermissionError: config.get needs"))
+      << Lines();
+  EXPECT_TRUE(WaitForLine("nosy: set failed: PermissionError: config.set needs"))
+      << Lines();
+  const auto calls = fake.Calls();
+  ASSERT_EQ(calls.size(), 2u);
+  EXPECT_EQ(calls[1].method, "config.set");
+  EXPECT_EQ(calls[1].params,
+            nlohmann::json({{"key", "overlay.fps"}, {"value", true}}));
+}
+
 TEST_F(PluginCapabilitiesTest, MediaIsReadThroughTheEdition) {
   AddPlugin("listener", std::string(kReport) + R"(
     import { media } from "nightcap:plugin";

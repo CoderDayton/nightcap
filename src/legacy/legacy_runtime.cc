@@ -4852,7 +4852,7 @@ int mocktail::legacy::Run(const runtime::CommandLineOptions& options,
   }
   nightcap::plugins::NightcapPlugins plugins(
       process_environment, CurrentRuntimePaths().config_root(),
-      CurrentRuntimePaths().data_root(),
+      CurrentRuntimePaths().config_file(), CurrentRuntimePaths().data_root(),
       dependencies.account_identity().user_id, discord_rpc, server_monitor);
   mocktail::runtime::LuauCodegenMenuSwitch luau_codegen_switch(
       [&process_environment]() -> std::uint8_t* {

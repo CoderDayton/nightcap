@@ -26,9 +26,11 @@ enum class Capability : std::uint8_t {
   kAccountRead,
   kMediaRead,
   kServerRead,
+  kConfigRead,
+  kConfigWrite,
 };
 
-inline constexpr std::size_t kCapabilityCount = 14;
+inline constexpr std::size_t kCapabilityCount = 16;
 
 enum class Applies : std::uint8_t { kNow, kNextLaunch };
 

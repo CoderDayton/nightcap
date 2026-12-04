@@ -127,6 +127,28 @@ Needs `account.read`.
 | --- | --- |
 | `account.get()` | `{ userId }`, or `null` when nobody is signed in. |
 
+### config
+
+The Nightcap settings that apply while Roblox runs, named by their
+`config.yaml` keys, such as `"overlay.fps"`. Restart-only settings are refused.
+
+| Call | Needs | What it does |
+| --- | --- | --- |
+| `config.get(key)` | `config.read` | The value saved in `config.yaml`, or the default. |
+| `config.all()` | `config.read` | Every such key and its value. |
+| `config.set(key, value)` | `config.write` | Saves the value, which applies within a second. `null` restores the default. |
+
+A value must be one the Settings window takes. The saved change stays after
+your plugin is removed. An environment variable that sets the same thing still
+wins for that run.
+
+Three can be read but not set:
+`integrations.discord_rpc.join.public_servers_only`,
+`integrations.discord_rpc.application_id` and `performance.memory_limit_mb`.
+`join.enabled` can't be turned on while private servers can be joined, and the
+Discord `images.large` and `images.small` take only what `presence.set` takes,
+`{place_icon}` or `""`.
+
 ### media
 
 Needs `media.read`. Reads the song or video playing on the computer, from

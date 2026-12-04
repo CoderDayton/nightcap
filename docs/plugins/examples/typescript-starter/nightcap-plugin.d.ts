@@ -80,6 +80,17 @@ declare module "nightcap:plugin" {
     on(event: "info", handler: (info: ServerInfo | null) => void): Unsubscribe;
   };
 
+  export type ConfigValue = string | number | boolean;
+  /** Settings that apply while Roblox runs, by their config.yaml key. */
+  export const config: {
+    /** Needs "config.read". */
+    get(key: string): Promise<ConfigValue>;
+    /** Needs "config.read". */
+    all(): Promise<Record<string, ConfigValue>>;
+    /** Needs "config.write". Saved to config.yaml; null restores the default. */
+    set(key: string, value: ConfigValue | null): Promise<void>;
+  };
+
   /** Needs "notify.send". */
   export const notify: {
     /** A burst of 3, then one every 5 seconds. */

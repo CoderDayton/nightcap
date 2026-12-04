@@ -207,6 +207,17 @@ foreach(plugin_test plugin_fetch_test plugin_files_test)
   gtest_discover_tests(${plugin_test})
 endforeach()
 
+add_executable(plugin_config_test plugin_config_test.cc
+  ${PROJECT_SOURCE_DIR}/src/plugins/nightcap/config_service.cc)
+target_include_directories(plugin_config_test PRIVATE ${PROJECT_SOURCE_DIR}/src)
+target_link_libraries(plugin_config_test PRIVATE
+  Mocktail::SettingsModel
+  Nightcap::PluginHost
+  GTest::gtest_main
+)
+mocktail_apply_compile_options(plugin_config_test)
+gtest_discover_tests(plugin_config_test)
+
 add_executable(plugin_quickjs_test plugin_quickjs_test.cc)
 target_link_libraries(plugin_quickjs_test PRIVATE qjs GTest::gtest_main)
 mocktail_apply_compile_options(plugin_quickjs_test)

@@ -25,6 +25,7 @@ class NightcapPlugins {
  public:
   NightcapPlugins(const mocktail::runtime::Environment& environment,
                   const std::filesystem::path& config_root,
+                  const std::filesystem::path& config_file,
                   const std::filesystem::path& data_root,
                   std::int64_t account_user_id,
                   mocktail::runtime::DiscordRpcSession& discord,
@@ -44,6 +45,7 @@ class NightcapPlugins {
                      const mocktail::runtime::RobloxExperienceLaunchRequest* request);
   ServiceReply Serve(const ServiceCall& call);
 
+  std::filesystem::path config_file_;
   mocktail::runtime::DiscordRpcSession& discord_;
   mocktail::runtime::ServerMonitor& server_;
   mocktail::runtime::RobloxExperiencePresenceObserver next_;

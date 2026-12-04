@@ -226,6 +226,12 @@ export const presence = Object.freeze({
   clear: () => call("presence.clear"),
 });
 
+export const config = Object.freeze({
+  get: (key) => call("config.get", { key }),
+  all: () => call("config.all"),
+  set: (key, value) => call("config.set", { key, value: value ?? null }),
+});
+
 const mediaEvents = subscriber("media", ["track"]);
 
 export const media = Object.freeze({

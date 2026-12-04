@@ -191,6 +191,20 @@ bool IsAllowedImageUrl(const std::string& url) {
   return ok;
 }
 
+bool IsAssetKey(const std::string& text) {
+  if (text.empty() || text.size() > 32) return false;
+  return std::all_of(text.begin(), text.end(), [](char c) {
+    return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_';
+  });
+}
+
+// What a plugin may hand Discord as an image.
+bool IsImageReference(const nlohmann::json& image) {
+  if (!image.is_string()) return false;
+  const std::string& text = image.get_ref<const std::string&>();
+  return IsAssetKey(text) || (text.size() <= 256 && IsAllowedImageUrl(text));
+}
+
 // The params the edition gets, or an error for the plugin.
 std::optional<nlohmann::json> NormaliseServiceParams(
     const std::string& method, const nlohmann::json& in, std::string* error) {
@@ -226,15 +240,7 @@ std::optional<nlohmann::json> NormaliseServiceParams(
     }
     if (in.contains("image")) {
       const nlohmann::json& image = in["image"];
-      bool key = image.is_string() && !image.get_ref<const std::string&>().empty() &&
-                 image.get_ref<const std::string&>().size() <= 32;
-      if (key) {
-        for (const char c : image.get_ref<const std::string&>()) {
-          key = key && ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_');
-        }
-      }
-      if (!key && !(image.is_string() && image.get_ref<const std::string&>().size() <= 256 &&
-                    IsAllowedImageUrl(image.get<std::string>()))) {
+      if (!IsImageReference(image)) {
         *error = "presence.set: image must be a Discord asset key or an https link to "
                  "*.rbxcdn.com";
         return std::nullopt;
@@ -250,6 +256,27 @@ std::optional<nlohmann::json> NormaliseServiceParams(
         return std::nullopt;
       }
       out["startedAt"] = static_cast<std::int64_t>(in["startedAt"].get<double>());
+    }
+    return out;
+  }
+  if (method == "config.get" || method == "config.set") {
+    const nlohmann::json key = in.value("key", nlohmann::json());
+    if (!IsPlainText(key, 128)) {
+      *error = method + ": the key must be a setting's name";
+      return std::nullopt;
+    }
+    nlohmann::json out = {{"key", key}};
+    if (method == "config.get") return out;
+    out["value"] = in.value("value", nlohmann::json());
+    const nlohmann::json& value = out["value"];
+    if ((key == "integrations.discord_rpc.images.large" ||
+         key == "integrations.discord_rpc.images.small") &&
+        !value.is_null() && value != "" && value != "{place_icon}" &&
+        !IsImageReference(value)) {
+      *error =
+          "config.set: an image must be empty, {place_icon}, a Discord asset "
+          "key or an https link to *.rbxcdn.com";
+      return std::nullopt;
     }
     return out;
   }
@@ -784,7 +811,8 @@ struct PluginHost::State {
       return std::nullopt;
     }
     if (method == "notify.send" || method == "media.now" ||
-        method == "presence.set" || method == "presence.clear") {
+        method == "presence.set" || method == "presence.clear" ||
+        method.rfind("config.", 0) == 0) {
       if (!options.service) return Fail(request, method + " is not available here");
       std::string error;
       auto normal = NormaliseServiceParams(method, params, &error);

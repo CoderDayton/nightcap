@@ -99,6 +99,8 @@ running with what it had until you pick **Review…** on its page and
 | `panels` | Shows panels over the game, styled by the plugin, so they may not show its name. |
 | `notify.send` | Shows desktop notifications. |
 | `presence.set` | Sets your Discord status. Other people can see it. Works only while Nightcap's own Discord status is off. |
+| `config.read` | Sees the Nightcap settings that apply while Roblox runs. |
+| `config.write` | Changes and saves those settings, including what your Discord status shows. |
 | `data` | Keeps its own small data file. |
 | `storage` | Keeps its own files, up to 50 MiB. It can't see yours. |
 | `net.fetch` | Reads from Roblox's public APIs and Discord's. Nothing else, and never signed in as you. |

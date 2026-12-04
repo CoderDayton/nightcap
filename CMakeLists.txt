@@ -765,6 +765,7 @@ mocktail_apply_compile_options(nightcap_panel_renderer)
 
 add_library(mocktail_legacy_runtime STATIC
   src/legacy/legacy_runtime.cc
+  src/plugins/nightcap/config_service.cc
   src/plugins/nightcap/game_phase_feed.cc
   src/plugins/nightcap/nightcap_plugins.cc
   src/runtime/roblox_text_input_jni_bridge.cc
@@ -809,6 +810,7 @@ target_compile_definitions(mocktail PRIVATE
 )
 target_link_libraries(mocktail PRIVATE
   mocktail_legacy_runtime
+  Mocktail::SettingsModel
   Nightcap::PluginCore
   mocktail_auth_runtime_composition
   mocktail_failure_dialog_runtime

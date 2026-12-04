@@ -21,6 +21,7 @@ Release notes on GitHub are taken from the matching section here.
   code, and installs it only if you agree. New plugins can start from a TypeScript starter.
 - Plugins can set FastFlags for your next launch. Your own `fflags.json` still wins.
 - Plugins can show up to two HUD panels over the game.
+- Plugins can read and change settings that apply while Roblox runs, if you allow it.
 - Plugins can see the Roblox version, your server's location, ping and FPS, and the song playing in
   Spotify or another media player, if you allow it.
 - [docs/plugins](docs/plugins/README.md) covers writing a plugin, with a Now Playing example.

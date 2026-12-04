@@ -4,6 +4,7 @@
 #include <cstdio>
 
 #include "plugins/launch_layers.h"
+#include "plugins/nightcap/config_service.h"
 #include "runtime/desktop_notification.h"
 #include "runtime/helper_environment.h"
 #include "runtime/helper_program.h"
@@ -34,11 +35,12 @@ const char* PhaseName(RobloxExperiencePresencePhase phase) {
 
 NightcapPlugins::NightcapPlugins(const mocktail::runtime::Environment& environment,
                                  const std::filesystem::path& config_root,
+                                 const std::filesystem::path& config_file,
                                  const std::filesystem::path& data_root,
                                  std::int64_t account_user_id,
                                  mocktail::runtime::DiscordRpcSession& discord,
                                  mocktail::runtime::ServerMonitor& server)
-    : discord_(discord), server_(server) {
+    : config_file_(config_file), discord_(discord), server_(server) {
   std::error_code missing;
   const std::filesystem::path dir = config_root / "plugins";
   // No folder, no plugins: nothing starts and nothing is logged.
@@ -156,6 +158,9 @@ ServiceReply NightcapPlugins::Serve(const ServiceCall& call) {
   const nlohmann::json& params = call.params;
   if (call.method == "media.now") {
     return {{}, media_ ? media_->Now() : nlohmann::json()};
+  }
+  if (call.method.rfind("config.", 0) == 0) {
+    return ServeConfig(call, config_file_);
   }
   if (call.method == "notify.send") {
     // Named after the plugin, so it can't pass as Nightcap's own.

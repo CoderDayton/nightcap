@@ -44,6 +44,13 @@ const std::vector<CapabilityInfo>& Capabilities() {
       {Capability::kServerRead, "server.read",
        "Sees the server's address and location, your ping and FPS.",
        Applies::kNow},
+      {Capability::kConfigRead, "config.read",
+       "Sees the Nightcap settings that apply while Roblox runs.",
+       Applies::kNow},
+      {Capability::kConfigWrite, "config.write",
+       "Changes and saves those settings, including what your Discord status "
+       "shows.",
+       Applies::kNow},
   };
   return table;
 }
@@ -53,6 +60,9 @@ const std::vector<MethodInfo>& Methods() {
       {"game.state", Capability::kGameRead},
       {"presence.set", Capability::kPresenceSet},
       {"presence.clear", Capability::kPresenceSet},
+      {"config.get", Capability::kConfigRead},
+      {"config.all", Capability::kConfigRead},
+      {"config.set", Capability::kConfigWrite},
       {"notify.send", Capability::kNotifySend},
       {"panel.hud", Capability::kPanels},
       {"panel.define", Capability::kPanels},
