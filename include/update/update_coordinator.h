@@ -94,6 +94,11 @@ std::vector<std::string> NewNativeLibraries(
 // manifest cannot be read.
 bool LacksFmodBridge(const std::filesystem::path& compatibility_manifest);
 
+// True when `current` was approved by probation and its payload lacks the
+// voice chat library its APK ships, or its profile lacks the FMOD bridge.
+// Nothing restages the newest Roblox, so these are repaired in place.
+bool NeedsRepair(const PayloadStoreResult& current);
+
 // Restages `staged` from its own APKs when they ship librobloxwebrtc.so and
 // the payload, staged before Nightcap kept that library, lacks it. Returns
 // `staged` unchanged when there is nothing to add.

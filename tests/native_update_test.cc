@@ -211,6 +211,52 @@ nlohmann::json WriteVoicePayload(const std::filesystem::path& prepared,
   return metadata;
 }
 
+// Nothing restages the newest Roblox, so a 2.749 approved by an older
+// Nightcap has to be repaired in place.
+TEST(RepairCurrentTest, RepairsAnApprovedBuildMissingTheVoiceLibraryOrBridge) {
+  TemporaryDirectory temporary;
+  const std::string split =
+      "sober_apk/" + std::string(compat::kGuestSplitApkFile);
+  const std::string lib = "lib/" + std::string(compat::kGuestAbi) + "/";
+  const auto manifest = [&](const char* name, bool bridge) {
+    nlohmann::json profile = {{"elf_build_id", std::string(40, 'c')}};
+    if (bridge) profile["fmod_output_device_bridge"] = {{"vtable_rva", "0x10"}};
+    const auto path = temporary.root() / name;
+    Write(path, nlohmann::json{{"profiles", {profile}}}.dump());
+    return path;
+  };
+  const auto payload = [&](const char* name, bool ships, bool kept) {
+    const auto directory = temporary.root() / name;
+    WriteVoicePayload(directory, kept);
+    std::filesystem::remove(directory / split);
+    std::vector<std::pair<std::string, std::string>> entries = {
+        {lib + "libroblox.so", "x"}};
+    if (ships) entries.push_back({lib + "librobloxwebrtc.so", "x"});
+    EXPECT_TRUE(CreateZipWith(directory / split, entries));
+    return directory;
+  };
+  const auto approved = [&](const std::filesystem::path& directory,
+                            const std::filesystem::path& compatibility) {
+    PayloadStoreResult current;
+    current.payload_directory = directory;
+    current.host_abi_profile = temporary.root() / "profile.json";
+    current.compatibility_manifest = compatibility;
+    return current;
+  };
+  const auto bridged = manifest("bridged.json", true);
+
+  EXPECT_TRUE(NeedsRepair(approved(payload("lost", true, false), bridged)));
+  EXPECT_FALSE(NeedsRepair(approved(payload("kept", true, true), bridged)));
+  EXPECT_FALSE(NeedsRepair(approved(payload("none", false, false), bridged)));
+  EXPECT_TRUE(NeedsRepair(approved(payload("nobridge", false, false),
+                                   manifest("bare.json", false))));
+  // A shipped, exact-supported build carries no probation profile to redo.
+  PayloadStoreResult exact = approved(payload("exact", true, false), bridged);
+  exact.host_abi_profile.clear();
+  exact.compatibility_manifest.clear();
+  EXPECT_FALSE(NeedsRepair(exact));
+}
+
 TEST(VoiceLibraryPayloadTest, ARecordedVoiceLibraryMustMatchItsHash) {
   TemporaryDirectory temporary;
   const auto prepared = temporary.root() / "prepared";
@@ -3358,9 +3404,6 @@ TEST(HostAbiDeriverRealPayloadTest, NamesWhyItCannotDeriveABuildFromItself) {
     }
   }
   ASSERT_FALSE(sidecar.empty());
-  ASSERT_FALSE(nlohmann::json::parse(ReadFile(root / "compatibility_profiles" /
-                                              sidecar))["profiles"][0]
-                   .contains("fmod_output_device_bridge"));
   TemporaryDirectory temporary;
   HostAbiDerivationOptions options;
   options.reference_library = root / "payloads" / id / "libroblox.so";

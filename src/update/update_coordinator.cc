@@ -850,26 +850,35 @@ bool LacksFmodBridge(const std::filesystem::path& compatibility_manifest) {
   return !manifest["profiles"][0].contains("fmod_output_device_bridge");
 }
 
+// The split APK ships librobloxwebrtc.so and the payload records none.
+bool MissesVoiceLibrary(const std::filesystem::path& payload) {
+  const PayloadIntegrityResult inspected = InspectPreparedPayload(payload);
+  if (!inspected || !inspected.metadata.webrtc_library_sha256.empty()) {
+    return false;
+  }
+  const std::string entry = "lib/" + std::string(compat::kGuestAbi) +
+                            "/librobloxwebrtc.so";
+  const ZipListResult listed =
+      ListZipEntries(payload / "sober_apk" / compat::kGuestSplitApkFile);
+  return listed && std::any_of(listed.entries.begin(), listed.entries.end(),
+                               [&](const ZipEntry& candidate) {
+                                 return candidate.name == entry;
+                               });
+}
+
+bool NeedsRepair(const PayloadStoreResult& current) {
+  if (current.host_abi_profile.empty()) return false;
+  return MissesVoiceLibrary(current.payload_directory) ||
+         LacksFmodBridge(current.compatibility_manifest);
+}
+
 PayloadStoreResult AddMissingVoiceLibrary(
     const UpdatePaths& paths, const PayloadStoreResult& staged,
     const ExpectedPayloadIdentity& identity,
     const std::filesystem::path& workspace) {
+  if (!MissesVoiceLibrary(staged.payload_directory)) return staged;
   const std::filesystem::path apks = staged.payload_directory / "sober_apk";
   const std::filesystem::path split = apks / compat::kGuestSplitApkFile;
-  const PayloadIntegrityResult current =
-      InspectPreparedPayload(staged.payload_directory);
-  if (!current || !current.metadata.webrtc_library_sha256.empty()) {
-    return staged;
-  }
-  const std::string entry = "lib/" + std::string(compat::kGuestAbi) +
-                            "/librobloxwebrtc.so";
-  const ZipListResult listed = ListZipEntries(split);
-  if (!listed || std::none_of(listed.entries.begin(), listed.entries.end(),
-                              [&](const ZipEntry& candidate) {
-                                return candidate.name == entry;
-                              })) {
-    return staged;
-  }
   PayloadStoreResult result = staged;
   StageTimer timer("restage-voice-library");
   const PreparedPayload prepared = PreparePayloadFromArchives(
@@ -1062,8 +1071,23 @@ UpdateResult RunUpdate(const UpdatePaths& paths, const UpdateRequest& request,
   const bool nothing_newer =
       latest_version ? current.version_code >= latest_version->version_code
                      : request.startup_preflight;
-  if (current && nothing_newer &&
-      current.version_code >= preferred->version_code) {
+  const bool up_to_date = current && nothing_newer &&
+                          current.version_code >= preferred->version_code;
+  // Once per payload and runtime: a repair that cannot add the bridge, or
+  // fails probation, must not repeat on every launch.
+  const compat::BuildIdResult runtime_identity =
+      compat::ReadElfBuildId(paths.runtime_binary.string());
+  const nlohmann::json repair_marker = {
+      {"payload_id", current.payload_id},
+      {"runtime_build_id", runtime_identity.build_id}};
+  const bool repair = up_to_date && !request.download_only &&
+                      runtime_identity && installed &&
+                      installed.payload_id == current.payload_id &&
+                      !installed.host_abi_profile.empty() &&
+                      state.value("repair_attempted", nlohmann::json()) !=
+                          repair_marker &&
+                      NeedsRepair(current);
+  if (up_to_date && !repair) {
     result.payload_id = current.payload_id;
     result.message = "Roblox " + current.version_name + " is installed";
     if (!request.download_only) {
@@ -1077,10 +1101,20 @@ UpdateResult RunUpdate(const UpdatePaths& paths, const UpdateRequest& request,
     }
     return finish();
   }
-  const std::vector<UpdateCandidatePlan> plans = PlanUpdateCandidates(
-      catalog.profiles, *preferred,
-      latest_version.has_value() ? &*latest_version : nullptr, current,
-      installed);
+  std::vector<UpdateCandidatePlan> plans;
+  if (repair) {
+    UpdateCandidatePlan plan;
+    plan.identity = {current.version_name, current.version_code, std::nullopt};
+    plan.reuse_installed = true;
+    plan.origin = "repair";
+    plans.push_back(std::move(plan));
+    state["repair_attempted"] = repair_marker;
+  } else {
+    plans = PlanUpdateCandidates(
+        catalog.profiles, *preferred,
+        latest_version.has_value() ? &*latest_version : nullptr, current,
+        installed);
+  }
   if (plans.empty()) {
     if (!current) {
       result.error = "no Roblox payload is available to install";
