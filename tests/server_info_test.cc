@@ -185,6 +185,27 @@ class ConfigFile {
       std::filesystem::file_time_type::clock::now();
 };
 
+TEST(ServerInfoTest, ReloadAppliesASaveMadeBeforeTheOverlayStarted) {
+  ConfigFile file;
+  file.Write("  fps: false\n  position: bottom_left\n");
+  const OverlayConfigReloader::Baseline baseline =
+      OverlayConfigReloader::Snapshot(file.path());
+  // What this launch runs with, including a one-off environment override.
+  OverlayConfig launched = baseline.seen;
+  launched.ping = true;
+
+  // Saved while Roblox was still updating or loading.
+  file.Write("  fps: true\n  position: bottom_left\n");
+
+  OverlayConfigReloader reloader(file.path(), baseline);
+  std::string error;
+  const std::optional<OverlayConfig> changed =
+      reloader.Reload(launched, &error);
+  ASSERT_TRUE(changed.has_value());
+  EXPECT_TRUE(changed->fps);
+  EXPECT_TRUE(changed->ping);
+}
+
 TEST(ServerInfoTest, ReloadAppliesOnlyTheOverlaySettingsTheFileChanged) {
   ConfigFile file;
   file.Write("  fps: false\n  position: bottom_left\n");

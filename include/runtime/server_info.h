@@ -113,14 +113,23 @@ class OverlayConfigReloader final {
     }
   };
 
+  // The file as it was when the launch settings were read from it.
+  struct Baseline {
+    Stamp written;
+    OverlayConfig seen;
+  };
+  static Baseline Snapshot(const std::filesystem::path& file);
+
   OverlayConfigReloader(std::filesystem::path file,
                         const OverlayConfig& launched);
+  OverlayConfigReloader(std::filesystem::path file, const Baseline& baseline);
 
   std::optional<OverlayConfig> Reload(const OverlayConfig& current,
                                       std::string* error);
 
  private:
-  std::optional<OverlayConfig> Read(std::string* error);
+  static std::optional<OverlayConfig> Read(const std::filesystem::path& file,
+                                           std::string* error);
 
   std::filesystem::path file_;
   Stamp written_;

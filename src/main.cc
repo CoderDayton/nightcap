@@ -832,6 +832,10 @@ int main(int argc, char* argv[]) {
     }
     return EXIT_FAILURE;
   }
+  // Taken before the settings are read, so a save made during the update or
+  // while Roblox loads still reaches the running game.
+  const mocktail::runtime::OverlayConfigReloader::Baseline overlay_baseline =
+      mocktail::runtime::OverlayConfigReloader::Snapshot(paths.config_file());
   mocktail::runtime::RuntimeConfigLoadResult runtime_config =
       mocktail::runtime::LoadRuntimeConfig(environment, paths.config_file());
   if (!runtime_config) {
@@ -1721,6 +1725,7 @@ int main(int argc, char* argv[]) {
           ota_patches) == 0) {
     ota_restart_watch.Start(app_storage_file, ota_patches);
   }
+  dependencies.set_overlay_baseline(overlay_baseline);
   int runtime_status =
       mocktail::legacy::Run(command_line.options, std::move(dependencies));
   ota_restart_watch.Stop();

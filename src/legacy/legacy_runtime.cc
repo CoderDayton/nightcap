@@ -4764,7 +4764,8 @@ int mocktail::legacy::Run(const runtime::CommandLineOptions& options,
     }
   }
   mocktail::runtime::ServerInfoOverlay server_info(
-      runtime_config.overlay(), CurrentRuntimePaths().config_file());
+      runtime_config.overlay(), CurrentRuntimePaths().config_file(),
+      dependencies.overlay_baseline());
   if (!runtime_config.headless()) {
     server_info.Start();
   }
