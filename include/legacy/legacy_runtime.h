@@ -2,12 +2,16 @@
 #define MOCKTAIL_LEGACY_LEGACY_RUNTIME_H_
 
 #include <memory>
+#include <optional>
 #include <utility>
 
 #include "mocktail/status.h"
 #include "runtime/auth_runtime_composition.h"
 #include "runtime/command_line.h"
+#include "runtime/live_config.h"
+#include "runtime/memory_limit.h"
 #include "runtime/roblox_cookie_jar.h"
+#include "runtime/server_info.h"
 
 namespace jnivm {
 class VM;
@@ -49,7 +53,10 @@ class RuntimeDependencies final {
         clear_persisted_web_view_cookie_(std::exchange(
             other.clear_persisted_web_view_cookie_, false)),
         shutdown_before_platform_(
-            std::exchange(other.shutdown_before_platform_, nullptr)) {}
+            std::exchange(other.shutdown_before_platform_, nullptr)),
+        overlay_baseline_(other.overlay_baseline_),
+        live_config_(std::move(other.live_config_)),
+        memory_watchdog_(std::exchange(other.memory_watchdog_, nullptr)) {}
   RuntimeDependencies& operator=(RuntimeDependencies&& other) noexcept {
     if (this == &other) {
       return *this;
@@ -65,6 +72,9 @@ class RuntimeDependencies final {
         std::exchange(other.clear_persisted_web_view_cookie_, false);
     shutdown_before_platform_ =
         std::exchange(other.shutdown_before_platform_, nullptr);
+    overlay_baseline_ = other.overlay_baseline_;
+    live_config_ = std::move(other.live_config_);
+    memory_watchdog_ = std::exchange(other.memory_watchdog_, nullptr);
     return *this;
   }
 
@@ -83,6 +93,28 @@ class RuntimeDependencies final {
     return clear_persisted_web_view_cookie_;
   }
 
+  // config.yaml as the launch settings were read from it.
+  const std::optional<runtime::OverlayConfigReloader::Baseline>&
+  overlay_baseline() const {
+    return overlay_baseline_;
+  }
+  void set_overlay_baseline(
+      const runtime::OverlayConfigReloader::Baseline& baseline) {
+    overlay_baseline_ = baseline;
+  }
+
+  runtime::LiveConfigReloader* live_config() const {
+    return live_config_.get();
+  }
+  runtime::MemoryLimitWatchdog* memory_watchdog() const {
+    return memory_watchdog_;
+  }
+  void set_live_config(std::unique_ptr<runtime::LiveConfigReloader> reloader,
+                       runtime::MemoryLimitWatchdog* watchdog) {
+    live_config_ = std::move(reloader);
+    memory_watchdog_ = watchdog;
+  }
+
   // Transitional teardown boundary. Runtime-owned subsystems release
   // SDL resources here after guest workers stop and before window shutdown.
   Status ShutdownBeforePlatform() {
@@ -98,6 +130,9 @@ class RuntimeDependencies final {
   runtime::SecureRobloxCredential startup_cookies_;
   bool clear_persisted_web_view_cookie_ = false;
   ShutdownBeforePlatformCallback shutdown_before_platform_ = nullptr;
+  std::optional<runtime::OverlayConfigReloader::Baseline> overlay_baseline_;
+  std::unique_ptr<runtime::LiveConfigReloader> live_config_;
+  runtime::MemoryLimitWatchdog* memory_watchdog_ = nullptr;
 };
 
 // Transitional runtime kept for the reverse-engineered startup path.

@@ -593,7 +593,17 @@ DiscordRpcActivity BuildDiscordRpcActivity(
 
 class DiscordRpcSession::Impl final {
  public:
-  explicit Impl(DiscordRpcConfig config) : config_(std::move(config)) {}
+  explicit Impl(DiscordRpcConfig config)
+      : config_(std::move(config)), shown_(config_) {}
+
+  void Reconfigure(const DiscordRpcConfig& next) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    shown_ = next;
+    shown_.enabled = config_.enabled;
+    shown_.application_id = config_.application_id;
+    ++revision_;
+    condition_.notify_all();
+  }
 
   ~Impl() { Stop(); }
 
@@ -700,6 +710,7 @@ class DiscordRpcSession::Impl final {
     RobloxExperienceLaunchRequest request;
     int64_t started_at = 0;
     uint64_t revision = 0;
+    DiscordRpcConfig config;
   };
 
   struct CachedPlaceMetadata {
@@ -722,7 +733,7 @@ class DiscordRpcSession::Impl final {
 
   Desired Snapshot() {
     std::lock_guard<std::mutex> lock(mutex_);
-    return {phase_, request_, session_started_at_, revision_};
+    return {phase_, request_, session_started_at_, revision_, shown_};
   }
 
   bool WaitForChange(uint64_t revision, std::chrono::milliseconds duration) {
@@ -792,7 +803,7 @@ class DiscordRpcSession::Impl final {
           continue;
         }
         const DiscordRpcActivity activity = BuildDiscordRpcActivity(
-            config_, desired.phase,
+            desired.config, desired.phase,
             desired.phase == RobloxExperiencePresencePhase::kBrowsing
                 ? nullptr
                 : &desired.request,
@@ -894,6 +905,7 @@ class DiscordRpcSession::Impl final {
   }
 
   const DiscordRpcConfig config_;
+  DiscordRpcConfig shown_;
   std::mutex mutex_;
   std::condition_variable condition_;
   OwnedPthread worker_;
@@ -918,6 +930,10 @@ bool DiscordRpcSession::Start(std::string* detail) {
 }
 
 void DiscordRpcSession::Stop() { impl_->Stop(); }
+
+void DiscordRpcSession::Reconfigure(const DiscordRpcConfig& config) {
+  impl_->Reconfigure(config);
+}
 
 RobloxExperiencePresenceObserver DiscordRpcSession::observer() {
   return {this, &DiscordRpcSession::Notify};

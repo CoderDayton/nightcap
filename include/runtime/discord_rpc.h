@@ -46,6 +46,8 @@ class DiscordRpcSession final {
 
   bool Start(std::string* detail = nullptr);
   void Stop();
+  // Applies what presence shows; not the on/off switch or application ID.
+  void Reconfigure(const DiscordRpcConfig& config);
   RobloxExperiencePresenceObserver observer();
 
  private:

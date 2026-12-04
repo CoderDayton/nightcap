@@ -23,6 +23,12 @@ Release notes on GitHub are taken from the matching section here.
 - Nix builds of Nightcap can now move to Roblox builds newer than the pinned one. The runtime always
   carries an ELF build ID, and the updater reads it from the real binary instead of a package's wrapper.
 
+- Server-info overlay settings saved while Roblox is updating or loading now apply, instead of being
+  ignored until you change them again.
+- More settings apply while Roblox runs: audio devices, raw mouse input, stick deadzone, window title,
+  memory limit, and what Discord presence shows. Turning the microphone or presence on or off still
+  takes a restart.
+
 ### Changed
 
 - The window shown while Nightcap downloads or tests Roblox now matches the settings window.
