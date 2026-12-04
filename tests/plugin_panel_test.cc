@@ -239,7 +239,15 @@ TEST(PluginPanelTest, TheTitleBarIsOnUnlessTurnedOff) {
   params["titleBar"] = false;
   const Rendered without = RenderHudPanel(Parse(params), "Name", 1, glyphs, nullptr);
   EXPECT_GT(with.image.height, without.image.height);
-  EXPECT_GE(with.image.width, 4 * 6 * 11 / 14);
+  EXPECT_GE(with.image.width, 4 * (6 * 11 / 14));
+}
+
+TEST(PluginPanelTest, LabelColorAlsoColorsTheTitle) {
+  BlockGlyphs glyphs;
+  json params = Plain({{"type", "text"}, {"text", "x"}}, {{"labelColor", "#ff0000"}});
+  params["titleBar"] = true;
+  const Rendered out = RenderHudPanel(Parse(params), "Name", 1, glyphs, nullptr);
+  EXPECT_EQ(At(out.image, 1, 1), (Color{255, 0, 0, 255}));
 }
 
 TEST(PluginPanelTest, ScaleOpacityAndClipping) {

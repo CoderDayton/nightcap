@@ -14,15 +14,19 @@ constexpr Color kInk{255, 255, 255, 255};
 constexpr Color kSecondary{255, 255, 255, 184};
 constexpr Color kAccent{0x3f, 0xd4, 0x7d, 255};
 constexpr Color kTrack{255, 255, 255, 64};
-constexpr Color kPanelBackground{0x12, 0x12, 0x15, 191};
-constexpr int kPanelPadding = 10;
+constexpr Color kPanelBackground{0x16, 0x17, 0x1b, 224};
+// Drawn when the panel sets neither border nor background, so the card holds its edge over
+// Roblox's own dark UI.
+constexpr Color kPanelEdge{255, 255, 255, 26};
+constexpr Color kTitleColor{255, 255, 255, 128};
+constexpr int kPanelPadding = 12;
 constexpr int kPanelRadius = 8;
-constexpr int kValueSpacing = 12;
-constexpr int kTitleGap = 6;
+constexpr int kValueSpacing = 16;
+constexpr int kTitleGap = 8;
 constexpr int kLabelGap = 4;
 constexpr int kProgressWidth = 120;
 constexpr int kProgressHeight = 6;
-constexpr Font kTitleFont{Family::kDefault, Weight::kBold, 11};
+constexpr Font kTitleFont{Family::kDefault, Weight::kMedium, 11};
 constexpr Color kControl{255, 255, 255, 36};
 constexpr Color kDanger{0xff, 0x5a, 0x5f, 255};
 constexpr Color kHover{255, 255, 255, 28};
@@ -177,6 +181,13 @@ int Offset(Align align, int room) {
   return align == Align::kCenter ? room / 2 : align == Align::kEnd ? room : 0;
 }
 
+// A value row's value stands out from its label. Regular is also the unset
+// weight, so it can't be chosen here.
+Font ValueFont(Font font) {
+  if (font.weight == Weight::kRegular) font.weight = Weight::kMedium;
+  return font;
+}
+
 class Painter {
  public:
   Painter(GlyphSource& glyphs, ImageSource* images, float scale,
@@ -284,7 +295,7 @@ class Painter {
         return {Text(node.text, own.font).width, line};
       case Kind::kValue: {
         const int label = Text(node.label, own.font).width;
-        const int value = Text(node.text, own.font).width;
+        const int value = Text(node.text, ValueFont(own.font)).width;
         return {label + value + (label > 0 && value > 0 ? Px(kValueSpacing) : 0), line};
       }
       case Kind::kProgress:
@@ -390,7 +401,7 @@ class Painter {
       }
       case Kind::kValue: {
         const AlphaMask& label = Text(node.label, own.font);
-        const AlphaMask& value = Text(node.text, own.font);
+        const AlphaMask& value = Text(node.text, ValueFont(own.font));
         canvas.Mask(label, x, y + Offset(Align::kCenter, height - label.height), own.secondary);
         canvas.Mask(value, x + width - value.width,
                     y + Offset(Align::kCenter, height - value.height), own.color);
@@ -633,8 +644,12 @@ Rendered RenderHudPanel(const HudPanel& panel, std::string_view title, float sca
   if (border > 0) {
     canvas.Ring(0, 0, width, height, radius, border,
                 panel.style.border_color.value_or(kTrack));
+  } else if (!panel.style.border && !panel.style.background) {
+    canvas.Ring(0, 0, width, height, radius, std::max(1, painter.Px(1)), kPanelEdge);
   }
-  if (panel.title_bar) canvas.Mask(title_mask, inset, inset, top.secondary);
+  if (panel.title_bar) {
+    canvas.Mask(title_mask, inset, inset, panel.style.secondary ? top.secondary : kTitleColor);
+  }
   painter.Draw(panel.root, top, canvas, inset, inset + title_block, inner_width, body.height);
   out.image = canvas.Finish(panel.opacity);
   return out;
