@@ -43,9 +43,13 @@ DesktopNotificationCall BuildDesktopNotificationCall(bool sandboxed,
   call.object_path = "/org/freedesktop/Notifications";
   call.interface_name = "org.freedesktop.Notifications";
   call.method = "Notify";
+  // Servers read the body as markup and may make links clickable; plugins
+  // write bodies, so they must show as text.
+  gchar* escaped_body = g_markup_escape_text(owned_body.c_str(), -1);
   call.parameters = g_variant_ref_sink(g_variant_new(
       "(susssasa{sv}i)", "Nightcap", 0u, "io.github.CoderDayton.nightcap",
-      owned_title.c_str(), owned_body.c_str(), nullptr, nullptr, -1));
+      owned_title.c_str(), escaped_body, nullptr, nullptr, -1));
+  g_free(escaped_body);
   return call;
 }
 

@@ -119,7 +119,7 @@ TEST_F(SettingsModelTest, PagesListEverySettingOnce) {
   EXPECT_EQ(titles, (std::vector<std::string_view>{
                         "Graphics", "Input", "Appearance", "Sounds", "Files",
                         "Performance", "Audio",
-                        "Network", "Discord", "Fleasion", "Advanced",
+                        "Network", "Discord", "Fleasion", "Plugins", "Advanced",
                         "About"}));
 }
 

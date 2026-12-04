@@ -38,6 +38,7 @@ readonly -a PROJECT_ARTIFACTS=(
   mocktail_settings
   mocktail_webview_helper
   mocktail_cookie_helper
+  nightcap_plugins
   libmocktail_audio_sdl.so
   libc.so
   libdl.so

@@ -300,4 +300,22 @@ grep -Fq 'Arch Linux' "${README}" ||
 grep -Fq 'Fedora 44+' "${README}" ||
   Fail 'README has no Fedora source dependency guide'
 
+# QuickJS-ng is vendored as its release amalgamation: every package builds
+# the same checked-in copy and none fetches or depends on it.
+readonly QUICKJS_DIR="${ROOT}/third_party/quickjs-ng"
+[[ -f "${QUICKJS_DIR}/SHA256SUMS" ]] ||
+  Fail 'third_party/quickjs-ng has no SHA256SUMS'
+(cd "${QUICKJS_DIR}" && sha256sum --quiet --strict -c SHA256SUMS) ||
+  Fail 'third_party/quickjs-ng does not match its SHA256SUMS'
+for vendored in quickjs-amalgam.c quickjs.h LICENSE; do
+  grep -Eq "^[0-9a-f]{64}  ${vendored}\$" "${QUICKJS_DIR}/SHA256SUMS" ||
+    Fail "third_party/quickjs-ng/SHA256SUMS does not cover ${vendored}"
+done
+for aur_file in "${AUR_STABLE_PKGBUILD}" "${AUR_PKGBUILD}" \
+    "${AUR_STABLE_SRCINFO}" "${AUR_SRCINFO}"; do
+  if grep -iq 'quickjs' "${aur_file}"; then
+    Fail "${aur_file} should build the vendored QuickJS-ng"
+  fi
+done
+
 printf 'Native packaging contract test passed\n'

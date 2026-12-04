@@ -32,6 +32,7 @@
 #include "runtime/single_instance_lock.h"
 #include "accessible_rows.h"
 #include "fflag_editor.h"
+#include "plugins_page.h"
 #include "icon_names.h"
 #include "ui/cursor_slots.h"
 #include "ui/settings_model.h"
@@ -231,6 +232,8 @@ struct SettingsWindow {
   // locked until it ends.
   bool sky_busy = false;
   std::filesystem::path font_dir;
+  std::filesystem::path plugins_dir;
+  std::filesystem::path plugins_storage_dir;
   GtkWidget* font_clear = nullptr;
   GtkWidget* font_preview = nullptr;
   // Font files already added to Pango for the preview, by path and mtime.
@@ -3183,6 +3186,16 @@ GtkWidget* BuildPages(SettingsWindow* window) {
   GtkWidget* stack = gtk_stack_new();
   window->stack = GTK_STACK(stack);
   for (const SettingsPage& page : mocktail::ui::SettingsPages()) {
+    if (page.name == "plugins") {
+      mocktail::ui::PluginsPageHost host;
+      host.plugins_dir = window->plugins_dir;
+      host.storage_dir = window->plugins_storage_dir;
+      host.toast = [window](const std::string& text) { Toast(window, text); };
+      host.show_error = [window](const std::string& text) { ShowError(window, text); };
+      gtk_stack_add_named(GTK_STACK(stack), mocktail::ui::BuildPluginsPage(std::move(host)),
+                          "plugins");
+      continue;
+    }
     // A clamp of our own instead of AdwPreferencesPage, whose fixed 600 px
     // clamp leaves wide empty gutters.
     GtkWidget* groups = gtk_box_new(GTK_ORIENTATION_VERTICAL, 24);
@@ -3444,6 +3457,8 @@ int main(int argc, char* argv[]) {
   window.textures_dir = paths.texture_override_dir();
   window.sky_library = paths.sky_library_dir();
   window.font_dir = paths.custom_font_dir();
+  window.plugins_dir = paths.config_root() / "plugins";
+  window.plugins_storage_dir = paths.data_root() / "plugins" / "storage";
   window.logs_root = paths.logs_root();
   window.roblox_data_lock = mocktail::runtime::RobloxDataLockPath(paths);
   window.roblox_version = mocktail::runtime::ActiveVersionName(paths);

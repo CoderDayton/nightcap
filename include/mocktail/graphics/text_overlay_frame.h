@@ -23,6 +23,8 @@ struct MocktailTextOverlayFrameInfo {
   std::uint64_t rgba_bytes = 0;
 };
 
+inline constexpr std::uint32_t kNightcapTextOverlayMaxLayers = 8;
+
 extern "C" {
 
 // false guarantees no overlay; true still requires a synchronized query.
@@ -30,6 +32,10 @@ bool mocktail_text_overlay_may_present();
 bool mocktail_text_overlay_query(MocktailTextOverlayFrameInfo* frame);
 bool mocktail_text_overlay_copy(std::uint64_t revision, void* rgba,
                                 std::size_t rgba_capacity);
+// Every visible layer, bottom first; returns how many were written. Each
+// layer's revision is unique across layers and goes to copy as it is.
+std::uint32_t nightcap_text_overlay_query_layers(
+    MocktailTextOverlayFrameInfo* frames, std::uint32_t capacity);
 
 }  // extern "C"
 

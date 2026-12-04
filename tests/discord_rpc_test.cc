@@ -1,4 +1,5 @@
 #include "runtime/discord_rpc.h"
+#include "runtime/roblox_universe.h"
 
 #include <gtest/gtest.h>
 #include <sys/socket.h>
@@ -100,6 +101,22 @@ TEST(DiscordRpcTest, RequiresAReleaseApplicationIdWhenEnabled) {
   std::string detail;
   EXPECT_FALSE(session.Start(&detail));
   EXPECT_NE(detail.find("application ID"), std::string::npos);
+}
+
+TEST(DiscordRpcTest, PluginActivityOnlyWhileTheOwnStatusIsOff) {
+  DiscordRpcConfig config;
+  config.enabled = true;
+  config.application_id = "1";
+  DiscordRpcSession on(config);
+  std::string error;
+  EXPECT_FALSE(on.SetPluginActivity(DiscordRpcActivity{}, &error));
+  EXPECT_NE(error.find("own Discord status is on"), std::string::npos) << error;
+
+  config.enabled = false;
+  config.application_id.clear();
+  DiscordRpcSession unbundled(config);
+  EXPECT_FALSE(unbundled.SetPluginActivity(DiscordRpcActivity{}, &error));
+  EXPECT_NE(error.find("application ID"), std::string::npos) << error;
 }
 
 TEST(DiscordRpcTest, ShowsPlaceTimerAndPublicJoinWhenPlaying) {
@@ -476,6 +493,20 @@ TEST(DiscordRpcTest, PublishesLifecycleActivitiesOverDiscordIpc) {
   (void)close(listener);
   std::error_code ignored;
   std::filesystem::remove_all(directory, ignored);
+}
+
+TEST(RobloxUniverseTest, ParsesOnlyAPositive64BitId) {
+  EXPECT_EQ(ParseUniverseId(nlohmann::json{{"universeId", 13058}}), 13058);
+  EXPECT_EQ(ParseUniverseId(nlohmann::json{{"universeId", 9223372036854775807ULL}}),
+            9223372036854775807LL);
+  for (const auto& bad : {nlohmann::json{{"universeId", 9223372036854775808ULL}},
+                          nlohmann::json{{"universeId", 0}},
+                          nlohmann::json{{"universeId", -5}},
+                          nlohmann::json{{"universeId", "13058"}},
+                          nlohmann::json{{"universeId", nullptr}},
+                          nlohmann::json::object(), nlohmann::json::array()}) {
+    EXPECT_EQ(ParseUniverseId(bad), std::nullopt) << bad.dump();
+  }
 }
 
 TEST(DiscordRpcTest, RobloxAppKeepsUrlImagesAndDropsAssetKeys) {

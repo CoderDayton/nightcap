@@ -76,6 +76,15 @@ target_link_libraries(sound_slots_test PRIVATE
   GTest::gtest_main
 )
 
+add_executable(plugins_page_model_test plugins_page_model_test.cc)
+target_link_libraries(plugins_page_model_test PRIVATE
+  Mocktail::SettingsModel
+  GTest::gtest_main
+)
+target_compile_definitions(plugins_page_model_test PRIVATE
+  NIGHTCAP_EXAMPLES_DIR="${PROJECT_SOURCE_DIR}/docs/plugins/examples")
+gtest_discover_tests(plugins_page_model_test)
+
 add_executable(sky_pack_test sky_pack_test.cc)
 target_link_libraries(sky_pack_test PRIVATE
   Mocktail::SettingsModel
@@ -124,6 +133,14 @@ target_link_libraries(server_info_test PRIVATE
 )
 mocktail_apply_compile_options(server_info_test)
 
+add_executable(server_monitor_test server_monitor_test.cc)
+target_link_libraries(server_monitor_test PRIVATE
+  Mocktail::InputRuntime
+  GTest::gtest_main
+)
+mocktail_apply_compile_options(server_monitor_test)
+gtest_discover_tests(server_monitor_test)
+
 add_executable(https_json_test https_json_test.cc)
 target_link_libraries(https_json_test PRIVATE
   Mocktail::Runtime
@@ -160,6 +177,127 @@ foreach(nightcap_test
   mocktail_apply_compile_options(${nightcap_test})
   gtest_discover_tests(${nightcap_test})
 endforeach()
+
+foreach(plugin_test
+    plugin_capability_test
+    plugin_launch_layers_test
+    plugin_manifest_test
+    plugin_panel_test
+    plugin_prefs_test
+    plugin_state_store_test
+    plugin_wire_test)
+  add_executable(${plugin_test} ${plugin_test}.cc)
+  target_link_libraries(${plugin_test} PRIVATE
+    Nightcap::PluginCore
+    GTest::gtest_main
+    Threads::Threads
+  )
+  mocktail_apply_compile_options(${plugin_test})
+  gtest_discover_tests(${plugin_test})
+endforeach()
+
+foreach(plugin_test plugin_fetch_test plugin_files_test)
+  add_executable(${plugin_test} ${plugin_test}.cc)
+  target_include_directories(${plugin_test} PRIVATE ${PROJECT_SOURCE_DIR}/src)
+  target_link_libraries(${plugin_test} PRIVATE
+    Nightcap::PluginHost
+    GTest::gtest_main
+  )
+  mocktail_apply_compile_options(${plugin_test})
+  gtest_discover_tests(${plugin_test})
+endforeach()
+
+add_executable(plugin_config_test plugin_config_test.cc
+  ${PROJECT_SOURCE_DIR}/src/plugins/nightcap/config_service.cc)
+target_include_directories(plugin_config_test PRIVATE ${PROJECT_SOURCE_DIR}/src)
+target_link_libraries(plugin_config_test PRIVATE
+  Mocktail::SettingsModel
+  Nightcap::PluginHost
+  GTest::gtest_main
+)
+mocktail_apply_compile_options(plugin_config_test)
+gtest_discover_tests(plugin_config_test)
+
+add_executable(plugin_quickjs_test plugin_quickjs_test.cc)
+target_link_libraries(plugin_quickjs_test PRIVATE qjs GTest::gtest_main)
+mocktail_apply_compile_options(plugin_quickjs_test)
+gtest_discover_tests(plugin_quickjs_test)
+add_executable(plugin_helper_test plugin_helper_test.cc)
+target_link_libraries(plugin_helper_test PRIVATE
+  Nightcap::PluginCore
+  GTest::gtest_main
+)
+target_compile_definitions(plugin_helper_test PRIVATE
+  NIGHTCAP_PLUGINS_HELPER="$<TARGET_FILE:nightcap_plugins>")
+add_dependencies(plugin_helper_test nightcap_plugins)
+mocktail_apply_compile_options(plugin_helper_test)
+gtest_discover_tests(plugin_helper_test)
+add_executable(game_phase_feed_test game_phase_feed_test.cc
+  ${PROJECT_SOURCE_DIR}/src/plugins/nightcap/game_phase_feed.cc)
+target_include_directories(game_phase_feed_test PRIVATE ${PROJECT_SOURCE_DIR}/src)
+target_link_libraries(game_phase_feed_test PRIVATE
+  nlohmann_json::nlohmann_json
+  Threads::Threads
+  GTest::gtest_main
+)
+mocktail_apply_compile_options(game_phase_feed_test)
+gtest_discover_tests(game_phase_feed_test)
+add_executable(plugin_lockdown_probe plugin_lockdown_probe.cc
+  ${PROJECT_SOURCE_DIR}/src/plugins/helper/lockdown.cc)
+target_include_directories(plugin_lockdown_probe PRIVATE
+  ${PROJECT_SOURCE_DIR}/src)
+target_link_libraries(plugin_lockdown_probe PRIVATE Threads::Threads)
+mocktail_apply_compile_options(plugin_lockdown_probe)
+add_test(NAME PluginLockdownTest
+  COMMAND plugin_lockdown_probe ${PROJECT_SOURCE_DIR}/CMakeLists.txt)
+add_executable(plugin_host_test plugin_host_test.cc)
+target_include_directories(plugin_host_test PRIVATE ${PROJECT_SOURCE_DIR}/src)
+target_link_libraries(plugin_host_test PRIVATE
+  Nightcap::PluginHost
+  GTest::gtest_main
+)
+target_compile_definitions(plugin_host_test PRIVATE
+  NIGHTCAP_PLUGINS_HELPER="$<TARGET_FILE:nightcap_plugins>"
+  NIGHTCAP_LOCKDOWN_PROBE="$<TARGET_FILE:plugin_lockdown_probe>"
+  NIGHTCAP_SECRET_FILE="${PROJECT_SOURCE_DIR}/CMakeLists.txt")
+add_dependencies(plugin_host_test nightcap_plugins plugin_lockdown_probe)
+mocktail_apply_compile_options(plugin_host_test)
+gtest_discover_tests(plugin_host_test)
+add_executable(media_watcher_test media_watcher_test.cc)
+target_link_libraries(media_watcher_test PRIVATE
+  nightcap_media_watcher
+  PkgConfig::GIO
+  GTest::gtest_main
+)
+mocktail_apply_compile_options(media_watcher_test)
+gtest_discover_tests(media_watcher_test)
+
+add_executable(panel_renderer_test panel_renderer_test.cc)
+target_link_libraries(panel_renderer_test PRIVATE
+  nightcap_panel_renderer
+  mocktail_input_runtime
+  PkgConfig::LIBPNG
+  GTest::gtest_main
+)
+mocktail_apply_compile_options(panel_renderer_test)
+gtest_discover_tests(panel_renderer_test)
+
+add_executable(plugin_capabilities_test plugin_capabilities_test.cc)
+target_include_directories(plugin_capabilities_test PRIVATE ${PROJECT_SOURCE_DIR}/src)
+target_link_libraries(plugin_capabilities_test PRIVATE
+  Nightcap::PluginHost
+  GTest::gtest_main
+)
+target_compile_definitions(plugin_capabilities_test PRIVATE
+  NIGHTCAP_PLUGINS_HELPER="$<TARGET_FILE:nightcap_plugins>"
+  NIGHTCAP_ROBLOX_SERVER="${CMAKE_CURRENT_SOURCE_DIR}/plugin_roblox_server.py"
+  NIGHTCAP_EXAMPLES_DIR="${PROJECT_SOURCE_DIR}/docs/plugins/examples")
+add_dependencies(plugin_capabilities_test nightcap_plugins)
+mocktail_apply_compile_options(plugin_capabilities_test)
+gtest_discover_tests(plugin_capabilities_test)
+add_test(NAME PluginEngineImportsTest
+  COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/plugin_engine_imports_test.sh
+          ${CMAKE_NM} $<TARGET_FILE:qjs>)
 
 add_executable(native_update_helper_fixture native_update_helper_fixture.cc)
 add_executable(native_progress_helper_fixture native_progress_helper_fixture.cc)

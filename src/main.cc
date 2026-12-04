@@ -77,6 +77,7 @@
 #include "services/client_settings_service.h"
 #include "services/http_client.h"
 #include "window/window.h"
+#include "plugins/launch_layers.h"
 
 namespace {
 
@@ -602,6 +603,22 @@ NightcapGate RequireNightcapThatCanJoin(
   return NightcapGate::kExit;
 }
 
+// One line per plugin with how many flags it sets, then each conflict.
+void PrintPluginFlags(const nightcap::plugins::MergedFlags& merged) {
+  std::map<std::string, std::size_t> per_plugin;
+  for (const auto& item : merged.sources.items()) {
+    const std::string source = item.value().get<std::string>();
+    if (source.rfind("plugin:", 0) == 0) ++per_plugin[source.substr(7)];
+  }
+  for (const auto& [plugin, count] : per_plugin) {
+    std::cout << "  [plugins] " << plugin << " sets " << count
+              << " FFlag(s) for this launch\n";
+  }
+  for (const std::string& note : merged.notes) {
+    std::cout << "  [plugins] " << note << '\n';
+  }
+}
+
 }  // namespace
 
 int main(int argc, char* argv[]) {
@@ -971,6 +988,9 @@ int main(int argc, char* argv[]) {
       return EXIT_FAILURE;
     }
   }
+  // Before Fleasion and the CA bundle add theirs: what is here is the user's.
+  const std::string user_env_fflags =
+      environment.GetOr("MOCKTAIL_CLIENT_SETTINGS_OVERRIDES_JSON", "{}");
   if (runtime_config.config.fleasion_enabled()) {
     const auto fleasion = mocktail::runtime::PrepareFleasion(
         runtime_config.config, environment, paths);
@@ -1347,9 +1367,10 @@ int main(int argc, char* argv[]) {
   if (command_line.options.mode == mocktail::runtime::CommandMode::kRun) {
     const std::filesystem::path fflags_path =
         paths.config_root() / "fflags.json";
-    const auto fflags = mocktail::services::LoadAndMergeFflagsFile(
-        fflags_path,
-        environment.GetOr("MOCKTAIL_CLIENT_SETTINGS_OVERRIDES_JSON", "{}"));
+    const std::string env_fflags =
+        environment.GetOr("MOCKTAIL_CLIENT_SETTINGS_OVERRIDES_JSON", "{}");
+    const auto fflags =
+        mocktail::services::LoadAndMergeFflagsFile(fflags_path, env_fflags);
     if (!fflags.error.empty()) {
       std::cerr << "[FATAL] Cannot load FFlag overrides from " << fflags_path
                 << ": " << fflags.error << '\n';
@@ -1359,11 +1380,26 @@ int main(int argc, char* argv[]) {
       std::cout << "  [runtime] loaded " << fflags.count
                 << " FFlag overrides from " << fflags_path << '\n';
     }
+    // Plugin flags go under the user's and over Nightcap's defaults, which
+    // the merges below fill in only where nothing is set.
+    // Only what Fleasion and the CA bundle added: nothing may change those.
+    const nlohmann::json fixed = nightcap::plugins::AddedFlags(
+        nlohmann::json::parse(user_env_fflags, nullptr, false, true),
+        nlohmann::json::parse(env_fflags, nullptr, false, true));
+    nlohmann::json user = nlohmann::json::parse(fflags.json, nullptr, false, true);
+    for (const auto& item : fixed.items()) user.erase(item.key());
+    const nightcap::plugins::MergedFlags with_plugins =
+        nightcap::plugins::MergePluginFlags(
+            fixed, user,
+            nightcap::plugins::ResolvePluginFlags(paths.config_root() / "plugins"));
+    PrintPluginFlags(with_plugins);
+    setenv("NIGHTCAP_FFLAG_SOURCES", with_plugins.sources.dump().c_str(), 1);
+    const std::string user_and_plugin_flags = with_plugins.values.dump();
     std::string client_settings_overrides;
     std::vector<std::string> kept_fflag_overrides;
     if (!mocktail::runtime::MergeRuntimeClientSettingsOverrides(
             runtime_config.config.frame_rate(),
-            runtime_config.config.performance(), fflags.json,
+            runtime_config.config.performance(), user_and_plugin_flags,
             &client_settings_overrides, &command_line_error,
             &kept_fflag_overrides)) {
       std::cerr << "[FATAL] Cannot apply runtime client-settings policy: "
@@ -1371,7 +1407,11 @@ int main(int argc, char* argv[]) {
       return EXIT_FAILURE;
     }
     for (const std::string& name : kept_fflag_overrides) {
-      std::cout << "  [runtime] keeping " << name << " from " << fflags_path
+      const std::string source = with_plugins.sources.value(name, "user");
+      std::cout << "  [runtime] keeping " << name << " from "
+                << (source.rfind("plugin:", 0) == 0
+                        ? "plugin " + source.substr(7)
+                        : fflags_path.string())
                 << " over the performance preset\n";
     }
     std::string audio_capture_overrides;

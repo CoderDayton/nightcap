@@ -83,6 +83,7 @@ Makefile.cmake
 *.log
 *.core
 core
+!src/plugins/core/
 core.*
 vgcore.*
 

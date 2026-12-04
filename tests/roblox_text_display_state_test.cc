@@ -3,12 +3,14 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <array>
 #include <cstdint>
 #include <limits>
 #include <string>
 #include <utility>
 #include <vector>
 
+#include "runtime/hud_panel_layers.h"
 #include "runtime/roblox_text_surface_overlay.h"
 
 namespace mocktail {
@@ -304,6 +306,101 @@ TEST(RobloxTextDisplayStateTest,
   EXPECT_FALSE(overlay.CopyFrame(frame.revision, rgba.data(), rgba.size()));
   EXPECT_TRUE(overlay.Shutdown().ok());
   EXPECT_FALSE(mocktail_text_overlay_may_present());
+}
+
+std::vector<std::uint8_t> Solid(int width, int height, std::uint8_t red) {
+  std::vector<std::uint8_t> rgba;
+  for (int i = 0; i < width * height; ++i) rgba.insert(rgba.end(), {red, 0, 0, 255});
+  return rgba;
+}
+
+TEST(RobloxTextDisplayStateTest, PanelLayersKeepTheirOrderAndRevisions) {
+  ASSERT_FALSE(HudPanelLayers::Any());
+  ASSERT_TRUE(HudPanelLayers::Publish("a/hud-1", 800, 600, 10, 20, 2, 1, Solid(2, 1, 1)));
+  ASSERT_TRUE(HudPanelLayers::Publish("b/hud-1", 800, 600, 30, 40, 1, 1, Solid(1, 1, 2)));
+  EXPECT_TRUE(HudPanelLayers::Any());
+  EXPECT_TRUE(mocktail_text_overlay_may_present());
+
+  std::array<MocktailTextOverlayFrameInfo, kNightcapTextOverlayMaxLayers> layers{};
+  ASSERT_EQ(HudPanelLayers::Query(layers.data(), layers.size()), 2U);
+  const std::uint64_t first = layers[0].revision;
+  EXPECT_NE(first & HudPanelLayers::kRevisionBit, 0U);
+  EXPECT_EQ(layers[0].x, 10);
+  EXPECT_EQ(layers[0].coordinate_width, 800U);
+  EXPECT_EQ(layers[1].x, 30);
+
+  // A redraw keeps the slot in the stack and gets a new revision.
+  ASSERT_TRUE(HudPanelLayers::Publish("a/hud-1", 800, 600, 11, 20, 2, 1, Solid(2, 1, 3)));
+  ASSERT_EQ(HudPanelLayers::Query(layers.data(), layers.size()), 2U);
+  EXPECT_EQ(layers[0].x, 11);
+  EXPECT_NE(layers[0].revision, first);
+  std::vector<std::uint8_t> copy(8);
+  EXPECT_FALSE(mocktail_text_overlay_copy(first, copy.data(), copy.size()));
+  ASSERT_TRUE(mocktail_text_overlay_copy(layers[0].revision, copy.data(), copy.size()));
+  EXPECT_EQ(copy[0], 3U);
+  EXPECT_FALSE(mocktail_text_overlay_copy(layers[0].revision, copy.data(), 4));
+
+  ASSERT_EQ(nightcap_text_overlay_query_layers(layers.data(), layers.size()), 2U);
+  EXPECT_EQ(layers[1].x, 30);
+
+  for (int i = 2; i < 6; ++i) {
+    EXPECT_TRUE(HudPanelLayers::Publish("c/" + std::to_string(i), 800, 600, 0, 0, 1, 1,
+                                        Solid(1, 1, 9)));
+  }
+  EXPECT_FALSE(HudPanelLayers::Publish("c/full", 800, 600, 0, 0, 1, 1, Solid(1, 1, 9)));
+  EXPECT_FALSE(HudPanelLayers::Publish("bad", 800, 600, 0, 0, 2, 2, Solid(1, 1, 9)));
+
+  HudPanelLayers::Remove("a/hud-1");
+  ASSERT_EQ(HudPanelLayers::Query(layers.data(), layers.size()), 5U);
+  EXPECT_EQ(layers[0].x, 30);
+  HudPanelLayers::Remove("b/hud-1");
+  for (int i = 2; i < 6; ++i) HudPanelLayers::Remove("c/" + std::to_string(i));
+  EXPECT_FALSE(HudPanelLayers::Any());
+  EXPECT_FALSE(mocktail_text_overlay_may_present());
+}
+
+TEST(RobloxTextDisplayStateTest, PanelsSitBelowTheTextBox) {
+  RobloxTextSurfaceOverlay overlay;
+  ASSERT_TRUE(overlay.Initialize({800, 600}).ok());
+  ASSERT_TRUE(HudPanelLayers::Publish("p/hud-1", 800, 600, 5, 5, 1, 1, Solid(1, 1, 1)));
+  RobloxTextDisplayUpdate show = Show(9, "hi", 2);
+  show.area_height = 48;
+  RobloxTextDisplaySink sink = overlay.sink();
+  sink.update(sink.context, show);
+  std::array<MocktailTextOverlayFrameInfo, kNightcapTextOverlayMaxLayers> layers{};
+  ASSERT_EQ(nightcap_text_overlay_query_layers(layers.data(), layers.size()), 2U);
+  EXPECT_NE(layers[0].revision & HudPanelLayers::kRevisionBit, 0U);
+  EXPECT_EQ(layers[1].revision & HudPanelLayers::kRevisionBit, 0U);
+  EXPECT_EQ(nightcap_text_overlay_query_layers(layers.data(), 1), 1U);
+  HudPanelLayers::Remove("p/hud-1");
+  EXPECT_TRUE(overlay.Shutdown().ok());
+}
+
+TEST(RobloxTextDisplayStateTest, LayersPutTheTextBoxOnTopAndDropItWhenHidden) {
+  RobloxTextSurfaceOverlay overlay;
+  ASSERT_TRUE(overlay.Initialize({800, 600}).ok());
+  std::array<MocktailTextOverlayFrameInfo, kNightcapTextOverlayMaxLayers> layers{};
+  EXPECT_EQ(nightcap_text_overlay_query_layers(layers.data(), layers.size()), 0U);
+
+  RobloxTextDisplayUpdate show = Show(3, "hi", 2);
+  show.area_height = 48;
+  RobloxTextDisplaySink sink = overlay.sink();
+  sink.update(sink.context, show);
+  MocktailTextOverlayFrameInfo text;
+  ASSERT_TRUE(overlay.QueryFrame(&text));
+  const std::uint32_t count =
+      nightcap_text_overlay_query_layers(layers.data(), layers.size());
+  ASSERT_GE(count, 1U);
+  EXPECT_EQ(layers[count - 1].revision, text.revision);
+  EXPECT_EQ(layers[count - 1].x, text.x);
+  EXPECT_EQ(nightcap_text_overlay_query_layers(layers.data(), 0), 0U);
+
+  RobloxTextDisplayUpdate hide;
+  hide.event = RobloxTextDisplayEvent::kHide;
+  hide.generation = 3;
+  sink.update(sink.context, hide);
+  EXPECT_EQ(nightcap_text_overlay_query_layers(layers.data(), layers.size()), 0U);
+  EXPECT_TRUE(overlay.Shutdown().ok());
 }
 
 TEST(RobloxTextDisplayStateTest,

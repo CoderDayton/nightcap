@@ -18,6 +18,8 @@
 #include <utility>
 #include <vector>
 
+#include "runtime/hud_font.h"
+#include "runtime/hud_panel_layers.h"
 #include "runtime/roblox_text_font_resolver.h"
 #include "runtime/server_info_overlay.h"
 
@@ -733,7 +735,7 @@ Status RobloxTextSurfaceOverlay::OpenFontsLocked(std::int32_t font,
   std::vector<TTF_Font*> opened;
   opened.reserve(files.size());
   for (const std::string& file : files) {
-    TTF_Font* candidate = TTF_OpenFont(file.c_str(), point_size);
+    TTF_Font* candidate = OpenTtfFont(file.c_str(), point_size);
     if (candidate != nullptr) {
       opened.push_back(candidate);
     }
@@ -759,7 +761,7 @@ void RobloxTextSurfaceOverlay::CloseFontsLocked() {
     TTF_ClearFallbackFonts(fonts_.front());
     for (auto iterator = fonts_.rbegin(); iterator != fonts_.rend();
          ++iterator) {
-      TTF_CloseFont(*iterator);
+      CloseTtfFont(*iterator);
     }
     fonts_.clear();
   }
@@ -794,7 +796,8 @@ void RobloxTextSurfaceOverlay::RecordFailureLocked(Status status) {
 extern "C" bool mocktail_text_overlay_may_present() {
   return mocktail::runtime::g_overlay_may_present.load(
              std::memory_order_acquire) ||
-         mocktail::runtime::ServerInfoOverlay::MayPresent();
+         mocktail::runtime::ServerInfoOverlay::MayPresent() ||
+         mocktail::runtime::HudPanelLayers::Any();
 }
 
 extern "C" bool mocktail_text_overlay_query(
@@ -816,11 +819,48 @@ extern "C" bool mocktail_text_overlay_query(
   return false;
 }
 
+extern "C" std::uint32_t nightcap_text_overlay_query_layers(
+    MocktailTextOverlayFrameInfo* frames, std::uint32_t capacity) {
+  if (frames == nullptr || capacity == 0) {
+    return 0;
+  }
+  MocktailTextOverlayFrameInfo text{};
+  {
+    std::lock_guard<std::mutex> lock(
+        mocktail::runtime::g_active_overlay_mutex);
+    if (mocktail::runtime::g_active_overlay == nullptr ||
+        !mocktail::runtime::g_active_overlay->QueryFrame(&text)) {
+      text.visible = 0;
+    }
+  }
+  std::uint32_t count = 0;
+  // While typing, the text box replaces the HUD, as the single query does.
+  MocktailTextOverlayFrameInfo server_info{};
+  if (text.visible == 0 &&
+      mocktail::runtime::ServerInfoOverlay::QueryFrame(&server_info) &&
+      server_info.visible != 0) {
+    frames[count++] = server_info;
+  }
+  // The text box keeps the top slot even when panels fill the rest.
+  const std::uint32_t text_slot = text.visible != 0 ? 1 : 0;
+  if (count + text_slot < capacity) {
+    count += mocktail::runtime::HudPanelLayers::Query(
+        frames + count, capacity - count - text_slot);
+  }
+  if (text.visible != 0 && count < capacity) {
+    frames[count++] = text;
+  }
+  return count;
+}
+
 extern "C" bool mocktail_text_overlay_copy(std::uint64_t revision, void* rgba,
                                            std::size_t rgba_capacity) {
   if ((revision & mocktail::runtime::ServerInfoOverlay::kRevisionBit) != 0) {
     return mocktail::runtime::ServerInfoOverlay::CopyFrame(revision, rgba,
                                                           rgba_capacity);
+  }
+  if ((revision & mocktail::runtime::HudPanelLayers::kRevisionBit) != 0) {
+    return mocktail::runtime::HudPanelLayers::Copy(revision, rgba, rgba_capacity);
   }
   std::lock_guard<std::mutex> lock(mocktail::runtime::g_active_overlay_mutex);
   return mocktail::runtime::g_active_overlay != nullptr &&

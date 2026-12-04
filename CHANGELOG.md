@@ -10,6 +10,22 @@ Release notes on GitHub are taken from the matching section here.
 - Settings > Discord can show your activity as Roblox's own Discord app instead of Nightcap's. Changing
   the app or application ID applies while Roblox runs.
 
+#### Plugins
+
+- Early plugin support. JavaScript plugins live in a `plugins` folder next to `config.yaml`. Each runs
+  in its own sandbox with memory and CPU limits, only when you switch it on, and only with the
+  permissions you give it.
+- A Plugins page in Settings shows each plugin's status and recent output, switches it on or off, edits
+  its settings, and removes it.
+- Import a plugin from a folder or `.zip`. Nightcap checks it runs, shows what it can do and any risky
+  code, and installs it only if you agree. New plugins can start from a TypeScript starter.
+- Plugins can set FastFlags for your next launch. Your own `fflags.json` still wins.
+- Plugins can show up to two HUD panels over the game.
+- Plugins can read and change settings that apply while Roblox runs, if you allow it.
+- Plugins can see the Roblox version, your server's location, ping and FPS, and the song playing in
+  Spotify or another media player, if you allow it.
+- [docs/plugins](docs/plugins/README.md) covers writing a plugin, with a Now Playing example.
+
 ### Fixed
 
 - Crash reports are complete more often. When two threads crash at once, the second waits for the first

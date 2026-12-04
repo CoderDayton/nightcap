@@ -50,6 +50,11 @@ class DiscordRpcSession final {
   void Reconfigure(const DiscordRpcConfig& config);
   RobloxExperiencePresenceObserver observer();
 
+  // A plugin's activity, only while Nightcap's own status is off. Starts the
+  // worker on first use; nullopt clears the activity.
+  bool SetPluginActivity(std::optional<DiscordRpcActivity> activity,
+                         std::string* error);
+
  private:
   class Impl;
   static void Notify(void* context, RobloxExperiencePresencePhase phase,

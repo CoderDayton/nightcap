@@ -1,0 +1,56 @@
+{
+  "id": "now-playing",
+  "name": "Now Playing",
+  "version": "1.0.0",
+  "author": "Nightcap",
+  "description": "Shows the song playing in Spotify, or any other media player, over the game.",
+  "entry": "main.js",
+  "capabilities": ["media.read", "panels", "presence.set"],
+  "preferences": [
+    {
+      "key": "corner",
+      "type": "choice",
+      "title": "Corner",
+      "default": "bottom-left",
+      "options": [
+        { "value": "top-left", "label": "Top left" },
+        { "value": "top-right", "label": "Top right" },
+        { "value": "bottom-left", "label": "Bottom left" },
+        { "value": "bottom-right", "label": "Bottom right" }
+      ]
+    },
+    {
+      "key": "move-right",
+      "type": "int",
+      "title": "Move right",
+      "description": "Percent of the screen's width, from the corner. Negative moves left.",
+      "minimum": -100,
+      "maximum": 100,
+      "step": 1,
+      "default": 0
+    },
+    {
+      "key": "move-down",
+      "type": "int",
+      "title": "Move down",
+      "description": "Percent of the screen's height, from the corner. Negative moves up.",
+      "minimum": -100,
+      "maximum": 100,
+      "step": 1,
+      "default": 0
+    },
+    {
+      "key": "hide-when-idle",
+      "type": "bool",
+      "title": "Hide when nothing is playing",
+      "default": true
+    },
+    {
+      "key": "discord",
+      "type": "bool",
+      "title": "Show the song in Discord",
+      "description": "Works only while Nightcap's own Discord status is off in Settings.",
+      "default": false
+    }
+  ]
+}
