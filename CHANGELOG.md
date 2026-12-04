@@ -18,6 +18,8 @@ Release notes on GitHub are taken from the matching section here.
 - The updater no longer moves to a Roblox build that loses a feature. A build fails its trial if it ships
   a library Nightcap can't load, if Roblox fails to open one, or if it would lose the audio device menu.
 - Roblox 2.749 keeps the audio device menu; its device list moved within FMOD's object.
+- Icons no longer stay blank after moving quickly through the app. Thumbnail requests are paced to stay
+  under Roblox's rate limit; your own values for the two thumbnail flags still win.
 
 ### Changed
 
