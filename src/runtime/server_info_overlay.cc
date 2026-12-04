@@ -423,9 +423,14 @@ bool ServerInfoOverlay::Content::operator==(const Content& other) const {
          pixel_height == other.pixel_height && scale == other.scale;
 }
 
-ServerInfoOverlay::ServerInfoOverlay(ServerMonitor& monitor, OverlayConfig config,
-                                     std::filesystem::path config_file)
-    : monitor_(monitor), config_(config), config_file_(std::move(config_file)) {}
+ServerInfoOverlay::ServerInfoOverlay(
+    ServerMonitor& monitor, OverlayConfig config,
+    std::filesystem::path config_file,
+    std::optional<OverlayConfigReloader::Baseline> baseline)
+    : monitor_(monitor),
+      config_(config),
+      config_file_(std::move(config_file)),
+      baseline_(baseline) {}
 
 ServerInfoOverlay::~ServerInfoOverlay() { Stop(); }
 
@@ -475,7 +480,9 @@ void ServerInfoOverlay::Run() {
   std::int64_t notice_until = 0;
   bool notice_armed = false;
   OverlayConfig config = config_;
-  OverlayConfigReloader reloader(config_file_, config);
+  OverlayConfigReloader reloader =
+      baseline_ ? OverlayConfigReloader(config_file_, *baseline_)
+                : OverlayConfigReloader(config_file_, config);
   bool hud_fps = config.fps;
   bool hud_ping = config.ping;
   float popup_opacity = 0.0F;

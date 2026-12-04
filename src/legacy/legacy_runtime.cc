@@ -60,6 +60,8 @@
 #include "legacy/legacy_runtime.h"
 #include "libc_shim/libc_shim.h"
 #include "linker/linker.h"
+#include "mocktail/audio/roblox_output_device_bridge.h"
+#include "mocktail/audio/sdl_audio_capture.h"
 #include "mocktail/audio/sdl_audio_sink.h"
 #include "mocktail/graphics/bionic_egl_bridge.h"
 #include "mocktail/graphics/chrome_trace_writer.h"
@@ -2006,6 +2008,82 @@ void PublishRobloxCursor(
 std::string FetchCursorPicture(void* context, const std::string& content) {
   return static_cast<mocktail::services::CursorPictureSource*>(context)->Fetch(
       content);
+}
+
+// An input of "disabled" is the microphone switch, which waits for a restart.
+void ApplyLiveAudioDevice(const std::string& name, bool input) {
+  using namespace mocktail::audio;
+  std::uint32_t id = 0;
+  std::string resolved;
+  mocktail::Status status;
+  if (input) {
+    std::vector<SdlRecordingDevice> devices;
+    status = ListSdlRecordingDevices(&devices);
+    if (status.ok()) {
+      status = ResolveSdlRecordingDevice(name, devices, &id, &resolved);
+    }
+    if (status.ok()) status = SwitchSdlRecordingDevice(id, &resolved);
+  } else {
+    std::vector<SdlPlaybackDevice> devices;
+    status = ListSdlPlaybackDevices(&devices);
+    if (status.ok()) {
+      status = ResolveSdlPlaybackDevice(name, devices, &id, &resolved);
+    }
+    if (status.ok()) status = SwitchSdlPlaybackDevice(id, &resolved);
+  }
+  const char* side = input ? "input" : "output";
+  if (!status.ok()) {
+    std::fprintf(stderr, "  [live] cannot switch audio %s: %s\n", side,
+                 status.message().c_str());
+    return;
+  }
+  RobloxOutputDeviceBridge::NoteHostDevice(id, input);
+  std::fprintf(stderr, "  [live] audio %s=%s\n", side, resolved.c_str());
+}
+
+void ApplyLiveConfig(
+    const mocktail::runtime::LiveConfigChange& change,
+    mocktail::runtime::RobloxWindowInputRuntime* input,
+    mocktail::runtime::DiscordRpcSession* discord,
+    mocktail::runtime::MemoryLimitWatchdog* watchdog) {
+  const auto& before = change.before;
+  const auto& after = change.after;
+  const auto& capabilities = after.input_capabilities();
+  if (input != nullptr) {
+    input->SetRawMouseEnabled(capabilities.raw_mouse);
+    input->SetGamepadStickDeadzone(
+        static_cast<float>(capabilities.controller_deadzone) / 100.0F);
+    std::fprintf(stderr, "  [live] raw_mouse=%d stick_deadzone=%d%%\n",
+                 capabilities.raw_mouse ? 1 : 0,
+                 capabilities.controller_deadzone);
+  }
+  if (after.window().title != before.window().title) {
+    mocktail::window::SetTitle(after.window().title.c_str());
+  }
+  if (watchdog != nullptr && after.performance().memory_limit_mb !=
+                                 before.performance().memory_limit_mb) {
+    watchdog->Stop();
+    std::string error;
+    if (after.performance().memory_limit_enabled() &&
+        !watchdog->Start(after.performance().memory_limit_bytes(), &error)) {
+      std::fprintf(stderr, "  [live] memory limit: %s\n", error.c_str());
+    } else {
+      std::fprintf(stderr, "  [live] memory limit=%llu MiB\n",
+                   static_cast<unsigned long long>(
+                       after.performance().memory_limit_mb));
+    }
+  }
+  if (!mocktail::runtime::SameDiscordDisplay(before.discord_rpc(),
+                                             after.discord_rpc())) {
+    discord->Reconfigure(after.discord_rpc());
+  }
+  if (after.audio_output_device() != before.audio_output_device()) {
+    ApplyLiveAudioDevice(after.audio_output_device(), false);
+  }
+  if (after.audio_input_device() != before.audio_input_device() &&
+      before.microphone_enabled() && after.microphone_enabled()) {
+    ApplyLiveAudioDevice(after.audio_input_device(), true);
+  }
 }
 
 // Must run before any libroblox code does: it patches the cursor draw.
@@ -4767,7 +4845,8 @@ int mocktail::legacy::Run(const runtime::CommandLineOptions& options,
   mocktail::runtime::ServerMonitor server_monitor;
   server_monitor.Start();
   mocktail::runtime::ServerInfoOverlay server_info(
-      server_monitor, runtime_config.overlay(), CurrentRuntimePaths().config_file());
+      server_monitor, runtime_config.overlay(),
+      CurrentRuntimePaths().config_file(), dependencies.overlay_baseline());
   if (!runtime_config.headless()) {
     server_info.Start();
   }
@@ -7372,8 +7451,17 @@ int mocktail::legacy::Run(const runtime::CommandLineOptions& options,
     uint64_t fps_engine_ns = 0;
     uint64_t fps_launch_ns = 0;
     uint64_t fps_pace_sleep_ns = 0;
+    uint64_t live_config_due_ms = 0;
     while (true) {
       const uint64_t fps_tick_start_ns = fps_trace ? MonotonicNanos() : 0;
+      if (dependencies.live_config() != nullptr &&
+          MonotonicMillis() >= live_config_due_ms) {
+        live_config_due_ms = MonotonicMillis() + 500;
+        if (const auto change = dependencies.live_config()->Poll()) {
+          ApplyLiveConfig(*change, window_input_runtime.get(), &discord_rpc,
+                          dependencies.memory_watchdog());
+        }
+      }
       const bool keep_window_open = mocktail::window::PumpEvents();
       game_surface_events_completed = drain_game_surface_events();
       const uint64_t fps_after_sdl_ns = fps_trace ? MonotonicNanos() : 0;

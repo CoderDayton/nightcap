@@ -118,6 +118,14 @@ target_link_libraries(discord_rpc_test PRIVATE
   GTest::gtest_main
 )
 
+add_executable(live_config_test live_config_test.cc)
+target_link_libraries(live_config_test PRIVATE
+  Mocktail::Runtime
+  GTest::gtest_main
+)
+mocktail_apply_compile_options(live_config_test)
+gtest_discover_tests(live_config_test)
+
 add_executable(server_info_test server_info_test.cc)
 target_link_libraries(server_info_test PRIVATE
   Mocktail::Runtime

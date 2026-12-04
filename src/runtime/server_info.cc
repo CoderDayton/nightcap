@@ -279,10 +279,24 @@ OverlayConfigReloader::OverlayConfigReloader(std::filesystem::path file,
                                              const OverlayConfig& launched)
     : file_(std::move(file)),
       written_(StampOf(file_)),
-      seen_(Read(nullptr).value_or(launched)) {}
+      seen_(Read(file_, nullptr).value_or(launched)) {}
 
-std::optional<OverlayConfig> OverlayConfigReloader::Read(std::string* error) {
-  RuntimeConfigLoadResult loaded = LoadRuntimeConfig(NoEnvironment(), file_);
+OverlayConfigReloader::OverlayConfigReloader(std::filesystem::path file,
+                                             const Baseline& baseline)
+    : file_(std::move(file)),
+      written_(baseline.written),
+      seen_(baseline.seen) {}
+
+OverlayConfigReloader::Baseline OverlayConfigReloader::Snapshot(
+    const std::filesystem::path& file) {
+  // Stamp first: a save between the two reads is then seen as a change.
+  const Stamp written = StampOf(file);
+  return {written, Read(file, nullptr).value_or(OverlayConfig{})};
+}
+
+std::optional<OverlayConfig> OverlayConfigReloader::Read(
+    const std::filesystem::path& file, std::string* error) {
+  RuntimeConfigLoadResult loaded = LoadRuntimeConfig(NoEnvironment(), file);
   if (!loaded) {
     if (error != nullptr) {
       *error = std::move(loaded.error);
@@ -308,7 +322,7 @@ std::optional<OverlayConfig> OverlayConfigReloader::Reload(
     return std::nullopt;
   }
   written_ = written;
-  const std::optional<OverlayConfig> read = Read(error);
+  const std::optional<OverlayConfig> read = Read(file_, error);
   if (!read.has_value()) {
     return std::nullopt;
   }

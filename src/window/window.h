@@ -163,6 +163,9 @@ class ScopedPresentObserver final {
 
 void ShowIfHidden();
 
+// SDL's main thread only.
+void SetTitle(const char* title);
+
 // Saves the window state and hides the window once Roblox has stopped
 // presenting, so the rest of shutdown runs without a window on screen.
 void HideForShutdown();

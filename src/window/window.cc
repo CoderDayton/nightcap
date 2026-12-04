@@ -1814,6 +1814,12 @@ void HideForShutdown() {
   }
 }
 
+void SetTitle(const char* title) {
+  if (g_state.sdl_window != nullptr) {
+    (void)SDL_SetWindowTitle(g_state.sdl_window, title);
+  }
+}
+
 void ShowIfHidden() {
   if (!g_state.initialised || !g_state.sdl_window || g_state.visible ||
       IsDisabledEnv("MOCKTAIL_SHOW_WINDOW_ON_FIRST_SWAP")) {

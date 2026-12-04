@@ -1197,7 +1197,7 @@ TEST_F(SettingsModelTest, LocationAndPerformanceOverlayAreSeparateGroups) {
   EXPECT_EQ(performance->settings[2].key, "overlay.position");
 }
 
-TEST_F(SettingsModelTest, OnlyOverlaySettingsApplyWithoutARestart) {
+TEST_F(SettingsModelTest, MarksTheSettingsThatApplyWithoutARestart) {
   std::set<std::string_view> live;
   for (const SettingsPage& page : SettingsPages()) {
     for (const SettingsGroup& group : page.groups) {
@@ -1210,7 +1210,25 @@ TEST_F(SettingsModelTest, OnlyOverlaySettingsApplyWithoutARestart) {
   }
   EXPECT_EQ(live, (std::set<std::string_view>{
                       "overlay.location", "overlay.location_offset",
-                      "overlay.fps", "overlay.ping", "overlay.position"}));
+                      "overlay.fps", "overlay.ping", "overlay.position",
+                      "window.title", "input.raw_mouse",
+                      "input.controller_deadzone",
+                      "performance.memory_limit_mb", "audio.output_device",
+                      "integrations.discord_rpc.show_place_name",
+                      "integrations.discord_rpc.show_elapsed_time",
+                      "integrations.discord_rpc.join.enabled",
+                      "integrations.discord_rpc.join.public_servers_only",
+                      "integrations.discord_rpc.join.button_label",
+                      "integrations.discord_rpc.text.title",
+                      "integrations.discord_rpc.text.playing",
+                      "integrations.discord_rpc.text.state",
+                      "integrations.discord_rpc.text.browsing",
+                      "integrations.discord_rpc.text.joining",
+                      "integrations.discord_rpc.text.unknown_place",
+                      "integrations.discord_rpc.images.large",
+                      "integrations.discord_rpc.images.large_text",
+                      "integrations.discord_rpc.images.small",
+                      "integrations.discord_rpc.images.small_text"}));
 }
 
 TEST_F(SettingsModelTest, LocationSwitchReadsTheOldServerInfoKey) {

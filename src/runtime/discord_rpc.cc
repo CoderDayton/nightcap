@@ -575,7 +575,17 @@ DiscordRpcActivity BuildDiscordRpcActivity(
 
 class DiscordRpcSession::Impl final {
  public:
-  explicit Impl(DiscordRpcConfig config) : config_(std::move(config)) {}
+  explicit Impl(DiscordRpcConfig config)
+      : config_(std::move(config)), shown_(config_) {}
+
+  void Reconfigure(const DiscordRpcConfig& next) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    shown_ = next;
+    shown_.enabled = config_.enabled;
+    shown_.application_id = config_.application_id;
+    ++revision_;
+    condition_.notify_all();
+  }
 
   ~Impl() { Stop(); }
 
@@ -717,6 +727,7 @@ class DiscordRpcSession::Impl final {
     uint64_t revision = 0;
     bool plugin_mode = false;
     std::optional<DiscordRpcActivity> plugin_activity;
+    DiscordRpcConfig config;
   };
 
   struct CachedPlaceMetadata {
@@ -739,8 +750,8 @@ class DiscordRpcSession::Impl final {
 
   Desired Snapshot() {
     std::lock_guard<std::mutex> lock(mutex_);
-    return {phase_,     request_,     session_started_at_,
-            revision_,  plugin_mode_, plugin_activity_};
+    return {phase_,       request_,         session_started_at_, revision_,
+            plugin_mode_, plugin_activity_, shown_};
   }
 
   bool WaitForChange(uint64_t revision, std::chrono::milliseconds duration) {
@@ -815,7 +826,7 @@ class DiscordRpcSession::Impl final {
             desired.plugin_mode
                 ? desired.plugin_activity.value_or(DiscordRpcActivity{})
                 : BuildDiscordRpcActivity(
-                      config_, desired.phase,
+                      desired.config, desired.phase,
                       desired.phase == RobloxExperiencePresencePhase::kBrowsing
                           ? nullptr
                           : &desired.request,
@@ -919,6 +930,7 @@ class DiscordRpcSession::Impl final {
   }
 
   const DiscordRpcConfig config_;
+  DiscordRpcConfig shown_;
   std::mutex mutex_;
   std::condition_variable condition_;
   OwnedPthread worker_;
@@ -949,6 +961,10 @@ void DiscordRpcSession::Stop() { impl_->Stop(); }
 bool DiscordRpcSession::SetPluginActivity(
     std::optional<DiscordRpcActivity> activity, std::string* error) {
   return impl_->SetPluginActivity(std::move(activity), error);
+}
+
+void DiscordRpcSession::Reconfigure(const DiscordRpcConfig& config) {
+  impl_->Reconfigure(config);
 }
 
 RobloxExperiencePresenceObserver DiscordRpcSession::observer() {

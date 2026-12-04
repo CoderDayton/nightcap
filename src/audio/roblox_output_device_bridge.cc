@@ -678,6 +678,24 @@ int RobloxOutputDeviceBridge::CurrentDevice(bool input) {
   return active_ ? (input ? selected_input_index_ : selected_index_) : 0;
 }
 
+void RobloxOutputDeviceBridge::NoteHostDevice(std::uint32_t device_id,
+                                              bool input) {
+  RobloxOutputDeviceBridge* bridge =
+      g_active_bridge.load(std::memory_order_acquire);
+  if (bridge == nullptr) {
+    return;
+  }
+  std::lock_guard<std::mutex> lock(bridge->mutex_);
+  const auto& devices = input ? bridge->input_devices_ : bridge->devices_;
+  for (std::size_t index = 0; index < devices.size(); ++index) {
+    if (devices[index].playback_device_id == device_id) {
+      (input ? bridge->selected_input_index_ : bridge->selected_index_) =
+          static_cast<int>(index);
+      return;
+    }
+  }
+}
+
 void RobloxOutputDeviceBridge::SelectDevice(int index, bool input) {
   const auto &devices = input ? input_devices_ : devices_;
   std::lock_guard<std::mutex> lock(mutex_);
