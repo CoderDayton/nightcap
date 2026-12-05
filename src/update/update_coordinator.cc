@@ -1177,7 +1177,11 @@ UpdateResult RunUpdate(const UpdatePaths& paths, const UpdateRequest& request,
         {"version_code", candidate.staged.version_code},
         {"runtime_build_id", runtime.build_id}};
   };
+  // Every candidate's reason, so a failed install shows each one.
   std::string blocked;
+  const auto block = [&](const std::string& reason) {
+    blocked += (blocked.empty() ? "" : "; ") + reason;
+  };
   std::size_t attempt = 0;
   // Includes a rejected payload: it stays staged so the next launch
   // recognises it instead of downloading it again.
@@ -1220,7 +1224,7 @@ UpdateResult RunUpdate(const UpdatePaths& paths, const UpdateRequest& request,
     }
     if (!candidate) {
       save_phase("blocked");
-      blocked = description + " could not be prepared: " + candidate.error;
+      block(description + " could not be prepared: " + candidate.error);
       continue;
     }
     examined.push_back(candidate.staged.payload_id);
@@ -1244,7 +1248,7 @@ UpdateResult RunUpdate(const UpdatePaths& paths, const UpdateRequest& request,
     }
     if (rejected) {
       note_rejected(candidate);
-      blocked = description + " already failed probation with this runtime";
+      block(description + " already failed probation with this runtime");
       continue;
     }
 
@@ -1336,7 +1340,7 @@ UpdateResult RunUpdate(const UpdatePaths& paths, const UpdateRequest& request,
                       candidate_error);
       note_rejected(candidate);
     }
-    blocked = description + " was rejected: " + candidate_error;
+    block(description + " was rejected: " + candidate_error);
   }
 
   cleanup();

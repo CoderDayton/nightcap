@@ -5,6 +5,11 @@ Release notes on GitHub are taken from the matching section here.
 
 ## [Unreleased]
 
+### Fixed
+
+- When no Roblox version can be installed, the error and session log name why each version was turned down,
+  not only the last one tried.
+
 ## [0.6.0] - 2026-12-04
 
 ### Added

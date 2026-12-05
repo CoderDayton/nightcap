@@ -1175,6 +1175,25 @@ TEST_F(UpdateCoordinatorDownloadTest,
             compat::ReadElfBuildId(paths.runtime_binary.string()).build_id);
 }
 
+// A fresh install that runs out of candidates names why each one failed, not
+// only the last.
+TEST_F(UpdateCoordinatorDownloadTest, AFailedInstallNamesEveryRejection) {
+  std::filesystem::remove(paths.data_root / "current.json");
+  provider.latest = {"2.300.0", 300, {}};
+  paths.runtime_binary = std::filesystem::read_symlink("/proc/self/exe");
+  paths.runtime_launcher = temporary.root() / "canary.sh";
+  Write(paths.runtime_launcher, "#!/bin/sh\nexit 1\n");
+  ASSERT_EQ(chmod(paths.runtime_launcher.c_str(), 0700), 0);
+  // Startup skips discovery; an explicit check tries the latest, then the
+  // catalog.
+  const auto result = RunUpdate(paths, UpdateRequest{}, &provider);
+  ASSERT_FALSE(result);
+  EXPECT_NE(result.error.find("2.300.0"), std::string::npos) << result.error;
+  EXPECT_NE(result.error.find("network unavailable"), std::string::npos)
+      << result.error;
+  EXPECT_NE(result.error.find("2.200.0"), std::string::npos) << result.error;
+}
+
 TEST_F(UpdateCoordinatorDownloadTest, InstallingTheRejectedBuildClearsIt) {
   paths.runtime_binary = std::filesystem::read_symlink("/proc/self/exe");
   paths.runtime_launcher = temporary.root() / "canary.sh";
