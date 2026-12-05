@@ -1,6 +1,10 @@
 # Local git hooks. Install once with: lefthook install
 # Mirrors the "Repository contracts" job in .github/workflows/ci.yml.
 
+# The default matcher's "**/" needs at least one directory, so it skipped
+# scripts/*.sh and config/*.json.
+glob_matcher: doublestar
+
 pre-commit:
   parallel: true
   commands:
