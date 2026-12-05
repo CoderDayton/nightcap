@@ -278,6 +278,10 @@ std::filesystem::path RejectionMarker(
           std::string(CanaryGraphicsBackendName(graphics_backend)) + ".txt");
 }
 
+// How long a background run leaves a build alone after it failed probation or
+// could not be downloaded.
+constexpr std::chrono::hours kRetryAfter(6);
+
 bool RejectedForRuntime(const UpdatePaths& paths, const Candidate& candidate,
                         CanaryGraphicsBackend graphics_backend) {
   const std::filesystem::path marker =
@@ -292,7 +296,7 @@ bool RejectedForRuntime(const UpdatePaths& paths, const Candidate& candidate,
       std::filesystem::last_write_time(marker, filesystem_error);
   return !filesystem_error &&
          std::filesystem::file_time_type::clock::now() - modified <
-             std::chrono::hours(6);
+             kRetryAfter;
 }
 
 void RecordRejection(const UpdatePaths& paths, const Candidate& candidate,
@@ -324,8 +328,8 @@ void RecordRejection(const UpdatePaths& paths, const Candidate& candidate,
 
 ProviderChain BuildProviderChain(const UpdatePaths& paths) {
   ProviderChain chain;
-  if (!paths.download_sources_manifest.empty())
-    chain.Add(std::make_unique<PinnedApkProvider>(paths.download_sources_manifest));
+  if (!paths.compatibility_manifest.empty())
+    chain.Add(std::make_unique<PinnedApkProvider>(paths.compatibility_manifest));
   chain.Add(std::make_unique<ApkPureProvider>());
   return chain;
 }
@@ -460,7 +464,7 @@ ReferenceProfile ResolveReference(
       // anchors. The shipped reference payload stays staged and has them.
       const std::optional<SupportedPayloadProfile> shipped =
           ResolveReferenceProfile(paths.host_abi_reference_profile, profiles,
-                                  nullptr);
+                                  nullptr, paths.data_root / "payloads");
       if (shipped.has_value()) {
         const std::string shipped_id = std::to_string(shipped->version_code) +
                                        "-" + shipped->elf_build_id;
@@ -479,7 +483,7 @@ ReferenceProfile ResolveReference(
   std::filesystem::path sidecar;
   const std::optional<SupportedPayloadProfile> selected =
       ResolveReferenceProfile(paths.host_abi_reference_profile, profiles,
-                              &sidecar);
+                              &sidecar, paths.data_root / "payloads");
   if (!selected.has_value()) {
     result.error =
         "no HostAbi reference sidecar matches a supported Roblox profile";
@@ -717,7 +721,7 @@ std::vector<std::string> ReferencePayloadIds(
     const std::vector<SupportedPayloadProfile>& profiles) {
   const std::optional<SupportedPayloadProfile> reference =
       ResolveReferenceProfile(paths.host_abi_reference_profile, profiles,
-                              nullptr);
+                              nullptr, paths.data_root / "payloads");
   if (!reference.has_value()) return {};
   return {std::to_string(reference->version_code) + "-" +
           reference->elf_build_id};
@@ -740,18 +744,31 @@ std::string CollectSupersededPayloads(PayloadStore* store,
 std::optional<SupportedPayloadProfile> ResolveReferenceProfile(
     const std::filesystem::path& location,
     const std::vector<SupportedPayloadProfile>& profiles,
-    std::filesystem::path* sidecar) {
+    std::filesystem::path* sidecar, const std::filesystem::path& payloads) {
   const std::map<std::string, std::filesystem::path> sidecars =
       CollectReferenceSidecars(location);
+  const auto staged = [&](const SupportedPayloadProfile& profile) {
+    std::error_code ignored;
+    return !payloads.empty() &&
+           std::filesystem::is_directory(
+               payloads / (std::to_string(profile.version_code) + "-" +
+                           profile.elf_build_id),
+               ignored);
+  };
   // Newest one available: the shorter the distance to the candidate, the more
-  // signatures survive derivation.
+  // signatures survive derivation. A staged one comes first, because the
+  // newest may be a build this network cannot download.
   std::optional<SupportedPayloadProfile> selected;
+  bool selected_staged = false;
   for (const SupportedPayloadProfile& profile : profiles) {
     const auto found = sidecars.find(profile.elf_build_id);
     if (found == sidecars.end()) continue;
-    if (!selected.has_value() ||
-        selected->version_code < profile.version_code) {
+    const bool is_staged = staged(profile);
+    if (!selected.has_value() || (is_staged && !selected_staged) ||
+        (is_staged == selected_staged &&
+         selected->version_code < profile.version_code)) {
       selected = profile;
+      selected_staged = is_staged;
       if (sidecar != nullptr) *sidecar = found->second;
     }
   }
@@ -782,17 +799,32 @@ std::vector<UpdateCandidatePlan> PlanUpdateCandidates(
     plan.origin = "provider latest";
     plans.push_back(std::move(plan));
   }
-  // Without this step a rejected latest candidate leaves the user on whatever
+  // Without these a rejected latest candidate leaves the user on whatever
   // ancient payload they had, fixable only by deleting the store by hand.
-  if (!runnable || preferred.version_code > runnable_code) {
-    if (plans.empty() ||
-        plans.front().identity.version_code != preferred.version_code) {
-      UpdateCandidatePlan plan;
-      plan.identity = ExactPayloadIdentity(preferred);
-      plan.exact_supported = true;
-      plan.origin = "supported catalog";
-      plans.push_back(std::move(plan));
+  // Older supported builds follow the preferred one, so a pin the download
+  // mirror does not carry yet still has a fallback.
+  std::vector<SupportedPayloadProfile> supported;
+  for (const SupportedPayloadProfile& profile : profiles) {
+    if (profile.version_code <= preferred.version_code) {
+      supported.push_back(profile);
     }
+  }
+  std::sort(supported.begin(), supported.end(),
+            [](const auto& left, const auto& right) {
+              return left.version_code > right.version_code;
+            });
+  for (const SupportedPayloadProfile& profile : supported) {
+    if (runnable && profile.version_code <= runnable_code) break;
+    const bool planned = std::any_of(
+        plans.begin(), plans.end(), [&](const UpdateCandidatePlan& plan) {
+          return plan.identity.version_code == profile.version_code;
+        });
+    if (planned) continue;
+    UpdateCandidatePlan plan;
+    plan.identity = ExactPayloadIdentity(profile);
+    plan.exact_supported = true;
+    plan.origin = "supported catalog";
+    plans.push_back(std::move(plan));
   }
   return plans;
 }
@@ -950,6 +982,9 @@ UpdateResult RunUpdate(const UpdatePaths& paths, const UpdateRequest& request,
         active &&
         active.version_code < std::max(
             supported_version_code, StoredVersion(state["latest_seen"]).version_code);
+    result.outdated =
+        active &&
+        active.version_code < StoredVersion(state["latest_seen"]).version_code;
     state["message"] = result.message;
     state["error"] = result.error;
     state["stale"] = result.stale;
@@ -1182,6 +1217,27 @@ UpdateResult RunUpdate(const UpdatePaths& paths, const UpdateRequest& request,
   const auto block = [&](const std::string& reason) {
     blocked += (blocked.empty() ? "" : "; ") + reason;
   };
+  // Background runs that already have a working Roblox leave a build alone
+  // for a while after its download failed, so a blocked provider costs one
+  // request per kRetryAfter instead of one per launch.
+  const std::int64_t now = std::time(nullptr);
+  const std::int64_t retry_after =
+      std::chrono::duration_cast<std::chrono::seconds>(kRetryAfter).count();
+  if (!state.contains("download_failed") ||
+      !state["download_failed"].is_object()) {
+    state["download_failed"] = nlohmann::json::object();
+  }
+  nlohmann::json& download_failed = state["download_failed"];
+  for (auto it = download_failed.begin(); it != download_failed.end();) {
+    if (!it->is_number_integer() ||
+        now - it->get<std::int64_t>() >= retry_after) {
+      it = download_failed.erase(it);
+    } else {
+      ++it;
+    }
+  }
+  const bool back_off =
+      (request.startup_preflight || request.download_only) && current;
   std::size_t attempt = 0;
   // Includes a rejected payload: it stays staged so the next launch
   // recognises it instead of downloading it again.
@@ -1208,12 +1264,24 @@ UpdateResult RunUpdate(const UpdatePaths& paths, const UpdateRequest& request,
     } else {
       candidate =
           FindStagedCandidate(paths, plan.identity, plan.exact_supported);
+      const std::string download_key =
+          std::to_string(plan.identity.version_code);
+      if (!candidate && back_off && download_failed.contains(download_key)) {
+        block(description + " was not downloaded again: it failed less than " +
+              std::to_string(kRetryAfter.count()) + " hours ago");
+        continue;
+      }
       if (!candidate) {
         save_phase("downloading");
         candidate = DownloadCandidate(
             &provider, &store, plan.identity, plan.exact_supported, paths,
             workspace / ("candidate-" + std::to_string(attempt)),
             request.progress_fd);
+        if (candidate) {
+          download_failed.erase(download_key);
+        } else {
+          download_failed[download_key] = now;
+        }
       }
     }
     if (candidate) {

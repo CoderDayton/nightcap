@@ -3,12 +3,13 @@
 #define JSON_NOEXCEPTION 1
 #include <algorithm>
 #include <cctype>
+#include <nlohmann/json.hpp>
 #include <unordered_set>
 #include <utility>
 
 #include "compat/guest_abi.h"
+#include "update/compatibility_catalog.h"
 #include "update/payload_integrity.h"
-#include "update/state_file.h"
 
 namespace mocktail::update {
 namespace {
@@ -45,27 +46,27 @@ PinnedApkSource LoadPinnedApkSource(const std::filesystem::path& manifest,
     result.error = "invalid pinned APK version";
     return result;
   }
-  const auto document = ReadStateFile(manifest);
-  if (!document.is_object() || !document.contains("schema_version") ||
-      !document["schema_version"].is_number_integer() ||
-      document["schema_version"] != 1 || !document.contains("sources") ||
-      !document["sources"].is_array()) {
-    result.error = "pinned APK source manifest is unavailable or invalid";
+  std::string error;
+  const auto document = ReadCompatibilityCatalog(manifest, &error);
+  if (document.is_null()) {
+    result.error =
+        "pinned APK source manifest is unavailable or invalid: " + error;
     return result;
   }
-  for (const auto& source : document["sources"]) {
+  // Catalog entries without archives are builds the mirror lacks.
+  for (const auto& source : document["profiles"]) {
     if (!source.is_object() || !source.contains("abi") ||
         source["abi"] != abi || !source.contains("version_name") ||
         source["version_name"] != version.version_name ||
         !source.contains("version_code") ||
-        source["version_code"] != version.version_code)
+        source["version_code"] != version.version_code ||
+        !source.contains("archives"))
       continue;
     if (!result.archives.empty()) {
       result.error = "pinned APK source is duplicated";
       return result;
     }
-    if (!source.contains("package") || source["package"] != "com.roblox.client" ||
-        !source.contains("elf_build_id") ||
+    if (!source.contains("elf_build_id") ||
         !source["elf_build_id"].is_string() ||
         !HexDigest(source["elf_build_id"].get<std::string>(), 40) ||
         !source.contains("archives") || !source["archives"].is_array() ||

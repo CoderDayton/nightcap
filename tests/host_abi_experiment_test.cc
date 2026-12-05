@@ -19,7 +19,7 @@ void InitializeTestThread() { ++g_thread_initializations; }
 
 TEST(HostAbiExperimentTest, NativeOnlyProfileRejectsHostActionsBeforeWriting) {
   HostAbiProfile profile =
-      *FindHostAbiProfile("1f8b6cc6597d6ae49104d32f0a30c79d029f400d");
+      *FindHostAbiProfile("00ce2627eafafafe6257fdf5a544879fa2da7424");
   profile.host_allocator_bridges_supported = false;
   const HostAbiBridgeTargets targets;
   const auto rejected = InstallHostAbiExperiment(1, profile, targets, {});
@@ -49,7 +49,7 @@ TEST(HostAbiExperimentTest, InitializesThreadAtRelocatedAllocatorConstructor) {
 
 TEST(HostAbiExperimentTest, NativeMimallocModeDoesNotInstallHostTrampolines) {
   const HostAbiProfile *profile =
-      FindHostAbiProfile("1f8b6cc6597d6ae49104d32f0a30c79d029f400d");
+      FindHostAbiProfile("00ce2627eafafafe6257fdf5a544879fa2da7424");
   ASSERT_NE(profile, nullptr);
 
   const HostAbiBridgeTargets no_host_targets;

@@ -1833,10 +1833,10 @@ add_test(
 )
 
 add_test(
-  NAME RobloxSigningTrustTest.ActivePayloadIsPinned
+  NAME RobloxSigningTrustTest.EveryBuildIsSignedByATrustedCertificate
   COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/roblox_signing_trust_test.sh
           ${CMAKE_SOURCE_DIR}/config/roblox_signing_certificates.json
-          ${CMAKE_SOURCE_DIR}/config/roblox_payload.json
+          ${CMAKE_SOURCE_DIR}/config/roblox_compatibility.json
 )
 
 add_test(

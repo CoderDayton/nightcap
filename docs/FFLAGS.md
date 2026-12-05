@@ -50,8 +50,8 @@ that isn't shown has a typo or no longer exists.
 
 ## Recommended flags
 
-All of these exist in the Roblox version Nightcap runs (2.748), and each
-was started in Nightcap to check that it loads cleanly. In-game effects
+All of these exist in the Roblox version Nightcap runs (2.749). Each was
+started in Nightcap on 2.748 to check that it loads cleanly. In-game effects
 weren't tested.
 
 ✅ safe for most people · ⚠️ only in the case shown · ❌ don't

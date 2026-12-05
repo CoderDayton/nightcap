@@ -14,6 +14,7 @@
 #include <string_view>
 
 #include "compat/guest_abi.h"
+#include "update/state_file.h"
 
 namespace mocktail::update {
 namespace {
@@ -63,23 +64,28 @@ bool ReadManifest(const std::filesystem::path& path, std::string* contents,
 
 }  // namespace
 
-CompatibilityCatalogResult LoadCompatibilityCatalog(
-    const std::filesystem::path& path) {
-  CompatibilityCatalogResult result;
+nlohmann::json ReadCompatibilityCatalog(const std::filesystem::path& path,
+                                        std::string* error) {
   std::string contents;
-  if (!ReadManifest(path, &contents, &result.error)) {
-    return result;
-  }
-  const nlohmann::json document =
+  if (!ReadManifest(path, &contents, error)) return nullptr;
+  nlohmann::json document =
       nlohmann::json::parse(contents, nullptr, false, true);
   if (document.is_discarded() || !document.is_object() ||
       !document.contains("schema_version") ||
       !document["schema_version"].is_number_integer() ||
       document["schema_version"] != 1 || !document.contains("profiles") ||
       !document["profiles"].is_array()) {
-    result.error = "compatibility manifest has an unsupported schema";
-    return result;
+    *error = "compatibility manifest has an unsupported schema";
+    return nullptr;
   }
+  return document;
+}
+
+CompatibilityCatalogResult LoadCompatibilityCatalog(
+    const std::filesystem::path& path) {
+  CompatibilityCatalogResult result;
+  const nlohmann::json document = ReadCompatibilityCatalog(path, &result.error);
+  if (document.is_null()) return result;
   for (const nlohmann::json& profile : document["profiles"]) {
     if (!profile.is_object()) continue;
     if ((profile.contains("status") && !profile["status"].is_string()) ||
@@ -155,6 +161,56 @@ std::optional<SupportedPayloadProfile> FindSupportedProfile(
   return found == profiles.end()
              ? std::nullopt
              : std::optional<SupportedPayloadProfile>(*found);
+}
+
+std::string WriteReferenceSidecars(const std::filesystem::path& catalog,
+                                   const std::filesystem::path& directory) {
+  std::string error;
+  const nlohmann::json document = ReadCompatibilityCatalog(catalog, &error);
+  if (document.is_null()) return error;
+  std::vector<std::filesystem::path> written;
+  for (const auto& entry : document["profiles"]) {
+    if (!entry.is_object() || !entry.contains("host_abi_reference")) continue;
+    const auto& reference = entry["host_abi_reference"];
+    if (!reference.is_object() || !entry.contains("elf_build_id") ||
+        !entry["elf_build_id"].is_string() ||
+        !entry.contains("version_code") ||
+        !entry["version_code"].is_number_unsigned()) {
+      error += (error.empty() ? "" : "; ") +
+               std::string("invalid host_abi_reference for ") +
+               entry.value("version_name", "?") + " (" +
+               (entry.contains("version_code") ? entry["version_code"].dump()
+                                               : "?") +
+               ")";
+      continue;
+    }
+    const std::string payload_id =
+        std::to_string(entry["version_code"].get<std::uint64_t>()) + "-" +
+        entry["elf_build_id"].get<std::string>();
+    nlohmann::json sidecar = reference;
+    sidecar["schema_version"] = 1;
+    sidecar["elf_build_id"] = entry["elf_build_id"];
+    sidecar["payload_id"] = payload_id;
+    sidecar["payload_path"] = "payloads/" + payload_id;
+    const std::filesystem::path path = directory / (payload_id + ".json");
+    if (ReadStateFile(path) != sidecar && !WriteStateFile(path, sidecar)) {
+      error += (error.empty() ? "" : "; ") +
+               ("cannot write HostAbi reference " + path.string());
+      continue;
+    }
+    written.push_back(path);
+  }
+  std::error_code listing;
+  for (std::filesystem::directory_iterator it(directory, listing), end;
+       !listing && it != end; it.increment(listing)) {
+    if (it->path().extension() == ".json" &&
+        std::find(written.begin(), written.end(), it->path()) ==
+            written.end()) {
+      std::error_code ignored;
+      std::filesystem::remove(it->path(), ignored);
+    }
+  }
+  return error;
 }
 
 }  // namespace mocktail::update

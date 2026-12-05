@@ -650,12 +650,39 @@ ApprovalMatchesResolvedRuntime() {
     ' "${approval_file}" >/dev/null
 }
 
+# Prints the shipped reference sidecar for a Build ID: the override, or the
+# catalog's host_abi_reference for that build in the form the deriver reads.
+ShippedReferenceProfile() {
+  local -r build_id="$1"
+  if [[ -n "${MOCKTAIL_UPDATE_REFERENCE_PROFILE:-}" ]]; then
+    [[ -z "${MOCKTAIL_UPDATE_REFERENCE_BUILD_ID:-}" ||
+       "${build_id}" == "${MOCKTAIL_UPDATE_REFERENCE_BUILD_ID}" ]] || return 1
+    [[ -f "${MOCKTAIL_UPDATE_REFERENCE_PROFILE}" &&
+       ! -L "${MOCKTAIL_UPDATE_REFERENCE_PROFILE}" ]] || return 1
+    printf '%s\n' "${MOCKTAIL_UPDATE_REFERENCE_PROFILE}"
+    return 0
+  fi
+  local -r sidecar="${CACHE_ROOT}/update/script-references/${build_id}.json"
+  mkdir -p "${sidecar%/*}" || return 1
+  jq -e --arg id "${build_id}" '
+    first(.profiles[] | select((.elf_build_id | ascii_downcase) == $id and
+                               has("host_abi_reference")))
+    | ((.version_code | tostring) + "-" + .elf_build_id) as $payload
+    | .host_abi_reference + {schema_version: 1, elf_build_id,
+                             payload_id: $payload,
+                             payload_path: ("payloads/" + $payload)}
+  ' "${COMPATIBILITY_PATH}" >"${sidecar}.tmp" 2>/dev/null &&
+    mv -f "${sidecar}.tmp" "${sidecar}" || {
+      rm -f "${sidecar}.tmp"
+      return 1
+    }
+  printf '%s\n' "${sidecar}"
+}
+
 ResolveDerivationReference() {
   REFERENCE_LIBRARY=""
   REFERENCE_PROFILE=""
-  local -r reference_build_id="${MOCKTAIL_UPDATE_REFERENCE_BUILD_ID:-1686400865ae0e408cd7bd67de7a439625c6fd13}"
-  local -r reference_profile="${MOCKTAIL_UPDATE_REFERENCE_PROFILE:-${DEFAULT_METADATA_ROOT}/roblox_host_abi_reference.json}"
-  local metadata payload_dir build_id
+  local metadata payload_dir build_id reference_profile
 
   if [[ -f "${DATA_ROOT}/current.json" &&
         ! -L "${DATA_ROOT}/current.json" ]]; then
@@ -671,10 +698,9 @@ ResolveDerivationReference() {
       metadata="${payload_dir}/roblox_payload.json"
       build_id="$(jq -er '.elf_build_id | ascii_downcase' \
         "${metadata}" 2>/dev/null || true)"
-      if [[ "${build_id}" == "${reference_build_id}" &&
-            -f "${payload_dir}/libroblox.so" &&
-            ! -L "${payload_dir}/libroblox.so" &&
-            -f "${reference_profile}" && ! -L "${reference_profile}" ]]; then
+      if [[ -f "${payload_dir}/libroblox.so" &&
+            ! -L "${payload_dir}/libroblox.so" ]] &&
+         reference_profile="$(ShippedReferenceProfile "${build_id}")"; then
         REFERENCE_LIBRARY="${payload_dir}/libroblox.so"
         REFERENCE_PROFILE="${reference_profile}"
         return 0
@@ -695,12 +721,10 @@ ResolveDerivationReference() {
     [[ -f "${metadata}" && ! -L "${metadata}" ]] || continue
     build_id="$(jq -er '.elf_build_id | ascii_downcase' \
       "${metadata}" 2>/dev/null || true)"
-    [[ "${build_id}" == "${reference_build_id}" ]] || continue
     payload_dir="${metadata%/roblox_payload.json}"
     [[ -f "${payload_dir}/libroblox.so" &&
-       ! -L "${payload_dir}/libroblox.so" &&
-       -f "${reference_profile}" && ! -L "${reference_profile}" ]] ||
-      continue
+       ! -L "${payload_dir}/libroblox.so" ]] || continue
+    reference_profile="$(ShippedReferenceProfile "${build_id}")" || continue
     REFERENCE_LIBRARY="${payload_dir}/libroblox.so"
     REFERENCE_PROFILE="${reference_profile}"
     return 0
