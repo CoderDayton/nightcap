@@ -1170,13 +1170,6 @@ const std::vector<SettingsPage>& SettingsPages() {
                  },
                  "apk-pure",
                  {}},
-                {"updates.launch_after_update",
-                 "Start Nightcap after a scripted update",
-                 "Used by scripts/auto_update_roblox.sh.",
-                 SettingKind::kToggle,
-                 {},
-                 "false",
-                 {}},
             }},
            {"Device identity",
             {

@@ -199,8 +199,7 @@ TEST_F(SettingsModelTest, EveryConfigKeyHasARow) {
            "integrations.discord_rpc.images.large_text",
            "integrations.discord_rpc.images.small",
            "integrations.discord_rpc.images.small_text", "updates.automatic",
-           "updates.source", "updates.launch_after_update",
-           "updates.nightcap"}) {
+           "updates.source", "updates.nightcap"}) {
     keys.emplace_back(key, key);
   }
   for (const auto& [key, row] : keys) {
@@ -1367,8 +1366,6 @@ TEST_F(SettingsModelTest, TheNewRowsReachTheLoadedConfig) {
                                "123456789012345678", &error))
       << error;
   ASSERT_TRUE(document.Set("updates.source", "auto", &error)) << error;
-  ASSERT_TRUE(document.Set("updates.launch_after_update", "true", &error))
-      << error;
 
   const runtime::RuntimeConfigLoadResult loaded = LoadFile();
   ASSERT_TRUE(loaded) << loaded.error;
@@ -1381,7 +1378,6 @@ TEST_F(SettingsModelTest, TheNewRowsReachTheLoadedConfig) {
   const update::UpdateConfigResult updates = update::LoadUpdateConfig(file_);
   ASSERT_TRUE(updates) << updates.error;
   EXPECT_EQ(updates.config.source, "auto");
-  EXPECT_TRUE(updates.config.launch_after_update);
 }
 
 // A value for `setting` other than its default, or nothing when the row

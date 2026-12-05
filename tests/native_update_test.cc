@@ -357,13 +357,11 @@ TEST(NativeUpdateConfigTest, ReadsOnlyTypedUpdaterSection) {
         "updates:\n"
         "  automatic: false\n"
         "  source: apk-pure\n"
-        "  launch_after_update: true\n"
         "  nightcap: notify\n");
   const UpdateConfigResult result = LoadUpdateConfig(config);
   ASSERT_TRUE(result) << result.error;
   EXPECT_TRUE(result.file_loaded);
   EXPECT_FALSE(result.config.automatic);
-  EXPECT_TRUE(result.config.launch_after_update);
   EXPECT_EQ(result.config.nightcap, "notify");
   EXPECT_EQ(result.config.source, "apk-pure");
   EXPECT_TRUE(result.warnings.empty());
@@ -379,6 +377,22 @@ TEST(NativeUpdateConfigTest, IgnoresDeprecatedTestingLatestOnlyWithWarning) {
   ASSERT_EQ(result.warnings.size(), 1U);
   EXPECT_NE(result.warnings.front().find("no longer supported"),
             std::string::npos);
+}
+
+// Only the removed update script read it; old configs still load.
+TEST(NativeUpdateConfigTest, IgnoresRemovedLaunchAfterUpdateWithWarning) {
+  TemporaryDirectory temporary;
+  const auto config = temporary.root() / "config.yaml";
+  Write(config, "version: 1\nupdates:\n  launch_after_update: true\n");
+  UpdateConfigResult result = LoadUpdateConfig(config);
+  ASSERT_TRUE(result) << result.error;
+  ASSERT_EQ(result.warnings.size(), 1U);
+  EXPECT_NE(result.warnings.front().find("updates.launch_after_update"),
+            std::string::npos);
+
+  Write(config, "version: 1\nupdates:\n  launch_after_update: maybe\n");
+  result = LoadUpdateConfig(config);
+  EXPECT_FALSE(result);
 }
 
 TEST(NativeUpdateConfigTest, MissingFileUsesSafeDefaults) {

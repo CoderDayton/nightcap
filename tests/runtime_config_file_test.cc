@@ -212,9 +212,6 @@ TEST(RuntimeConfigBootstrapTest,
            "starts with\n  "
            "# APKPure. Supported values: auto, apk-pure.\n  "
            "source: apk-pure",
-           "# Reserved for desktop update integrations. `mocktail_updater` "
-           "itself never\n  # launches another process after changing the "
-           "active payload.\n  launch_after_update: false",
            "# String (default: auto): Nightcap's own updates. auto checks "
            "GitHub at\n  # most every 6 hours and an AppImage installs a new "
            "release by itself;\n  # notify only checks; off never asks "
@@ -225,6 +222,7 @@ TEST(RuntimeConfigBootstrapTest,
         << documented_setting;
   }
   EXPECT_EQ(defaults.find("testing_latest_only"), std::string::npos);
+  EXPECT_EQ(defaults.find("launch_after_update"), std::string::npos);
 }
 
 TEST(RuntimeConfigBootstrapTest, PreservesExistingRegularFile) {
