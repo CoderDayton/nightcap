@@ -1037,5 +1037,78 @@ TEST_F(ExternalHostAbiProfileLoaderTest, RejectsWritableCanaryAttestation) {
   EXPECT_NE(result.error.find("owner-writable"), std::string::npos);
 }
 
+nlohmann::json ShippedCatalog() {
+  std::ifstream input(std::filesystem::path(MOCKTAIL_TEST_SOURCE_DIR) /
+                      "config/roblox_compatibility.json");
+  return nlohmann::json::parse(input);
+}
+
+// The built-in profiles are the catalog's: a build listed there with a profile
+// is built in, with the values written there.
+TEST(HostAbiProfileCatalogTest, ACatalogProfileBecomesBuiltIn) {
+  nlohmann::json catalog = ShippedCatalog();
+  nlohmann::json added;
+  for (const auto& entry : catalog["profiles"]) {
+    if (entry["elf_build_id"] == "00ce2627eafafafe6257fdf5a544879fa2da7424")
+      added = entry;
+  }
+  ASSERT_TRUE(added.contains("host_abi_profile"));
+  const std::string build_id(40, 'e');
+  added["elf_build_id"] = build_id;
+  added["host_abi_profile"]["elf_build_id"] = build_id;
+  added["host_abi_profile"]["init_array_offset"] = "0x123450";
+  catalog["profiles"].push_back(added);
+
+  const HostAbiProfileCatalog parsed =
+      HostAbiProfileCatalog::Parse(catalog.dump());
+  EXPECT_TRUE(parsed.errors().empty()) << parsed.errors().front();
+  const HostAbiProfile* profile = parsed.Find(build_id);
+  ASSERT_NE(profile, nullptr);
+  EXPECT_EQ(profile->elf_build_id, build_id);
+  EXPECT_EQ(profile->init_array_offset, 0x123450U);
+  EXPECT_EQ(profile->bridge_entries[0].label, "small-allocate");
+  EXPECT_FALSE(profile->host_allocator_bridges_supported);
+  EXPECT_EQ(parsed.Find(std::string(40, 'f')), nullptr);
+
+  // ARM64 2.748 has no allocator object or empty string slot.
+  const HostAbiProfile* arm =
+      parsed.Find("c9b85f90f6882869f1f855110f89d3bcc33d6a48");
+  ASSERT_NE(arm, nullptr);
+  EXPECT_EQ(arm->data_seeds.allocator_object_slot, 0U);
+  EXPECT_EQ(arm->data_seeds.empty_string_slot, 0U);
+  EXPECT_EQ(arm->native_mimalloc_thread_initializer_after_constructor, 8U);
+}
+
+TEST(HostAbiProfileCatalogTest, AnInvalidProfileIsNamedAndLeftOut) {
+  nlohmann::json catalog = ShippedCatalog();
+  for (auto& entry : catalog["profiles"]) {
+    if (entry["elf_build_id"] == "4b14fd9636e1f009a892a8040c1364394e7ac7e4")
+      entry["host_abi_profile"]["data_seeds"].erase("jni_singleton_slot");
+  }
+  const HostAbiProfileCatalog parsed =
+      HostAbiProfileCatalog::Parse(catalog.dump());
+  ASSERT_EQ(parsed.errors().size(), 1U);
+  EXPECT_NE(parsed.errors().front().find("4b14fd96"), std::string::npos)
+      << parsed.errors().front();
+  EXPECT_EQ(parsed.Find("4b14fd9636e1f009a892a8040c1364394e7ac7e4"), nullptr);
+  EXPECT_NE(parsed.Find("00ce2627eafafafe6257fdf5a544879fa2da7424"), nullptr);
+}
+
+// What the binary serves is the catalog it was built with.
+TEST(HostAbiProfileCatalogTest, EveryShippedProfileIsBuiltIn) {
+  int profiles = 0;
+  const nlohmann::json catalog = ShippedCatalog();
+  for (const auto& entry : catalog["profiles"]) {
+    if (!entry.contains("host_abi_profile")) continue;
+    ++profiles;
+    const std::string build_id = entry["elf_build_id"].get<std::string>();
+    const HostAbiProfile* builtin = FindHostAbiProfile(build_id);
+    ASSERT_NE(builtin, nullptr) << build_id;
+    EXPECT_EQ(builtin->init_array_count,
+              entry["host_abi_profile"]["init_array_count"].get<size_t>());
+  }
+  EXPECT_EQ(profiles, 3);
+}
+
 }  // namespace
 }  // namespace mocktail::compat

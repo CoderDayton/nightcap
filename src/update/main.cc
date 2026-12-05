@@ -1,11 +1,9 @@
 #include <unistd.h>
 
 #include <array>
-#include <array>
 #include <charconv>
 #include <cstdlib>
 #include <filesystem>
-#include <functional>
 #include <iostream>
 #include <optional>
 #include <string>
@@ -123,23 +121,6 @@ mocktail::update::UpdatePaths ResolvePaths() {
           .value_or(installed_trust.empty()
                         ? MOCKTAIL_DEFAULT_SIGNING_TRUST_MANIFEST
                         : installed_trust.string());
-  if (const auto reference = Environment("MOCKTAIL_UPDATE_HOST_ABI_REFERENCE")) {
-    paths.host_abi_reference_profile = *reference;
-  } else {
-    // Filled from the catalog before an update. One directory per catalog:
-    // the writer prunes files it did not write, so two installs sharing this
-    // cache must not prune each other's references.
-    std::error_code ignored;
-    const std::size_t catalog_key = std::hash<std::string>{}(
-        std::filesystem::absolute(paths.compatibility_manifest, ignored)
-            .string());
-    std::array<char, 2 * sizeof(std::size_t)> key{};
-    const auto written =
-        std::to_chars(key.data(), key.data() + key.size(), catalog_key, 16);
-    paths.host_abi_reference_profile =
-        paths.cache_root / "update/host_abi_references" /
-        std::string(key.data(), written.ptr);
-  }
   const mocktail::update::RuntimeLocation runtime =
       mocktail::update::LocateRuntime(ExecutablePath());
   const std::optional<std::string> canary_bin =
@@ -447,13 +428,6 @@ int main(int argc, char** argv) {
   if (request.force_run_latest) {
     std::cerr << "[native-updater] WARNING: latest Roblox will run once without "
                  "approval and will not become the active payload\n";
-  }
-  if (!Environment("MOCKTAIL_UPDATE_HOST_ABI_REFERENCE")) {
-    const std::string error = mocktail::update::WriteReferenceSidecars(
-        paths.compatibility_manifest, paths.host_abi_reference_profile);
-    if (!error.empty()) {
-      std::cerr << "[native-updater] warning: " << error << '\n';
-    }
   }
   const mocktail::update::UpdateResult updated =
       mocktail::update::RunUpdate(paths, request);

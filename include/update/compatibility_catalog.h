@@ -40,12 +40,17 @@ std::optional<SupportedPayloadProfile> FindSupportedProfile(
     const std::vector<SupportedPayloadProfile>& profiles,
     std::string_view version_name, std::uint64_t version_code = 0);
 
-// Writes each catalog entry's host_abi_reference to `directory` as a
-// "<payload id>.json" HostAbi sidecar, the form derivation reads, and removes
-// other JSON files there. A malformed entry is skipped and named in the
-// returned error; an empty string means every reference was written.
-std::string WriteReferenceSidecars(const std::filesystem::path& catalog,
-                                   const std::filesystem::path& directory);
+struct CatalogReference {
+  SupportedPayloadProfile profile;
+  std::string payload_id;
+  // JSON text of the HostAbi sidecar the deriver reads.
+  std::string sidecar;
+};
+
+// Every entry for this guest ABI that carries a derivation reference. A
+// malformed one is skipped and named in `error`.
+std::vector<CatalogReference> LoadCatalogReferences(
+    const std::filesystem::path& catalog, std::string* error);
 
 }  // namespace mocktail::update
 

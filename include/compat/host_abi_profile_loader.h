@@ -1,11 +1,36 @@
 #ifndef MOCKTAIL_COMPAT_HOST_ABI_PROFILE_LOADER_H_
 #define MOCKTAIL_COMPAT_HOST_ABI_PROFILE_LOADER_H_
 
+#include <memory>
 #include <string>
+#include <string_view>
+#include <vector>
 
 #include "compat/host_abi_profile.h"
 
 namespace mocktail::compat {
+
+// The "host_abi_profile" of each roblox_compatibility.json entry. The built-in
+// table is this, parsed from the catalog compiled into the binary, so an
+// edited install cannot add a profile.
+class HostAbiProfileCatalog {
+ public:
+  struct Entry;
+
+  HostAbiProfileCatalog();
+  ~HostAbiProfileCatalog();
+  HostAbiProfileCatalog(HostAbiProfileCatalog&&) noexcept;
+  HostAbiProfileCatalog& operator=(HostAbiProfileCatalog&&) noexcept;
+
+  // An entry whose profile is invalid is left out and named in errors().
+  static HostAbiProfileCatalog Parse(std::string_view catalog_json);
+  const HostAbiProfile* Find(std::string_view build_id) const noexcept;
+  const std::vector<std::string>& errors() const noexcept { return errors_; }
+
+ private:
+  std::vector<std::unique_ptr<Entry>> entries_;
+  std::vector<std::string> errors_;
+};
 
 struct FileSha256Result {
   std::string sha256;

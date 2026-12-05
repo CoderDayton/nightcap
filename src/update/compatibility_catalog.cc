@@ -14,7 +14,6 @@
 #include <string_view>
 
 #include "compat/guest_abi.h"
-#include "update/state_file.h"
 
 namespace mocktail::update {
 namespace {
@@ -163,54 +162,49 @@ std::optional<SupportedPayloadProfile> FindSupportedProfile(
              : std::optional<SupportedPayloadProfile>(*found);
 }
 
-std::string WriteReferenceSidecars(const std::filesystem::path& catalog,
-                                   const std::filesystem::path& directory) {
-  std::string error;
-  const nlohmann::json document = ReadCompatibilityCatalog(catalog, &error);
-  if (document.is_null()) return error;
-  std::vector<std::filesystem::path> written;
+std::vector<CatalogReference> LoadCatalogReferences(
+    const std::filesystem::path& catalog, std::string* error) {
+  std::vector<CatalogReference> references;
+  error->clear();
+  const nlohmann::json document = ReadCompatibilityCatalog(catalog, error);
+  if (document.is_null()) return references;
   for (const auto& entry : document["profiles"]) {
-    if (!entry.is_object() || !entry.contains("host_abi_reference")) continue;
+    if (!entry.is_object() || !entry.contains("host_abi_reference") ||
+        entry.value("abi", std::string("x86_64")) != compat::kGuestAbi) {
+      continue;
+    }
     const auto& reference = entry["host_abi_reference"];
-    if (!reference.is_object() || !entry.contains("elf_build_id") ||
-        !entry["elf_build_id"].is_string() ||
+    if (!reference.is_object() || !entry.contains("host_abi_profile") ||
+        !entry["host_abi_profile"].is_object() ||
+        !entry.contains("version_name") || !entry["version_name"].is_string() ||
+        !entry.contains("elf_build_id") || !entry["elf_build_id"].is_string() ||
+        !LowerBuildId(entry["elf_build_id"].get<std::string>()) ||
         !entry.contains("version_code") ||
         !entry["version_code"].is_number_unsigned()) {
-      error += (error.empty() ? "" : "; ") +
-               std::string("invalid host_abi_reference for ") +
-               entry.value("version_name", "?") + " (" +
-               (entry.contains("version_code") ? entry["version_code"].dump()
-                                               : "?") +
-               ")";
+      *error += (error->empty() ? "" : "; ") +
+                std::string("invalid host_abi_reference for ") +
+                entry.value("version_name", "?") + " (" +
+                (entry.contains("version_code") ? entry["version_code"].dump()
+                                                : "?") +
+                ")";
       continue;
     }
-    const std::string payload_id =
-        std::to_string(entry["version_code"].get<std::uint64_t>()) + "-" +
-        entry["elf_build_id"].get<std::string>();
+    CatalogReference parsed;
+    parsed.profile.version_name = entry["version_name"].get<std::string>();
+    parsed.profile.version_code = entry["version_code"].get<std::uint64_t>();
+    parsed.profile.elf_build_id = entry["elf_build_id"].get<std::string>();
+    parsed.payload_id = std::to_string(parsed.profile.version_code) + "-" +
+                        parsed.profile.elf_build_id;
     nlohmann::json sidecar = reference;
     sidecar["schema_version"] = 1;
-    sidecar["elf_build_id"] = entry["elf_build_id"];
-    sidecar["payload_id"] = payload_id;
-    sidecar["payload_path"] = "payloads/" + payload_id;
-    const std::filesystem::path path = directory / (payload_id + ".json");
-    if (ReadStateFile(path) != sidecar && !WriteStateFile(path, sidecar)) {
-      error += (error.empty() ? "" : "; ") +
-               ("cannot write HostAbi reference " + path.string());
-      continue;
-    }
-    written.push_back(path);
+    sidecar["elf_build_id"] = parsed.profile.elf_build_id;
+    sidecar["payload_id"] = parsed.payload_id;
+    sidecar["payload_path"] = "payloads/" + parsed.payload_id;
+    sidecar["profile"] = entry["host_abi_profile"];
+    parsed.sidecar = sidecar.dump(2) + "\n";
+    references.push_back(std::move(parsed));
   }
-  std::error_code listing;
-  for (std::filesystem::directory_iterator it(directory, listing), end;
-       !listing && it != end; it.increment(listing)) {
-    if (it->path().extension() == ".json" &&
-        std::find(written.begin(), written.end(), it->path()) ==
-            written.end()) {
-      std::error_code ignored;
-      std::filesystem::remove(it->path(), ignored);
-    }
-  }
-  return error;
+  return references;
 }
 
 }  // namespace mocktail::update

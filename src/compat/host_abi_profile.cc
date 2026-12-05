@@ -3,82 +3,30 @@
 #include "compat/host_abi_profile_loader.h"
 
 #include <algorithm>
+#include <cstdio>
+#include <string>
 
 namespace mocktail::compat {
+// config/roblox_compatibility.json, embedded at build time by
+// cmake/NightcapEmbedCatalog.cmake.
+extern const unsigned char kNightcapBuiltinCatalog[];
+extern const std::size_t kNightcapBuiltinCatalogSize;
+
 namespace {
 
-constexpr HostAbiProfile kProfiles[] = {
-    // Roblox 2.749.1425. Derived from 2.748.1527; native mimalloc only.
-    {"4b14fd9636e1f009a892a8040c1364394e7ac7e4",
-     {{{0x199fece, HostBridgeKind::kAllocate, "small-allocate"},
-       {0x19a3abf, HostBridgeKind::kUsableSize, "usable-size"},
-       {0x1e8c15b, HostBridgeKind::kReallocate, "reallocate"},
-       {0x199faea, HostBridgeKind::kAllocate, "allocate"},
-       {0x19be711, HostBridgeKind::kAlignedAllocate,
-        "aligned-allocate-direct"},
-       {0x19a4f3f, HostBridgeKind::kFree, "free"}}},
-     6,
-     {0x6c3a150, 0x727dd40, 0x733c6d8, 0x400, 0x19a0287, 0x19a3f6a,
-      0x7bd02f0, 0x7bd0380, 0x400000},
-     {0x199faea, 0x19a4f3f},
-     0x6b35dd8,
-     2358,
-     {{{3, 4}, {5, 2358}}},
-     2,
-     {{{2, 2358}}},
-     1,
-     6,
-     {0x1e7cbdf, 0x72800e0},
-     HostAllocatorStrategy::kNativeMimalloc,
-     false},
-    // Roblox 2.748.1527.
-    {"00ce2627eafafafe6257fdf5a544879fa2da7424",
-     {{{0x1ae98ce, HostBridgeKind::kAllocate, "small-allocate"},
-       {0x1aed59f, HostBridgeKind::kUsableSize, "usable-size"},
-       {0x1fbae31, HostBridgeKind::kReallocate, "reallocate"},
-       {0x1ae94ea, HostBridgeKind::kAllocate, "allocate"},
-       {0x1b080c9, HostBridgeKind::kAlignedAllocate,
-        "aligned-allocate-direct"},
-       {0x1aeea13, HostBridgeKind::kFree, "free"}}},
-     6,
-     {0x70f3838, 0x7737b00, 0x77f6458, 0x400, 0x1ae9c87, 0x1aeda4a,
-      0x808a070, 0x808a100, 0x400000},
-     {0x1ae94ea, 0x1aeea13},
-     0x6ff07c0,
-     2355,
-     {{{3, 4}, {5, 2355}}},
-     2,
-     {{{2, 2355}}},
-     1,
-     6,
-     {0x1fab3fd, 0x7739e48},
-     HostAllocatorStrategy::kNativeMimalloc,
-     false},
-    // Roblox 2.748.1527 arm64-v8a. Matched against 2.742.1059 arm64-v8a. Index
-    // 7 is an added constructor, so process-load moved to 8.
-    {"c9b85f90f6882869f1f855110f89d3bcc33d6a48",
-     {{{0x1b484b0, HostBridgeKind::kAllocate, "small-allocate"},
-       {0x1b4c2a8, HostBridgeKind::kUsableSize, "usable-size"},
-       {0x1b66af8, HostBridgeKind::kReallocate, "reallocate"},
-       {0x1b47f3c, HostBridgeKind::kAllocate, "allocate"},
-       {0x615facc, HostBridgeKind::kAlignedAllocate,
-        "aligned-allocate-direct"},
-       {0x1b4d9cc, HostBridgeKind::kFree, "free"}}},
-     6,
-     {0, 0, 0x6ef8b38, 0x400, 0x1b48858, 0x1b4c6f4,
-      0x778c8b0, 0x778c940, 0x400000},
-     {0x1b47f3c, 0x1b4d9cc},
-     0x66e6840,
-     2353,
-     {{{2, 2353}}},
-     1,
-     {{{2, 2353}}},
-     1,
-     8,
-     {0x1eedc6c, 0x6e3c548},
-     HostAllocatorStrategy::kNativeMimalloc,
-     false},
-};
+const HostAbiProfileCatalog& BuiltinCatalog() {
+  static const HostAbiProfileCatalog catalog = [] {
+    HostAbiProfileCatalog parsed = HostAbiProfileCatalog::Parse(
+        {reinterpret_cast<const char*>(kNightcapBuiltinCatalog),
+         kNightcapBuiltinCatalogSize});
+    for (const std::string& error : parsed.errors()) {
+      std::fprintf(stderr, "[host-abi] built-in profile rejected: %s\n",
+                   error.c_str());
+    }
+    return parsed;
+  }();
+  return catalog;
+}
 
 } // namespace
 
@@ -96,10 +44,8 @@ bool IsRetiredRobloxBuild(std::string_view build_id) noexcept {
 }
 
 const HostAbiProfile *FindHostAbiProfile(std::string_view build_id) noexcept {
-  for (const HostAbiProfile &profile : kProfiles) {
-    if (profile.elf_build_id == build_id) {
-      return &profile;
-    }
+  if (const HostAbiProfile* builtin = BuiltinCatalog().Find(build_id)) {
+    return builtin;
   }
   return FindLoadedExternalHostAbiProfile(build_id);
 }

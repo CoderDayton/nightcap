@@ -670,7 +670,8 @@ ShippedReferenceProfile() {
     | ((.version_code | tostring) + "-" + .elf_build_id) as $payload
     | .host_abi_reference + {schema_version: 1, elf_build_id,
                              payload_id: $payload,
-                             payload_path: ("payloads/" + $payload)}
+                             payload_path: ("payloads/" + $payload),
+                             profile: .host_abi_profile}
   ' "${COMPATIBILITY_PATH}" >"${sidecar}.tmp" 2>/dev/null &&
     mv -f "${sidecar}.tmp" "${sidecar}" || {
       rm -f "${sidecar}.tmp"

@@ -1638,85 +1638,83 @@ TEST(UpdateCandidatePlanTest, ReusesAnApprovedPayloadForTheSameVersion) {
   EXPECT_TRUE(plans[0].reuse_installed);
 }
 
-TEST(HostAbiSidecarTest, CatalogReferencesBecomeSidecarFiles) {
+nlohmann::json ReferenceEntry(const std::string& version_name,
+                              std::uint64_t version_code,
+                              const std::string& build_id) {
+  return {{"version_name", version_name},
+          {"version_code", version_code},
+          {"abi", compat::kGuestAbi},
+          {"elf_build_id", build_id},
+          {"host_abi_profile", {{"init_array_count", 1}}},
+          {"host_abi_reference",
+           {{"payload_sha256", std::string(64, 'c')},
+            {"reference", {{"elf_build_id", "x"}}},
+            {"derivation_anchors", {{"signature_version", 1}}}}}};
+}
+
+TEST(HostAbiSidecarTest, CatalogReferencesCarryTheirProfile) {
   TemporaryDirectory temporary;
   const std::string build_id(40, 'b');
+  nlohmann::json other_abi =
+      ReferenceEntry("2.748.1527", 22294, std::string(40, 'f'));
+  other_abi["abi"] = compat::kGuestAbi == std::string_view("x86_64")
+                         ? "arm64-v8a"
+                         : "x86_64";
   const std::filesystem::path catalog = temporary.root() / "catalog.json";
   Write(catalog,
-        nlohmann::json({{"schema_version", 1},
-                        {"profiles",
-                         {{{"version_name", "2.749.1425"},
-                           {"version_code", 23328},
-                           {"elf_build_id", build_id},
-                           {"host_abi_reference",
-                            {{"payload_sha256", std::string(64, 'c')},
-                             {"reference", {{"elf_build_id", "x"}}},
-                             {"derivation_anchors", {{"signature_version", 1}}},
-                             {"profile", {{"init_array_count", 1}}}}}},
-                          {{"version_name", "2.748.1527"},
-                           {"version_code", 22294},
-                           {"elf_build_id", std::string(40, 'd')}}}}})
-                .dump(2));
-  const std::filesystem::path directory = temporary.root() / "references";
-  std::filesystem::create_directories(directory);
-  Write(directory / "stale.json", "{}\n");
+        nlohmann::json(
+            {{"schema_version", 1},
+             {"profiles",
+              {ReferenceEntry("2.749.1425", 23328, build_id),
+               other_abi,
+               {{"version_name", "2.748.1527"},
+                {"version_code", 22294},
+                {"elf_build_id", std::string(40, 'd')}}}}})
+            .dump(2));
 
-  ASSERT_EQ(WriteReferenceSidecars(catalog, directory), "");
+  std::string error;
+  const std::vector<CatalogReference> references =
+      LoadCatalogReferences(catalog, &error);
+  EXPECT_EQ(error, "");
+  ASSERT_EQ(references.size(), 1U);
   const std::string payload_id = "23328-" + build_id;
-  const std::filesystem::path sidecar = directory / (payload_id + ".json");
+  EXPECT_EQ(references[0].payload_id, payload_id);
+  EXPECT_EQ(references[0].profile.version_code, 23328U);
+  const std::filesystem::path sidecar = temporary.root() / "sidecar.json";
+  Write(sidecar, references[0].sidecar);
   const HostAbiSidecarIdentity identity = ReadHostAbiSidecarIdentity(sidecar);
   ASSERT_TRUE(identity) << identity.error;
   EXPECT_EQ(identity.elf_build_id, build_id);
   EXPECT_EQ(identity.payload_id, payload_id);
-  const auto written = nlohmann::json::parse(ReadFile(sidecar));
+  const auto written = nlohmann::json::parse(references[0].sidecar);
   EXPECT_EQ(written.at("payload_sha256"), std::string(64, 'c'));
   EXPECT_EQ(written.at("profile").at("init_array_count"), 1);
-  EXPECT_FALSE(std::filesystem::exists(directory / "stale.json"));
-  EXPECT_EQ(std::distance(std::filesystem::directory_iterator(directory),
-                          std::filesystem::directory_iterator()),
-            1);
-
-  // Unchanged content is left alone, so every launch does not rewrite it.
-  struct stat before {};
-  ASSERT_EQ(stat(sidecar.c_str(), &before), 0);
-  ASSERT_EQ(WriteReferenceSidecars(catalog, directory), "");
-  struct stat after {};
-  ASSERT_EQ(stat(sidecar.c_str(), &after), 0);
-  EXPECT_EQ(before.st_ino, after.st_ino);
 }
 
 // One bad entry costs only itself, and a catalog past 64 KiB still loads.
-TEST(HostAbiSidecarTest, ABadOrLargeCatalogStillWritesTheGoodReferences) {
+TEST(HostAbiSidecarTest, ABadOrLargeCatalogStillLoadsTheGoodReferences) {
   TemporaryDirectory temporary;
   const std::string build_id(40, 'b');
+  nlohmann::json bad = ReferenceEntry("2.750.1", 24000, std::string(40, 'e'));
+  bad["host_abi_reference"] = "not an object";
+  nlohmann::json unprofiled =
+      ReferenceEntry("2.750.2", 24001, std::string(40, 'a'));
+  unprofiled.erase("host_abi_profile");
+  nlohmann::json good = ReferenceEntry("2.749.1425", 23328, build_id);
+  good["reason"] = std::string(96 * 1024, 'x');
   const std::filesystem::path catalog = temporary.root() / "catalog.json";
-  Write(catalog,
-        nlohmann::json({{"schema_version", 1},
-                        {"profiles",
-                         {{{"version_name", "2.750.1"},
-                           {"version_code", 24000},
-                           {"elf_build_id", std::string(40, 'e')},
-                           {"host_abi_reference", "not an object"}},
-                          {{"version_name", "2.749.1425"},
-                           {"version_code", 23328},
-                           {"elf_build_id", build_id},
-                           {"reason", std::string(96 * 1024, 'x')},
-                           {"host_abi_reference",
-                            {{"payload_sha256", std::string(64, 'c')},
-                             {"reference", {{"elf_build_id", "x"}}},
-                             {"derivation_anchors", {{"signature_version", 1}}},
-                             {"profile", {{"init_array_count", 1}}}}}}}}})
-            .dump(2));
+  Write(catalog, nlohmann::json({{"schema_version", 1},
+                                 {"profiles", {bad, unprofiled, good}}})
+                     .dump(2));
   ASSERT_GT(std::filesystem::file_size(catalog), 64U * 1024U);
-  const std::filesystem::path directory = temporary.root() / "references";
-  std::filesystem::create_directories(directory);
-  Write(directory / "stale.json", "{}\n");
 
-  const std::string error = WriteReferenceSidecars(catalog, directory);
+  std::string error;
+  const std::vector<CatalogReference> references =
+      LoadCatalogReferences(catalog, &error);
   EXPECT_NE(error.find("24000"), std::string::npos) << error;
-  EXPECT_TRUE(
-      std::filesystem::exists(directory / ("23328-" + build_id + ".json")));
-  EXPECT_FALSE(std::filesystem::exists(directory / "stale.json"));
+  EXPECT_NE(error.find("24001"), std::string::npos) << error;
+  ASSERT_EQ(references.size(), 1U);
+  EXPECT_EQ(references[0].payload_id, "23328-" + build_id);
 }
 
 TEST(HostAbiSidecarTest, RejectsAnIdentityThatDoesNotDescribeItsOwnPayload) {
@@ -1748,63 +1746,40 @@ TEST(HostAbiSidecarTest, RejectsAnIdentityThatDoesNotDescribeItsOwnPayload) {
   EXPECT_FALSE(ReadHostAbiSidecarIdentity(mismatched));
 }
 
+CatalogReference ReferenceFor(const SupportedPayloadProfile& profile) {
+  CatalogReference reference;
+  reference.profile = profile;
+  reference.payload_id =
+      std::to_string(profile.version_code) + "-" + profile.elf_build_id;
+  return reference;
+}
+
 // The regression: the library used to be the newest supported profile while
 // the sidecar stayed whatever file shipped, and the pair failed every
 // derivation.
-TEST(ReferenceProfileTest, FollowsTheSidecarRatherThanTheNewestProfile) {
-  TemporaryDirectory temporary;
+TEST(ReferenceProfileTest, FollowsTheReferenceRatherThanTheNewestProfile) {
   const auto profiles = CatalogFixture();
   const auto preferred = PreferredSupportedProfile(profiles);
   ASSERT_TRUE(preferred.has_value());
   const auto& older = profiles[1];
-  const std::string payload_id =
-      std::to_string(older.version_code) + "-" + older.elf_build_id;
-  const auto reference_file = temporary.root() / "reference.json";
-  Write(reference_file,
-        nlohmann::json({{"schema_version", 1},
-                        {"elf_build_id", older.elf_build_id},
-                        {"payload_id", payload_id},
-                        {"payload_path", "payloads/" + payload_id}})
-                .dump(2) +
-            "\n");
 
-  std::filesystem::path sidecar;
   const auto reference =
-      ResolveReferenceProfile(reference_file, profiles, &sidecar);
+      ResolveReferenceProfile({ReferenceFor(older)}, profiles);
   ASSERT_TRUE(reference.has_value());
-  EXPECT_EQ(sidecar, reference_file);
-  EXPECT_EQ(reference->elf_build_id,
-            ReadHostAbiSidecarIdentity(sidecar).elf_build_id);
-  EXPECT_EQ(reference->elf_build_id, older.elf_build_id);
-  EXPECT_NE(reference->elf_build_id, preferred->elf_build_id);
+  EXPECT_EQ(reference->profile.elf_build_id, older.elf_build_id);
+  EXPECT_NE(reference->profile.elf_build_id, preferred->elf_build_id);
 }
 
-TEST(ReferenceProfileTest, PicksTheNewestSidecarInADirectory) {
-  TemporaryDirectory temporary;
-  const std::filesystem::path directory = temporary.root() / "host_abi";
+TEST(ReferenceProfileTest, PicksTheNewestReference) {
   const auto profiles = CatalogFixture();
-  for (const SupportedPayloadProfile& profile : {profiles[1], profiles[2]}) {
-    const std::string payload_id =
-        std::to_string(profile.version_code) + "-" + profile.elf_build_id;
-    Write(directory / (profile.elf_build_id + ".json"),
-          nlohmann::json({{"schema_version", 1},
-                          {"elf_build_id", profile.elf_build_id},
-                          {"payload_id", payload_id},
-                          {"payload_path", "payloads/" + payload_id}})
-                  .dump(2) +
-              "\n");
-  }
-
-  std::filesystem::path sidecar;
-  const auto reference =
-      ResolveReferenceProfile(directory, profiles, &sidecar);
+  const auto reference = ResolveReferenceProfile(
+      {ReferenceFor(profiles[1]), ReferenceFor(profiles[2])}, profiles);
   ASSERT_TRUE(reference.has_value());
-  EXPECT_EQ(reference->version_code, 2908U);
-  EXPECT_EQ(sidecar, directory / (profiles[2].elf_build_id + ".json"));
+  EXPECT_EQ(reference->profile.version_code, 2908U);
 
-  // A sidecar for a Build ID no supported profile owns is not a reference.
+  // A reference for a Build ID no supported profile owns is not one.
   const auto orphaned = ResolveReferenceProfile(
-      directory, {{"2.740.0", 3100, std::string(40, 'c')}}, &sidecar);
+      {ReferenceFor(profiles[2])}, {{"2.740.0", 3100, std::string(40, 'c')}});
   EXPECT_FALSE(orphaned.has_value());
 }
 
@@ -1812,35 +1787,21 @@ TEST(ReferenceProfileTest, PicksTheNewestSidecarInADirectory) {
 // downloading a newer reference their network may block.
 TEST(ReferenceProfileTest, PrefersAReferenceAlreadyInTheStore) {
   TemporaryDirectory temporary;
-  const std::filesystem::path directory = temporary.root() / "host_abi";
   const std::filesystem::path payloads = temporary.root() / "payloads";
   const auto profiles = CatalogFixture();
-  const auto payload_id = [](const SupportedPayloadProfile& profile) {
-    return std::to_string(profile.version_code) + "-" + profile.elf_build_id;
-  };
-  for (const SupportedPayloadProfile& profile : {profiles[1], profiles[2]}) {
-    Write(directory / (profile.elf_build_id + ".json"),
-          nlohmann::json({{"schema_version", 1},
-                          {"elf_build_id", profile.elf_build_id},
-                          {"payload_id", payload_id(profile)},
-                          {"payload_path", "payloads/" + payload_id(profile)}})
-                  .dump(2) +
-              "\n");
-  }
-  std::filesystem::create_directories(payloads / payload_id(profiles[1]));
+  const std::vector<CatalogReference> references = {ReferenceFor(profiles[1]),
+                                                    ReferenceFor(profiles[2])};
+  std::filesystem::create_directories(payloads / references[0].payload_id);
 
-  std::filesystem::path sidecar;
-  auto reference =
-      ResolveReferenceProfile(directory, profiles, &sidecar, payloads);
+  auto reference = ResolveReferenceProfile(references, profiles, payloads);
   ASSERT_TRUE(reference.has_value());
-  EXPECT_EQ(reference->version_code, profiles[1].version_code);
-  EXPECT_EQ(sidecar, directory / (profiles[1].elf_build_id + ".json"));
+  EXPECT_EQ(reference->profile.version_code, profiles[1].version_code);
 
   // Once the newest is in the store too, it wins again.
-  std::filesystem::create_directories(payloads / payload_id(profiles[2]));
-  reference = ResolveReferenceProfile(directory, profiles, &sidecar, payloads);
+  std::filesystem::create_directories(payloads / references[1].payload_id);
+  reference = ResolveReferenceProfile(references, profiles, payloads);
   ASSERT_TRUE(reference.has_value());
-  EXPECT_EQ(reference->version_code, 2908U);
+  EXPECT_EQ(reference->profile.version_code, 2908U);
 }
 
 nlohmann::json ShippedCatalog() {
@@ -1849,15 +1810,23 @@ nlohmann::json ShippedCatalog() {
                "config/roblox_compatibility.json"));
 }
 
-// The sidecar the updater writes for `payload_id` from the shipped catalog.
+// The sidecar the updater hands the deriver for `payload_id`, from the shipped
+// catalog.
 std::filesystem::path ShippedReferenceSidecar(
     const std::filesystem::path& directory, const std::string& payload_id) {
-  const std::filesystem::path references = directory / "references";
-  EXPECT_EQ(WriteReferenceSidecars(std::filesystem::path(MOCKTAIL_TEST_SOURCE_DIR) /
-                                       "config/roblox_compatibility.json",
-                                   references),
-            "");
-  return references / (payload_id + ".json");
+  std::string error;
+  const std::vector<CatalogReference> references = LoadCatalogReferences(
+      std::filesystem::path(MOCKTAIL_TEST_SOURCE_DIR) /
+          "config/roblox_compatibility.json",
+      &error);
+  EXPECT_EQ(error, "");
+  const std::filesystem::path sidecar =
+      directory / ("reference-" + payload_id + ".json");
+  for (const CatalogReference& reference : references) {
+    if (reference.payload_id == payload_id) Write(sidecar, reference.sidecar);
+  }
+  EXPECT_TRUE(std::filesystem::exists(sidecar)) << payload_id;
+  return sidecar;
 }
 
 std::vector<SupportedPayloadProfile> ShippedProfiles(
@@ -1884,20 +1853,19 @@ TEST(ShippedMetadataTest, EveryBuildCarriesItsDerivationReference) {
   const std::filesystem::path root = MOCKTAIL_TEST_SOURCE_DIR;
   const std::filesystem::path catalog_path =
       root / "config/roblox_compatibility.json";
-  TemporaryDirectory temporary;
-  ASSERT_EQ(WriteReferenceSidecars(catalog_path, temporary.root()), "");
   const CompatibilityCatalogResult catalog =
       LoadCompatibilityCatalog(catalog_path);
   ASSERT_TRUE(catalog) << catalog.error;
   if (compat::kGuestAbi != std::string_view("x86_64")) {
     GTEST_SKIP() << "derivation references cover x86_64 only";
   }
+  TemporaryDirectory temporary;
   for (const SupportedPayloadProfile& profile : catalog.profiles) {
     SCOPED_TRACE(profile.version_name);
     const std::string payload_id =
         std::to_string(profile.version_code) + "-" + profile.elf_build_id;
-    const HostAbiSidecarIdentity identity =
-        ReadHostAbiSidecarIdentity(temporary.root() / (payload_id + ".json"));
+    const HostAbiSidecarIdentity identity = ReadHostAbiSidecarIdentity(
+        ShippedReferenceSidecar(temporary.root(), payload_id));
     ASSERT_TRUE(identity) << identity.error;
     EXPECT_EQ(identity.elf_build_id, profile.elf_build_id);
     const auto runtime =
@@ -1950,53 +1918,6 @@ TEST(ShippedMetadataTest, EveryArchitectureCanUpgradeToThePinnedRelease) {
     }
     EXPECT_TRUE(mirrored);
   }
-}
-
-
-void ExpectReferenceMatchesBuiltin(const nlohmann::json& entry) {
-  const auto* builtin =
-      compat::FindHostAbiProfile(entry.at("elf_build_id").get<std::string>());
-  ASSERT_NE(builtin, nullptr);
-  const auto& profile = entry.at("host_abi_reference").at("profile");
-  const auto rva = [](const nlohmann::json& value) {
-    return std::stoull(value.get<std::string>(), nullptr, 16);
-  };
-  EXPECT_EQ(builtin->init_array_offset, rva(profile.at("init_array_offset")));
-  EXPECT_EQ(builtin->init_array_count, profile.at("init_array_count"));
-  ASSERT_EQ(builtin->bridge_entry_count, profile.at("bridge_entries").size());
-  for (std::size_t i = 0; i < builtin->bridge_entry_count; ++i) {
-    EXPECT_EQ(builtin->bridge_entries[i].rva,
-              rva(profile.at("bridge_entries").at(i).at("rva")));
-  }
-  EXPECT_EQ(builtin->native_allocator.allocate,
-            rva(profile.at("native_allocator").at("allocate")));
-  EXPECT_EQ(builtin->native_allocator.deallocate,
-            rva(profile.at("native_allocator").at("deallocate")));
-  EXPECT_EQ(builtin->native_pre_jni_bootstrap.registry_initializer,
-            rva(profile.at("native_pre_jni_bootstrap")
-                    .at("registry_initializer")));
-  EXPECT_EQ(builtin->native_pre_jni_bootstrap.registry_slot,
-            rva(profile.at("native_pre_jni_bootstrap").at("registry_slot")));
-  EXPECT_TRUE(builtin->HasValidConstructorRanges());
-  EXPECT_TRUE(builtin->HasValidNativeMimallocConstructorRanges());
-  EXPECT_EQ(builtin->NativeMimallocConstructorRangeEndExclusive(),
-            builtin->init_array_count);
-  EXPECT_EQ(builtin->default_allocator_strategy,
-            compat::HostAllocatorStrategy::kNativeMimalloc);
-  EXPECT_EQ(builtin->native_mimalloc_thread_initializer_after_constructor,
-            profile.at("native_mimalloc_thread_initializer_after_constructor"));
-}
-
-TEST(ShippedMetadataTest, EveryReferenceMatchesItsBuiltinProfile) {
-  const nlohmann::json catalog = ShippedCatalog();
-  int references = 0;
-  for (const auto& entry : catalog.at("profiles")) {
-    if (!entry.contains("host_abi_reference")) continue;
-    ++references;
-    SCOPED_TRACE(entry.at("version_name").get<std::string>());
-    ExpectReferenceMatchesBuiltin(entry);
-  }
-  EXPECT_GT(references, 0);
 }
 
 std::string ActivationManifestFixture(const std::string& payload_id) {
