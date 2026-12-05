@@ -9,7 +9,6 @@ namespace mocktail::update {
 
 struct UpdateConfig {
   bool automatic = true;
-  bool launch_after_update = false;
   std::string source = "apk-pure";
   // auto, notify or off.
   std::string nightcap = "auto";

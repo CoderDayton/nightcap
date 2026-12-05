@@ -3,6 +3,7 @@
 #include <fcntl.h>
 #include <sys/file.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #include <algorithm>
@@ -234,9 +235,15 @@ Candidate FindStagedCandidate(const UpdatePaths& paths,
   return result;
 }
 
-std::filesystem::path RejectionMarker(
-    const UpdatePaths& paths, const Candidate& candidate,
-    CanaryGraphicsBackend graphics_backend) {
+// update.json "retry_after" holds every build a background run leaves alone
+// for a while, as {"at": epoch seconds, "reason": text}:
+// "download:<version code>" after a failed download, and
+// "rejected:<payload>-<runtime>-<fingerprint>-<backend>" after failed
+// probation.
+constexpr std::chrono::hours kRetryAfter(6);
+
+std::string RejectionKey(const UpdatePaths& paths, const Candidate& candidate,
+                         CanaryGraphicsBackend graphics_backend) {
   if (!candidate.staged || paths.runtime_binary.empty()) return {};
   const compat::BuildIdResult runtime =
       compat::ReadElfBuildId(paths.runtime_binary.string());
@@ -257,58 +264,65 @@ std::filesystem::path RejectionMarker(
   // The catalog carries the derivation references, so its hash covers them.
   const std::string fingerprint =
       HashRegularFile(paths.compatibility_manifest) + active;
-  return paths.data_root / "rejections" /
-         (candidate.staged.payload_id + "-" + runtime.build_id + "-" +
-          HashText(fingerprint, 16) + "-" +
-          std::string(CanaryGraphicsBackendName(graphics_backend)) + ".txt");
+  return "rejected:" + candidate.staged.payload_id + "-" + runtime.build_id +
+         "-" + HashText(fingerprint, 16) + "-" +
+         std::string(CanaryGraphicsBackendName(graphics_backend));
 }
 
-// How long a background run leaves a build alone after it failed probation or
-// could not be downloaded.
-constexpr std::chrono::hours kRetryAfter(6);
-
-bool RejectedForRuntime(const UpdatePaths& paths, const Candidate& candidate,
-                        CanaryGraphicsBackend graphics_backend) {
-  const std::filesystem::path marker =
-      RejectionMarker(paths, candidate, graphics_backend);
-  if (marker.empty()) return false;
-  std::error_code filesystem_error;
-  const auto status = std::filesystem::symlink_status(marker, filesystem_error);
-  if (filesystem_error || !std::filesystem::is_regular_file(status) ||
-      std::filesystem::is_symlink(status))
-    return false;
-  const auto modified =
-      std::filesystem::last_write_time(marker, filesystem_error);
-  return !filesystem_error &&
-         std::filesystem::file_time_type::clock::now() - modified <
-             kRetryAfter;
+void RecordRetry(nlohmann::json* retry, const std::string& key,
+                 std::int64_t now, std::string_view reason) {
+  (*retry)[key] = {{"at", now}, {"reason", std::string(reason.substr(0, 512))}};
 }
 
-void RecordRejection(const UpdatePaths& paths, const Candidate& candidate,
-                     CanaryGraphicsBackend graphics_backend,
-                     std::string_view reason) {
-  const std::filesystem::path marker =
-      RejectionMarker(paths, candidate, graphics_backend);
-  if (marker.empty()) return;
-  std::error_code filesystem_error;
-  std::filesystem::create_directories(marker.parent_path(), filesystem_error);
-  if (filesystem_error) return;
-  const int descriptor =
-      open(marker.c_str(),
-           O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC | O_NOFOLLOW, 0600);
-  if (descriptor < 0) return;
-  std::string contents(reason.substr(0, 4096));
-  contents.push_back('\n');
-  std::size_t offset = 0;
-  while (offset < contents.size()) {
-    const ssize_t bytes =
-        write(descriptor, contents.data() + offset, contents.size() - offset);
-    if (bytes < 0 && errno == EINTR) continue;
-    if (bytes <= 0) break;
-    offset += static_cast<std::size_t>(bytes);
+// The store with expired entries dropped. Stable 0.6.0 shares this data and
+// still writes its "download_failed" map and rejections/*.txt markers, so
+// they are read in on every run and left in place.
+nlohmann::json& RetryStore(nlohmann::json* state,
+                           const std::filesystem::path& data_root,
+                           std::int64_t now) {
+  if (!state->contains("retry_after") || !(*state)["retry_after"].is_object())
+    (*state)["retry_after"] = nlohmann::json::object();
+  nlohmann::json& retry = (*state)["retry_after"];
+  // An older time from the other build must not shorten a backoff.
+  const auto import = [&](const std::string& key, std::int64_t at,
+                          std::string_view reason) {
+    const nlohmann::json& existing = retry[key];
+    if (existing.is_object() && existing.contains("at") &&
+        existing["at"].is_number_integer() &&
+        existing["at"].get<std::int64_t>() >= at)
+      return;
+    RecordRetry(&retry, key, at, reason);
+  };
+  if (state->contains("download_failed") &&
+      (*state)["download_failed"].is_object()) {
+    for (const auto& entry : (*state)["download_failed"].items()) {
+      if (entry.value().is_number_integer())
+        import("download:" + entry.key(), entry.value().get<std::int64_t>(),
+               "");
+    }
   }
-  (void)fsync(descriptor);
-  close(descriptor);
+  std::error_code error;
+  for (std::filesystem::directory_iterator it(data_root / "rejections", error),
+       end;
+       !error && it != end; it.increment(error)) {
+    struct stat status {};
+    if (it->path().extension() != ".txt" ||
+        lstat(it->path().c_str(), &status) != 0 || !S_ISREG(status.st_mode))
+      continue;
+    std::string reason;
+    std::ifstream input(it->path());
+    std::getline(input, reason);
+    import("rejected:" + it->path().stem().string(), status.st_mtime, reason);
+  }
+  const std::int64_t retry_after =
+      std::chrono::duration_cast<std::chrono::seconds>(kRetryAfter).count();
+  for (auto it = retry.begin(); it != retry.end();) {
+    const bool live = it->is_object() && it->contains("at") &&
+                      (*it)["at"].is_number_integer() &&
+                      now - (*it)["at"].get<std::int64_t>() < retry_after;
+    it = live ? std::next(it) : retry.erase(it);
+  }
+  return retry;
 }
 
 ProviderChain BuildProviderChain(const UpdatePaths& paths) {
@@ -1187,21 +1201,7 @@ UpdateResult RunUpdate(const UpdatePaths& paths, const UpdateRequest& request,
   // for a while after its download failed, so a blocked provider costs one
   // request per kRetryAfter instead of one per launch.
   const std::int64_t now = std::time(nullptr);
-  const std::int64_t retry_after =
-      std::chrono::duration_cast<std::chrono::seconds>(kRetryAfter).count();
-  if (!state.contains("download_failed") ||
-      !state["download_failed"].is_object()) {
-    state["download_failed"] = nlohmann::json::object();
-  }
-  nlohmann::json& download_failed = state["download_failed"];
-  for (auto it = download_failed.begin(); it != download_failed.end();) {
-    if (!it->is_number_integer() ||
-        now - it->get<std::int64_t>() >= retry_after) {
-      it = download_failed.erase(it);
-    } else {
-      ++it;
-    }
-  }
+  nlohmann::json& retry = RetryStore(&state, paths.data_root, now);
   const bool back_off =
       (request.startup_preflight || request.download_only) && current;
   std::size_t attempt = 0;
@@ -1231,8 +1231,8 @@ UpdateResult RunUpdate(const UpdatePaths& paths, const UpdateRequest& request,
       candidate =
           FindStagedCandidate(paths, plan.identity, plan.exact_supported);
       const std::string download_key =
-          std::to_string(plan.identity.version_code);
-      if (!candidate && back_off && download_failed.contains(download_key)) {
+          "download:" + std::to_string(plan.identity.version_code);
+      if (!candidate && back_off && retry.contains(download_key)) {
         block(description + " was not downloaded again: it failed less than " +
               std::to_string(kRetryAfter.count()) + " hours ago");
         continue;
@@ -1244,9 +1244,9 @@ UpdateResult RunUpdate(const UpdatePaths& paths, const UpdateRequest& request,
             workspace / ("candidate-" + std::to_string(attempt)),
             request.progress_fd);
         if (candidate) {
-          download_failed.erase(download_key);
+          retry.erase(download_key);
         } else {
-          download_failed[download_key] = now;
+          RecordRetry(&retry, download_key, now, candidate.error);
         }
       }
     }
@@ -1269,9 +1269,11 @@ UpdateResult RunUpdate(const UpdatePaths& paths, const UpdateRequest& request,
           {"version_name", candidate.staged.version_name},
           {"version_code", candidate.staged.version_code}};
     }
+    const std::string rejection_key =
+        RejectionKey(paths, candidate, request.canary_graphics_backend);
     const bool rejected =
         (request.startup_preflight || request.download_only) && current &&
-        RejectedForRuntime(paths, candidate, request.canary_graphics_backend);
+        !rejection_key.empty() && retry.contains(rejection_key);
     if (request.download_only && !rejected) {
       result.payload_id = current.payload_id;
       result.message = "Roblox " + candidate.staged.version_name +
@@ -1370,8 +1372,12 @@ UpdateResult RunUpdate(const UpdatePaths& paths, const UpdateRequest& request,
       return finish();
     }
     if (candidate_rejected) {
-      RecordRejection(paths, candidate, request.canary_graphics_backend,
-                      candidate_error);
+      if (!rejection_key.empty()) {
+        RecordRetry(&retry, rejection_key, now, candidate_error);
+        // On disk now, as the marker file was: a crash before the end of the
+        // run must not run the same failing canary again.
+        (void)WriteStateFile(paths.data_root / "update.json", state);
+      }
       note_rejected(candidate);
     }
     block(description + " was rejected: " + candidate_error);

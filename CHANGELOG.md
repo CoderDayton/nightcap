@@ -12,6 +12,11 @@ Release notes on GitHub are taken from the matching section here.
   every launch. ARM64 stays on 2.748.1527.
 - Roblox 2.736, 2.742 and 2.746 are no longer supported.
 
+### Removed
+
+- `scripts/auto_update_roblox.sh`. `make update-auto` and the smoke tests use `mocktail_updater update`.
+  The `updates.launch_after_update` setting it read is ignored, with a warning.
+
 ### Fixed
 
 - When no Roblox version can be installed, the error and session log name why each version was turned down,

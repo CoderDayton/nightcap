@@ -101,7 +101,10 @@ PrepareActiveAssetLink() {
 case "${TIER}" in
   C|GAME|INPUT|RESIZE|NETWORK)
     if [[ "${MOCKTAIL_SKIP_UPDATE_CHECK:-0}" != 1 ]]; then
-      "${ROOT}/scripts/auto_update_roblox.sh" --skip-build --no-launch
+      # An installed mocktail keeps the updater in its runtime directory.
+      updater="$(dirname -- "${BIN}")/mocktail_updater"
+      [[ -x "${updater}" ]] || updater="${ROOT}/build/mocktail_updater"
+      "${updater}" update
       export MOCKTAIL_SKIP_UPDATE_CHECK=1
     fi
     PrepareActiveAssetLink

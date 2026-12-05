@@ -1841,6 +1841,12 @@ add_test(
 )
 
 add_test(
+  NAME MirrorArchivesTest.AddsOnlyVerifiedMirrorBuilds
+  COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/mirror_archives_test.sh
+          ${CMAKE_SOURCE_DIR}/scripts/add_mirror_archives.sh
+)
+
+add_test(
   NAME SharedDataSchemaTest.ReleasedBuildCanReadNightlyData
   COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/shared_data_schema_test.sh
           ${CMAKE_SOURCE_DIR}
