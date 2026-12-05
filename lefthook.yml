@@ -15,7 +15,7 @@ pre-commit:
       glob: "{config,packaging}/**/*.json"
       run: for f in {staged_files}; do jq empty "$f" || exit 1; done
     desktop-entry:
-      glob: "*.desktop"
+      glob: "**/*.desktop"
       run: desktop-file-validate {staged_files}
     changelog-width:
       glob: "CHANGELOG.md"

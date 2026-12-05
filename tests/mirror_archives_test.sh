@@ -107,5 +107,6 @@ ExpectRejected "${TRUSTED_OLD} ${UNTRUSTED}" "an untrusted signer" \
   "signed by untrusted ${UNTRUSTED}"
 ExpectRejected "${TRUSTED_NEW}" "a missing catalog certificate" \
   "is not signed by ${TRUSTED_OLD}"
+ExpectRejected "" "no signer" "has no valid signature"
 
 echo "mirror archive checks passed"

@@ -274,41 +274,45 @@ void RecordRetry(nlohmann::json* retry, const std::string& key,
   (*retry)[key] = {{"at", now}, {"reason", std::string(reason.substr(0, 512))}};
 }
 
-// The store with expired entries dropped. Brings in the previous release's
-// "download_failed" map and rejections/*.txt markers.
+// The store with expired entries dropped. Stable 0.6.0 shares this data and
+// still writes its "download_failed" map and rejections/*.txt markers, so
+// they are read in on every run and left in place.
 nlohmann::json& RetryStore(nlohmann::json* state,
                            const std::filesystem::path& data_root,
                            std::int64_t now) {
   if (!state->contains("retry_after") || !(*state)["retry_after"].is_object())
     (*state)["retry_after"] = nlohmann::json::object();
   nlohmann::json& retry = (*state)["retry_after"];
-  if (state->contains("download_failed")) {
-    const nlohmann::json& failed = (*state)["download_failed"];
-    if (failed.is_object()) {
-      for (const auto& entry : failed.items()) {
-        if (entry.value().is_number_integer())
-          RecordRetry(&retry, "download:" + entry.key(),
-                      entry.value().get<std::int64_t>(), "");
-      }
+  // An older time from the other build must not shorten a backoff.
+  const auto import = [&](const std::string& key, std::int64_t at,
+                          std::string_view reason) {
+    const nlohmann::json& existing = retry[key];
+    if (existing.is_object() && existing.contains("at") &&
+        existing["at"].is_number_integer() &&
+        existing["at"].get<std::int64_t>() >= at)
+      return;
+    RecordRetry(&retry, key, at, reason);
+  };
+  if (state->contains("download_failed") &&
+      (*state)["download_failed"].is_object()) {
+    for (const auto& entry : (*state)["download_failed"].items()) {
+      if (entry.value().is_number_integer())
+        import("download:" + entry.key(), entry.value().get<std::int64_t>(),
+               "");
     }
-    state->erase("download_failed");
   }
-  const std::filesystem::path markers = data_root / "rejections";
   std::error_code error;
-  if (std::filesystem::is_directory(markers, error)) {
-    for (std::filesystem::directory_iterator it(markers, error), end;
-         !error && it != end; it.increment(error)) {
-      struct stat status {};
-      if (it->path().extension() != ".txt" ||
-          lstat(it->path().c_str(), &status) != 0 || !S_ISREG(status.st_mode))
-        continue;
-      std::string reason;
-      std::ifstream input(it->path());
-      std::getline(input, reason);
-      RecordRetry(&retry, "rejected:" + it->path().stem().string(),
-                  status.st_mtime, reason);
-    }
-    std::filesystem::remove_all(markers, error);
+  for (std::filesystem::directory_iterator it(data_root / "rejections", error),
+       end;
+       !error && it != end; it.increment(error)) {
+    struct stat status {};
+    if (it->path().extension() != ".txt" ||
+        lstat(it->path().c_str(), &status) != 0 || !S_ISREG(status.st_mode))
+      continue;
+    std::string reason;
+    std::ifstream input(it->path());
+    std::getline(input, reason);
+    import("rejected:" + it->path().stem().string(), status.st_mtime, reason);
   }
   const std::int64_t retry_after =
       std::chrono::duration_cast<std::chrono::seconds>(kRetryAfter).count();

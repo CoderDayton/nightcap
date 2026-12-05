@@ -1336,33 +1336,39 @@ TEST_F(UpdateCoordinatorDownloadTest, StartupBacksOffAPinThatCannotBeDownloaded)
             (std::vector<std::uint64_t>{300, 300, 300}));
 }
 
-// The previous release kept download failures in update.json and probation
-// failures as rejections/*.txt. Both move into the one store, expired ones
-// dropped.
-TEST_F(UpdateCoordinatorDownloadTest, OlderBackoffsMoveIntoTheRetryStore) {
+// Stable 0.6.0 shares this data and still keeps download failures in
+// update.json and probation failures as rejections/*.txt. Both are read into
+// the one store, expired ones dropped, and left in place for stable.
+TEST_F(UpdateCoordinatorDownloadTest, ReadsTheStableBuildsBackoffsAndKeepsThem) {
   const std::int64_t now = std::time(nullptr);
   auto state = ReadStateFile(paths.data_root / "update.json");
   if (!state.is_object()) state = nlohmann::json::object();
-  state["download_failed"] = {{"300", now - 60}, {"301", now - 7 * 3600}};
+  state["download_failed"] = {{"300", now - 3000},
+                              {"301", now - 60},
+                              {"302", now - 7 * 3600}};
+  // Recorded later by this build; stable's older time must not shorten it.
+  state["retry_after"]["download:300"] = {{"at", now - 10}, {"reason", "x"}};
   ASSERT_TRUE(WriteStateFile(paths.data_root / "update.json", state));
   const std::string marker = "200-" + std::string(40, 'b') + "-runtime-hash";
-  Write(paths.data_root / "rejections" / (marker + "-direct-vulkan.txt"),
-        "graphics canary exited with status 1\n");
+  const auto marker_file =
+      paths.data_root / "rejections" / (marker + "-direct-vulkan.txt");
+  Write(marker_file, "graphics canary exited with status 1\n");
 
   UpdateRequest startup;
   startup.startup_preflight = true;
   ASSERT_TRUE(RunUpdate(paths, startup, &provider));
 
   state = ReadStateFile(paths.data_root / "update.json");
-  EXPECT_FALSE(state.contains("download_failed")) << state.dump();
   EXPECT_EQ(RetryKeys(paths.data_root, "download:"),
-            (std::vector<std::string>{"download:300"}));
+            (std::vector<std::string>{"download:300", "download:301"}));
+  EXPECT_EQ(state["retry_after"]["download:300"]["at"], now - 10);
   const auto rejected = RetryKeys(paths.data_root, "rejected:");
   ASSERT_EQ(rejected.size(), 1U);
   EXPECT_EQ(rejected[0], "rejected:" + marker + "-direct-vulkan");
   EXPECT_EQ(state["retry_after"][rejected[0]]["reason"],
             "graphics canary exited with status 1");
-  EXPECT_FALSE(std::filesystem::exists(paths.data_root / "rejections"));
+  EXPECT_EQ(state["download_failed"]["301"], now - 60) << state.dump();
+  EXPECT_TRUE(std::filesystem::is_regular_file(marker_file));
 }
 
 // Startup never learns the latest version; old payloads still go.

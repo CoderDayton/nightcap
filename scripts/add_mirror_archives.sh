@@ -31,7 +31,7 @@ SignerDigests() {
 CheckSigners() {
   local -r apk="$1" certificate="$2"
   local digests
-  digests="$(SignerDigests "${apk}")"
+  digests="$(SignerDigests "${apk}")" || digests=""
   [[ -n "${digests}" ]] || Fail "${apk##*/} has no valid signature"
   local digest
   while read -r digest; do
@@ -52,10 +52,12 @@ Archive() {
 }
 
 mkdir -p "${WORK}"
-mapfile -t pending < <(jq -r '.profiles[] | select(has("archives") | not)
+listed="$(jq -r '.profiles[] | select(has("archives") | not)
   | [.version_code, (.abi // "x86_64"), (.elf_build_id | ascii_downcase),
      .signing_certificates_sha256[0]] | map(tostring) | join(" ")' \
-  "${CATALOG}")
+  "${CATALOG}")" || Fail "cannot read ${CATALOG}"
+pending=()
+[[ -z "${listed}" ]] || mapfile -t pending <<<"${listed}"
 
 updated="$(cat "${CATALOG}")"
 for line in "${pending[@]}"; do
@@ -81,7 +83,7 @@ for line in "${pending[@]}"; do
     >"${directory}/libroblox.so" ||
     Fail "${code} ${abi}: ${split} has no lib/${abi}/libroblox.so"
   found="$(readelf -n "${directory}/libroblox.so" |
-    sed -n 's/.*Build ID: \([0-9a-f]*\).*/\1/p' | head -1)"
+    sed -n 's/.*Build ID: \([0-9a-f]*\).*/\1/p' | head -1)" || found=""
   [[ "${found}" == "${build_id}" ]] ||
     Fail "${code} ${abi}: libroblox.so is ${found:-unnamed}, not ${build_id}"
   archives="$(jq -s . \
