@@ -66,9 +66,15 @@ int main(int argc, char** argv) {
   const char* argument_capture =
       Environment("MOCKTAIL_TEST_UPDATE_ARGUMENT_CAPTURE");
   if (argument_capture[0] != '\0') {
-    std::ofstream output(argument_capture);
+    // Stop() can kill a repeated run mid-write; truncating in place would then
+    // leave the capture empty.
+    const std::string partial = std::string(argument_capture) + ".partial";
+    std::ofstream output(partial);
     output << argv[2] << '\n';
-    if (!output) return 67;
+    output.close();
+    if (!output || std::rename(partial.c_str(), argument_capture) != 0) {
+      return 67;
+    }
   }
   const char* parent_capture = Environment("MOCKTAIL_TEST_UPDATE_PARENT_CAPTURE");
   if (parent_capture[0] != '\0') {
