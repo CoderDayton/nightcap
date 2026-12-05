@@ -20,9 +20,8 @@ class PinnedApkProviderTest : public testing::Test {
     root = created;
     original = root / "original.apk";
     std::ofstream(original) << "APK fixture bytes";
-    manifest = root / "sources.json";
-    entry = {{"package", "com.roblox.client"},
-             {"version_name", version.version_name},
+    manifest = root / "roblox_compatibility.json";
+    entry = {{"version_name", version.version_name},
              {"version_code", version.version_code},
              {"abi", compat::kGuestAbi},
              {"elf_build_id", std::string(40, 'a')},
@@ -41,7 +40,7 @@ class PinnedApkProviderTest : public testing::Test {
 
   void Save() {
     std::ofstream(manifest)
-        << nlohmann::json{{"schema_version", 1}, {"sources", {entry}}};
+        << nlohmann::json{{"schema_version", 1}, {"profiles", {entry}}};
   }
 
   PinnedApkProvider Provider() {
@@ -131,9 +130,30 @@ TEST_F(PinnedApkProviderTest, RejectsMalformedOrUnsafeArchivesBeforeDownloading)
   EXPECT_EQ(downloads, 0);
 }
 
+// A listed build the mirror does not carry yet: the next provider gets it.
+TEST_F(PinnedApkProviderTest, ABuildWithoutArchivesHasNoPinnedSource) {
+  entry.erase("archives");
+  Save();
+  const auto source = LoadPinnedApkSource(manifest, version, compat::kGuestAbi);
+  EXPECT_FALSE(source);
+  EXPECT_NE(source.error.find("no pinned APK source"), std::string::npos)
+      << source.error;
+  EXPECT_FALSE(Provider().DownloadExact(version, root / "cache", -1));
+  EXPECT_EQ(downloads, 0);
+}
+
+// The catalog also carries derivation references; it outgrows small reads.
+TEST_F(PinnedApkProviderTest, ReadsACatalogPastSixtyFourKibibytes) {
+  entry["reason"] = std::string(96 * 1024, 'x');
+  Save();
+  ASSERT_GT(std::filesystem::file_size(manifest), 64U * 1024U);
+  const auto source = LoadPinnedApkSource(manifest, version, compat::kGuestAbi);
+  EXPECT_TRUE(source) << source.error;
+}
+
 TEST_F(PinnedApkProviderTest, RejectsDuplicateIdentities) {
   std::ofstream(manifest)
-      << nlohmann::json{{"schema_version", 1}, {"sources", {entry, entry}}};
+      << nlohmann::json{{"schema_version", 1}, {"profiles", {entry, entry}}};
   EXPECT_FALSE(Provider().DownloadExact(version, root / "cache", -1));
   EXPECT_EQ(downloads, 0);
 }

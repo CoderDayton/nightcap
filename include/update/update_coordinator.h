@@ -21,9 +21,6 @@ struct UpdatePaths {
   std::filesystem::path state_root;
   std::filesystem::path compatibility_manifest;
   std::filesystem::path signing_trust_manifest;
-  std::filesystem::path download_sources_manifest;
-  // One HostAbi sidecar, or a directory holding one per supported build.
-  std::filesystem::path host_abi_reference_profile;
   std::filesystem::path runtime_binary;
   // Optional packaging wrapper; runtime_binary identifies the actual ELF.
   std::filesystem::path runtime_launcher;
@@ -45,8 +42,11 @@ struct UpdateRequest {
 
 struct UpdateResult {
   bool changed = false;
-  // A newer Roblox is published; Roblox's servers reject the active client.
+  // The active payload is older than the supported pin or a published release.
   bool stale = false;
+  // A newer Roblox has been seen published, so joins can be refused. Being
+  // behind the pin alone does not count.
+  bool outdated = false;
   std::string payload_id;
   std::string message;
   std::vector<std::string> warnings;
@@ -65,14 +65,14 @@ struct UpdateCandidatePlan {
   std::string origin;
 };
 
-// Newest supported profile whose own bytes an available sidecar describes,
-// with `sidecar` set to that file. `location` is one sidecar or a directory
-// of them. A library picked any other way cannot pass the derivation's own
-// reference check.
-std::optional<SupportedPayloadProfile> ResolveReferenceProfile(
-    const std::filesystem::path& location,
+// The catalog reference of the newest supported build. A library picked any
+// other way cannot pass the derivation's own reference check. With
+// `payloads`, one already staged there wins over a newer one that would have
+// to be downloaded.
+std::optional<CatalogReference> ResolveReferenceProfile(
+    const std::vector<CatalogReference>& references,
     const std::vector<SupportedPayloadProfile>& profiles,
-    std::filesystem::path* sidecar);
+    const std::filesystem::path& payloads = {});
 
 // `latest` is null when the provider could not be consulted. `current` is the
 // runnable payload (empty when there is none) and `installed` is whatever the

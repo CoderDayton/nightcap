@@ -72,17 +72,17 @@ TEST(HostAbiProfileTest, CurrentPayloadHasDerivedBringupBoundaries) {
             HostAllocatorStrategy::kNativeMimalloc);
 }
 
-TEST(HostAbiProfileTest, Payload20836HasDerivedBringupBoundaries) {
+TEST(HostAbiProfileTest, Payload23328HasDerivedBringupBoundaries) {
   const HostAbiProfile* profile =
-      FindHostAbiProfile("1f8b6cc6597d6ae49104d32f0a30c79d029f400d");
+      FindHostAbiProfile("4b14fd9636e1f009a892a8040c1364394e7ac7e4");
 
   ASSERT_NE(profile, nullptr);
   ASSERT_EQ(profile->bridge_entry_count, 6U);
-  EXPECT_EQ(profile->bridge_entries[0].rva, 0x1a90acaU);
+  EXPECT_EQ(profile->bridge_entries[0].rva, 0x199feceU);
   EXPECT_EQ(profile->bridge_entries[4].kind, HostBridgeKind::kAlignedAllocate);
-  EXPECT_EQ(profile->bridge_entries[5].rva, 0x1a9432bU);
-  EXPECT_EQ(profile->init_array_offset, 0x6e60720U);
-  EXPECT_EQ(profile->init_array_count, 2500U);
+  EXPECT_EQ(profile->bridge_entries[5].rva, 0x19a4f3fU);
+  EXPECT_EQ(profile->init_array_offset, 0x6b35dd8U);
+  EXPECT_EQ(profile->init_array_count, 2358U);
 
   // Wiring constructors 2 and 4 run only under the native replay.
   EXPECT_TRUE(profile->HasValidConstructorRanges());
@@ -90,15 +90,15 @@ TEST(HostAbiProfileTest, Payload20836HasDerivedBringupBoundaries) {
   EXPECT_TRUE(profile->AllowsConstructor(3U));
   EXPECT_FALSE(profile->AllowsConstructor(4U));
   EXPECT_TRUE(profile->AllowsConstructor(5U));
-  EXPECT_TRUE(profile->AllowsConstructor(2499U));
-  EXPECT_FALSE(profile->AllowsConstructor(2500U));
+  EXPECT_TRUE(profile->AllowsConstructor(2357U));
+  EXPECT_FALSE(profile->AllowsConstructor(2358U));
 
   EXPECT_TRUE(profile->HasValidNativeMimallocConstructorRanges());
   EXPECT_EQ(profile->NativeMimallocConstructorRangeBegin(), 2U);
-  EXPECT_EQ(profile->NativeMimallocConstructorRangeEndExclusive(), 2500U);
+  EXPECT_EQ(profile->NativeMimallocConstructorRangeEndExclusive(), 2358U);
   EXPECT_FALSE(profile->AllowsNativeMimallocConstructor(1U));
 
-  // The process-load constructor follows 2.746's added constructor at 5.
+  // The process-load constructor follows the allocator-tracking one at 5.
   EXPECT_TRUE(
       profile->ShouldInitializeNativeMimallocThreadAfterConstructor(6U));
   EXPECT_FALSE(
@@ -106,11 +106,11 @@ TEST(HostAbiProfileTest, Payload20836HasDerivedBringupBoundaries) {
   EXPECT_TRUE(profile->HasVerifiedConstructorPolicy(3U));
 
   EXPECT_TRUE(profile->HasValidNativePreJniBootstrap());
-  EXPECT_EQ(profile->native_pre_jni_bootstrap.registry_initializer, 0x1e89f68U);
-  EXPECT_EQ(profile->native_pre_jni_bootstrap.registry_slot, 0x75997f8U);
+  EXPECT_EQ(profile->native_pre_jni_bootstrap.registry_initializer, 0x1e7cbdfU);
+  EXPECT_EQ(profile->native_pre_jni_bootstrap.registry_slot, 0x72800e0U);
   EXPECT_TRUE(profile->native_allocator.IsValid());
-  EXPECT_EQ(profile->native_allocator.allocate, 0x1a9082aU);
-  EXPECT_EQ(profile->native_allocator.deallocate, 0x1a9432bU);
+  EXPECT_EQ(profile->native_allocator.allocate, 0x199faeaU);
+  EXPECT_EQ(profile->native_allocator.deallocate, 0x19a4f3fU);
   EXPECT_FALSE(profile->host_allocator_bridges_supported);
   EXPECT_EQ(profile->default_allocator_strategy,
             HostAllocatorStrategy::kNativeMimalloc);
@@ -219,27 +219,6 @@ TEST(HostAbiProfileTest, ConstructorPolicyRejectsOtherShapes) {
   shortest.init_array_count = 6;
   shortest.native_mimalloc_constructor_run_ranges[0] = {2, 6};
   EXPECT_TRUE(shortest.HasVerifiedConstructorPolicy(5));
-}
-
-TEST(HostAbiProfileTest, Arm64UpdateInitializesThreadAtRelocatedProcessLoad) {
-  const auto* profile =
-      FindHostAbiProfile("25aa7fd31008a744c3c99f717e7d16d81d371d12");
-  ASSERT_NE(profile, nullptr);
-  EXPECT_EQ(profile->ResolveAllocatorStrategy(false, false),
-            HostAllocatorStrategy::kNativeMimalloc);
-  EXPECT_FALSE(profile->host_allocator_bridges_supported);
-  ASSERT_TRUE(profile->HasValidNativeMimallocConstructorRanges());
-  EXPECT_FALSE(profile->AllowsNativeMimallocConstructor(0));
-  EXPECT_FALSE(profile->AllowsNativeMimallocConstructor(1));
-  for (std::size_t index = 2; index < profile->init_array_count; ++index) {
-    EXPECT_TRUE(profile->AllowsNativeMimallocConstructor(index)) << index;
-    EXPECT_EQ(
-        profile->ShouldInitializeNativeMimallocThreadAfterConstructor(index),
-        index == 7) << index;
-  }
-  EXPECT_FALSE(
-      profile->AllowsNativeMimallocConstructor(profile->init_array_count));
-  EXPECT_TRUE(profile->HasValidNativePreJniBootstrap());
 }
 
 TEST(HostAbiProfileTest, Arm64Roblox2748InitializesThreadAfterAddedConstructor) {
@@ -1056,6 +1035,79 @@ TEST_F(ExternalHostAbiProfileLoaderTest, RejectsWritableCanaryAttestation) {
 
   EXPECT_FALSE(result);
   EXPECT_NE(result.error.find("owner-writable"), std::string::npos);
+}
+
+nlohmann::json ShippedCatalog() {
+  std::ifstream input(std::filesystem::path(MOCKTAIL_TEST_SOURCE_DIR) /
+                      "config/roblox_compatibility.json");
+  return nlohmann::json::parse(input);
+}
+
+// The built-in profiles are the catalog's: a build listed there with a profile
+// is built in, with the values written there.
+TEST(HostAbiProfileCatalogTest, ACatalogProfileBecomesBuiltIn) {
+  nlohmann::json catalog = ShippedCatalog();
+  nlohmann::json added;
+  for (const auto& entry : catalog["profiles"]) {
+    if (entry["elf_build_id"] == "00ce2627eafafafe6257fdf5a544879fa2da7424")
+      added = entry;
+  }
+  ASSERT_TRUE(added.contains("host_abi_profile"));
+  const std::string build_id(40, 'e');
+  added["elf_build_id"] = build_id;
+  added["host_abi_profile"]["elf_build_id"] = build_id;
+  added["host_abi_profile"]["init_array_offset"] = "0x123450";
+  catalog["profiles"].push_back(added);
+
+  const HostAbiProfileCatalog parsed =
+      HostAbiProfileCatalog::Parse(catalog.dump());
+  EXPECT_TRUE(parsed.errors().empty()) << parsed.errors().front();
+  const HostAbiProfile* profile = parsed.Find(build_id);
+  ASSERT_NE(profile, nullptr);
+  EXPECT_EQ(profile->elf_build_id, build_id);
+  EXPECT_EQ(profile->init_array_offset, 0x123450U);
+  EXPECT_EQ(profile->bridge_entries[0].label, "small-allocate");
+  EXPECT_FALSE(profile->host_allocator_bridges_supported);
+  EXPECT_EQ(parsed.Find(std::string(40, 'f')), nullptr);
+
+  // ARM64 2.748 has no allocator object or empty string slot.
+  const HostAbiProfile* arm =
+      parsed.Find("c9b85f90f6882869f1f855110f89d3bcc33d6a48");
+  ASSERT_NE(arm, nullptr);
+  EXPECT_EQ(arm->data_seeds.allocator_object_slot, 0U);
+  EXPECT_EQ(arm->data_seeds.empty_string_slot, 0U);
+  EXPECT_EQ(arm->native_mimalloc_thread_initializer_after_constructor, 8U);
+}
+
+TEST(HostAbiProfileCatalogTest, AnInvalidProfileIsNamedAndLeftOut) {
+  nlohmann::json catalog = ShippedCatalog();
+  for (auto& entry : catalog["profiles"]) {
+    if (entry["elf_build_id"] == "4b14fd9636e1f009a892a8040c1364394e7ac7e4")
+      entry["host_abi_profile"]["data_seeds"].erase("jni_singleton_slot");
+  }
+  const HostAbiProfileCatalog parsed =
+      HostAbiProfileCatalog::Parse(catalog.dump());
+  ASSERT_EQ(parsed.errors().size(), 1U);
+  EXPECT_NE(parsed.errors().front().find("4b14fd96"), std::string::npos)
+      << parsed.errors().front();
+  EXPECT_EQ(parsed.Find("4b14fd9636e1f009a892a8040c1364394e7ac7e4"), nullptr);
+  EXPECT_NE(parsed.Find("00ce2627eafafafe6257fdf5a544879fa2da7424"), nullptr);
+}
+
+// What the binary serves is the catalog it was built with.
+TEST(HostAbiProfileCatalogTest, EveryShippedProfileIsBuiltIn) {
+  int profiles = 0;
+  const nlohmann::json catalog = ShippedCatalog();
+  for (const auto& entry : catalog["profiles"]) {
+    if (!entry.contains("host_abi_profile")) continue;
+    ++profiles;
+    const std::string build_id = entry["elf_build_id"].get<std::string>();
+    const HostAbiProfile* builtin = FindHostAbiProfile(build_id);
+    ASSERT_NE(builtin, nullptr) << build_id;
+    EXPECT_EQ(builtin->init_array_count,
+              entry["host_abi_profile"]["init_array_count"].get<size_t>());
+  }
+  EXPECT_EQ(profiles, 3);
 }
 
 }  // namespace

@@ -1384,6 +1384,7 @@ target_link_libraries(host_abi_profile_test PRIVATE
 target_compile_definitions(host_abi_profile_test PRIVATE
   MOCKTAIL_HOST_ABI_FIXTURE_PATH="$<TARGET_FILE:host_abi_profile_fixture>"
   MOCKTAIL_HOST_ABI_RETIRED_FIXTURE_PATH="$<TARGET_FILE:host_abi_retired_fixture>"
+  MOCKTAIL_TEST_SOURCE_DIR="${PROJECT_SOURCE_DIR}"
 )
 add_dependencies(host_abi_profile_test host_abi_profile_fixture
   host_abi_retired_fixture
@@ -1833,10 +1834,10 @@ add_test(
 )
 
 add_test(
-  NAME RobloxSigningTrustTest.ActivePayloadIsPinned
+  NAME RobloxSigningTrustTest.EveryBuildIsSignedByATrustedCertificate
   COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/roblox_signing_trust_test.sh
           ${CMAKE_SOURCE_DIR}/config/roblox_signing_certificates.json
-          ${CMAKE_SOURCE_DIR}/config/roblox_payload.json
+          ${CMAKE_SOURCE_DIR}/config/roblox_compatibility.json
 )
 
 add_test(

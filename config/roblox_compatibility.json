@@ -2,86 +2,136 @@
   "schema_version": 1,
   "profiles": [
     {
-      "version_name": "2.736.1408",
-      "version_code": 2998,
-      "abi": "arm64-v8a",
-      "elf_build_id": "ed2b035768b1513561d0e6ea7f9bbec35b0e60e5",
-      "status": "supported",
-      "default_allowed": true,
-      "allow_legacy_binary_patches": false,
-      "allow_host_abi_bridges": true,
-      "allow_host_constructor_replay": true,
-      "reason": "AArch64 arm64-v8a payload of the same 2.736.1408 release as the verified x86-64 profile; allocator, constructor replay, and pre-JNI bootstrap RVAs were derived by cross-architecture semantic matching."
-    },
-    {
-      "version_name": "2.742.1059",
-      "version_code": 3222,
+      "version_name": "2.749.1425",
+      "version_code": 23328,
       "abi": "x86_64",
-      "elf_build_id": "a67a91ef96c700c0730acd36a250c2f93cfafbc1",
+      "elf_build_id": "4b14fd9636e1f009a892a8040c1364394e7ac7e4",
+      "signing_certificates_sha256": [
+        "44932ea35a17a267372d71b54d1a0cb3da0dca5113e94406ae2fe18090ba1477"
+      ],
       "status": "supported",
       "default_allowed": true,
       "allow_legacy_binary_patches": false,
       "allow_host_abi_bridges": true,
       "allow_host_constructor_replay": true,
-      "user_game_settings_fullscreen_setter_rva": "0x5d0af38",
+      "user_game_settings_fullscreen_setter_rva": "0x59259a8",
       "fmod_output_device_bridge": {
-        "vtable_rva": "0x6e3d1d0",
-        "string_constructor_rva": "0x1e1c0b4",
-        "count_method_rva": "0x2ee4890",
-        "info_method_rva": "0x2ee4930",
-        "current_method_rva": "0x2ee48e0",
-        "select_method_rva": "0x2ee4192",
-        "input_count_method_rva": "0x2ee4f10",
-        "input_info_method_rva": "0x2ee4f1e",
-        "input_current_method_rva": "0x2ee536c",
-        "input_select_method_rva": "0x2ee3f32",
+        "vtable_rva": "0x66aa3a0",
+        "string_constructor_rva": "0x19aa56e",
+        "count_method_rva": "0x2ba6242",
+        "info_method_rva": "0x2ba62e2",
+        "current_method_rva": "0x2ba6292",
+        "select_method_rva": "0x2ba5b0a",
+        "input_count_method_rva": "0x2ba6692",
+        "input_info_method_rva": "0x2ba66a2",
+        "input_current_method_rva": "0x2ba6b8c",
+        "input_select_method_rva": "0x2ba58a6",
         "vtable_layout_version": 2
       },
-      "reason": "Verified with isolated Vulkan canaries and real game sessions; exact Build-ID native allocator, constructor replay, fullscreen, and FMOD output-device profile."
-    },
-    {
-      "version_name": "2.742.1059",
-      "version_code": 3222,
-      "abi": "arm64-v8a",
-      "elf_build_id": "25aa7fd31008a744c3c99f717e7d16d81d371d12",
-      "status": "supported",
-      "default_allowed": true,
-      "allow_legacy_binary_patches": false,
-      "allow_host_abi_bridges": true,
-      "allow_host_constructor_replay": true,
-      "reason": "Exact ARM64 Build-ID native allocator and pre-JNI registry profile; constructor replay includes the relocated process-load checkpoint at index 7. Validated with AArch64-emulated OpenGL ES presentation and lifecycle shutdown; activation still requires the selected graphics backend's readiness canary."
-    },
-    {
-      "version_name": "2.746.1266",
-      "version_code": 20836,
-      "abi": "x86_64",
-      "elf_build_id": "1f8b6cc6597d6ae49104d32f0a30c79d029f400d",
-      "status": "supported",
-      "default_allowed": true,
-      "allow_legacy_binary_patches": false,
-      "allow_host_abi_bridges": true,
-      "allow_host_constructor_replay": true,
-      "user_game_settings_fullscreen_setter_rva": "0x5889620",
-      "fmod_output_device_bridge": {
-        "vtable_rva": "0x69ebad0",
-        "string_constructor_rva": "0x1a9781e",
-        "count_method_rva": "0x2a44ef2",
-        "info_method_rva": "0x2a44f92",
-        "current_method_rva": "0x2a44f42",
-        "select_method_rva": "0x2a447e8",
-        "input_count_method_rva": "0x2a45342",
-        "input_info_method_rva": "0x2a45350",
-        "input_current_method_rva": "0x2a457aa",
-        "input_select_method_rva": "0x2a44586",
-        "vtable_layout_version": 2
+      "host_abi_profile": {
+        "bridge_entries": [
+          {
+            "kind": "allocate",
+            "label": "small-allocate",
+            "rva": "0x199fece"
+          },
+          {
+            "kind": "usable_size",
+            "label": "usable-size",
+            "rva": "0x19a3abf"
+          },
+          {
+            "kind": "reallocate",
+            "label": "reallocate",
+            "rva": "0x1e8c15b"
+          },
+          {
+            "kind": "allocate",
+            "label": "allocate",
+            "rva": "0x199faea"
+          },
+          {
+            "kind": "aligned_allocate",
+            "label": "aligned-allocate-direct",
+            "rva": "0x19be711"
+          },
+          {
+            "kind": "free",
+            "label": "free",
+            "rva": "0x19a4f3f"
+          }
+        ],
+        "constructor_run_ranges": [
+          {
+            "begin": 3,
+            "end_exclusive": 4
+          },
+          {
+            "begin": 5,
+            "end_exclusive": 2358
+          }
+        ],
+        "data_seeds": {
+          "allocator_object_slot": "0x6c3a150",
+          "allocator_thread_initializer": "0x19a3f6a",
+          "arena_guard_slot": "0x7bd02f0",
+          "arena_initializer": "0x19a0287",
+          "arena_table_slot": "0x7bd0380",
+          "arena_table_slot_count": 4194304,
+          "empty_string_slot": "0x727dd40",
+          "jni_singleton_bytes": 1024,
+          "jni_singleton_slot": "0x733c6d8"
+        },
+        "default_allocator_strategy": "native_mimalloc",
+        "elf_build_id": "4b14fd9636e1f009a892a8040c1364394e7ac7e4",
+        "init_array_count": 2358,
+        "init_array_offset": "0x6b35dd8",
+        "native_allocator": {
+          "allocate": "0x199faea",
+          "deallocate": "0x19a4f3f"
+        },
+        "native_mimalloc_constructor_run_ranges": [
+          {
+            "begin": 2,
+            "end_exclusive": 2358
+          }
+        ],
+        "native_mimalloc_thread_initializer_after_constructor": 6,
+        "native_pre_jni_bootstrap": {
+          "registry_initializer": "0x1e7cbdf",
+          "registry_slot": "0x72800e0"
+        },
+        "host_allocator_bridges_supported": false
       },
-      "reason": "Derived from 2.742.1059 and verified with two isolated Vulkan canaries and a session to the home screen; exact Build-ID native allocator, constructor replay, fullscreen, and FMOD output-device profile."
+      "host_abi_reference": {
+        "payload_sha256": "72feb986741f7892493858f6849a7d08655db2ad5d324795c0009153c03c359f",
+        "reference": {
+          "elf_build_id": "00ce2627eafafafe6257fdf5a544879fa2da7424",
+          "payload_sha256": "ca6822c705888047e066bb9cfbb883cf316cc75a324680aff0cbd2b554771ab4"
+        },
+        "derivation_anchors": {
+          "allocator_object_initializer_rva": "0x1e600ca",
+          "constructor_rvas": {
+            "2": "0x199f700",
+            "3": "0x199f89a",
+            "4": "0x199f8d6",
+            "6": "0x19a4c97"
+          },
+          "empty_string_initializer_rva": "0x1e6292c",
+          "jni_singleton_initializer_rva": "0x199f89a",
+          "signature_version": 1
+        }
+      },
+      "reason": "Derived from 2.748.1527 and verified with two isolated Vulkan canaries and real game sessions; exact Build-ID native allocator, constructor replay, fullscreen, and FMOD output-device profile. The download mirror does not carry it yet, so it comes from APKPure."
     },
     {
       "version_name": "2.748.1527",
       "version_code": 22294,
       "abi": "x86_64",
       "elf_build_id": "00ce2627eafafafe6257fdf5a544879fa2da7424",
+      "signing_certificates_sha256": [
+        "44932ea35a17a267372d71b54d1a0cb3da0dca5113e94406ae2fe18090ba1477"
+      ],
       "status": "supported",
       "default_allowed": true,
       "allow_legacy_binary_patches": false,
@@ -101,6 +151,114 @@
         "input_select_method_rva": "0x2ce42c8",
         "vtable_layout_version": 2
       },
+      "host_abi_profile": {
+        "elf_build_id": "00ce2627eafafafe6257fdf5a544879fa2da7424",
+        "bridge_entries": [
+          {
+            "rva": "0x1ae98ce",
+            "kind": "allocate",
+            "label": "small-allocate"
+          },
+          {
+            "rva": "0x1aed59f",
+            "kind": "usable_size",
+            "label": "usable-size"
+          },
+          {
+            "rva": "0x1fbae31",
+            "kind": "reallocate",
+            "label": "reallocate"
+          },
+          {
+            "rva": "0x1ae94ea",
+            "kind": "allocate",
+            "label": "allocate"
+          },
+          {
+            "rva": "0x1b080c9",
+            "kind": "aligned_allocate",
+            "label": "aligned-allocate-direct"
+          },
+          {
+            "rva": "0x1aeea13",
+            "kind": "free",
+            "label": "free"
+          }
+        ],
+        "data_seeds": {
+          "allocator_object_slot": "0x70f3838",
+          "empty_string_slot": "0x7737b00",
+          "jni_singleton_slot": "0x77f6458",
+          "jni_singleton_bytes": 1024,
+          "arena_initializer": "0x1ae9c87",
+          "allocator_thread_initializer": "0x1aeda4a",
+          "arena_guard_slot": "0x808a070",
+          "arena_table_slot": "0x808a100",
+          "arena_table_slot_count": 4194304
+        },
+        "native_allocator": {
+          "allocate": "0x1ae94ea",
+          "deallocate": "0x1aeea13"
+        },
+        "init_array_offset": "0x6ff07c0",
+        "init_array_count": 2355,
+        "constructor_run_ranges": [
+          {
+            "begin": 3,
+            "end_exclusive": 4
+          },
+          {
+            "begin": 5,
+            "end_exclusive": 2355
+          }
+        ],
+        "native_mimalloc_constructor_run_ranges": [
+          {
+            "begin": 2,
+            "end_exclusive": 2355
+          }
+        ],
+        "native_mimalloc_thread_initializer_after_constructor": 6,
+        "native_pre_jni_bootstrap": {
+          "registry_initializer": "0x1fab3fd",
+          "registry_slot": "0x7739e48"
+        },
+        "default_allocator_strategy": "native_mimalloc",
+        "host_allocator_bridges_supported": false
+      },
+      "host_abi_reference": {
+        "payload_sha256": "ca6822c705888047e066bb9cfbb883cf316cc75a324680aff0cbd2b554771ab4",
+        "reference": {
+          "elf_build_id": "1f8b6cc6597d6ae49104d32f0a30c79d029f400d",
+          "payload_sha256": "d29de17f28c5020741e5607cf690847297c911f564fc7f31a63610c6f5324075"
+        },
+        "derivation_anchors": {
+          "signature_version": 1,
+          "allocator_object_initializer_rva": "0x1f8ec4a",
+          "empty_string_initializer_rva": "0x1f91624",
+          "jni_singleton_initializer_rva": "0x1ae92a4",
+          "constructor_rvas": {
+            "2": "0x1ae9105",
+            "3": "0x1ae92a4",
+            "4": "0x1ae929f",
+            "6": "0x1aee76b"
+          }
+        }
+      },
+      "archives": [
+        {
+          "filename": "base.apk",
+          "url": "https://github.com/Roblox-DeployHistory-Updates/android-runner/releases/download/22294/com.roblox.client-22294.apk",
+          "sha256": "2badef75db6f27724ed2c667fa5d5a4ab91c40fa425826bb00c5bfbd41de4f17",
+          "size": 105833792
+        },
+        {
+          "filename": "split_config.x86_64.apk",
+          "url": "https://github.com/Roblox-DeployHistory-Updates/android-runner/releases/download/22294/com.roblox.client-config.x86_64-22294.apk",
+          "sha256": "7e63861d8dff3963996660de7bd3f4c720e37fd91f60cd745cd297ac679a6161",
+          "size": 54727642
+        }
+      ],
       "reason": "Derived from 2.746.1266 and verified with two isolated Vulkan canaries and real game sessions; exact Build-ID native allocator, constructor replay, fullscreen, and FMOD output-device profile."
     },
     {
@@ -108,11 +266,97 @@
       "version_code": 22294,
       "abi": "arm64-v8a",
       "elf_build_id": "c9b85f90f6882869f1f855110f89d3bcc33d6a48",
+      "signing_certificates_sha256": [
+        "44932ea35a17a267372d71b54d1a0cb3da0dca5113e94406ae2fe18090ba1477"
+      ],
       "status": "supported",
       "default_allowed": true,
       "allow_legacy_binary_patches": false,
       "allow_host_abi_bridges": true,
       "allow_host_constructor_replay": true,
+      "host_abi_profile": {
+        "elf_build_id": "c9b85f90f6882869f1f855110f89d3bcc33d6a48",
+        "bridge_entries": [
+          {
+            "rva": "0x1b484b0",
+            "kind": "allocate",
+            "label": "small-allocate"
+          },
+          {
+            "rva": "0x1b4c2a8",
+            "kind": "usable_size",
+            "label": "usable-size"
+          },
+          {
+            "rva": "0x1b66af8",
+            "kind": "reallocate",
+            "label": "reallocate"
+          },
+          {
+            "rva": "0x1b47f3c",
+            "kind": "allocate",
+            "label": "allocate"
+          },
+          {
+            "rva": "0x615facc",
+            "kind": "aligned_allocate",
+            "label": "aligned-allocate-direct"
+          },
+          {
+            "rva": "0x1b4d9cc",
+            "kind": "free",
+            "label": "free"
+          }
+        ],
+        "data_seeds": {
+          "jni_singleton_slot": "0x6ef8b38",
+          "jni_singleton_bytes": 1024,
+          "arena_initializer": "0x1b48858",
+          "allocator_thread_initializer": "0x1b4c6f4",
+          "arena_guard_slot": "0x778c8b0",
+          "arena_table_slot": "0x778c940",
+          "arena_table_slot_count": 4194304
+        },
+        "native_allocator": {
+          "allocate": "0x1b47f3c",
+          "deallocate": "0x1b4d9cc"
+        },
+        "init_array_offset": "0x66e6840",
+        "init_array_count": 2353,
+        "constructor_run_ranges": [
+          {
+            "begin": 2,
+            "end_exclusive": 2353
+          }
+        ],
+        "native_mimalloc_constructor_run_ranges": [
+          {
+            "begin": 2,
+            "end_exclusive": 2353
+          }
+        ],
+        "native_mimalloc_thread_initializer_after_constructor": 8,
+        "native_pre_jni_bootstrap": {
+          "registry_initializer": "0x1eedc6c",
+          "registry_slot": "0x6e3c548"
+        },
+        "default_allocator_strategy": "native_mimalloc",
+        "host_allocator_bridges_supported": false
+      },
+      "archives": [
+        {
+          "filename": "base.apk",
+          "url": "https://github.com/Roblox-DeployHistory-Updates/android-runner/releases/download/22294/com.roblox.client-22294.apk",
+          "sha256": "2badef75db6f27724ed2c667fa5d5a4ab91c40fa425826bb00c5bfbd41de4f17",
+          "size": 105833792
+        },
+        {
+          "filename": "split_config.arm64_v8a.apk",
+          "url": "https://github.com/Roblox-DeployHistory-Updates/android-runner/releases/download/22294/com.roblox.client-config.arm64_v8a-22294.apk",
+          "sha256": "7b2f0668936e50bee563e8bd6a0ff7858771c3467227647bc9d510203a4cf074",
+          "size": 50050034
+        }
+      ],
       "reason": "Exact ARM64 Build-ID native allocator and pre-JNI registry profile matched against 2.742.1059 arm64-v8a; index 7 is an added constructor, so the process-load checkpoint moved to 8. Activation still requires the selected graphics backend's readiness canary."
     }
   ]

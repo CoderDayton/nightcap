@@ -5,6 +5,18 @@ Release notes on GitHub are taken from the matching section here.
 
 ## [Unreleased]
 
+### Changed
+
+- Runs Roblox 2.749.1425, and new installs start on it. If it can't be downloaded or fails its test launch,
+  the updater installs 2.748.1527 instead, and tries 2.749 again at startup after 6 hours rather than on
+  every launch. ARM64 stays on 2.748.1527.
+- Roblox 2.736, 2.742 and 2.746 are no longer supported.
+
+### Fixed
+
+- When no Roblox version can be installed, the error and session log name why each version was turned down,
+  not only the last one tried.
+
 ## [0.6.0] - 2026-12-04
 
 ### Added

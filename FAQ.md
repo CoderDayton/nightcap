@@ -113,7 +113,9 @@ Run the `getent` check again, then relaunch Nightcap.
 ## The update cannot reach the download server
 
 Nightcap downloads Roblox from APKPure. Some internet providers, schools and
-workplaces block it. To check, run:
+workplaces block it. When a new install can't reach APKPure, Nightcap installs
+the previous Roblox version from GitHub instead, and moves to the newest one
+once APKPure is reachable. To check, run:
 
 ```sh
 curl -sSI https://api.pureapk.com
@@ -124,7 +126,7 @@ The first is where Nightcap checks for updates, the second is where the
 download comes from. Each should print an `HTTP/` line; any status, even
 `403`, means the server is reachable. If either prints a curl error instead, or
 only works with a VPN, your network is blocking it. Connect
-a VPN or another network and launch Nightcap once to download Roblox. After
+a VPN or another network and launch Nightcap once to get the newest Roblox. After
 that, Nightcap starts without it and keeps your installed Roblox until the next
 update.
 
@@ -198,7 +200,7 @@ after Roblox added measures against running multiple clients.
 ## Can I play in VR?
 
 Yes, as an experiment. VR lives on Nightcap's `vr` branch and is not in the
-releases yet. It works on Roblox 2.742.1059 (build 3222), not yet on 2.746.
+releases yet. It works on Roblox 2.748, not yet on 2.749.
 Install the [build dependencies](README.md#building), then switch to that
 branch and build:
 

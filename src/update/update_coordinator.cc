@@ -254,29 +254,18 @@ std::filesystem::path RejectionMarker(
       active = HashRegularFile(paths.data_root / "current.json");
     }
   }
-  std::string fingerprint =
+  // The catalog carries the derivation references, so its hash covers them.
+  const std::string fingerprint =
       HashRegularFile(paths.compatibility_manifest) + active;
-  std::error_code error;
-  std::vector<std::filesystem::path> references;
-  if (std::filesystem::is_directory(paths.host_abi_reference_profile, error)) {
-    std::filesystem::directory_iterator iterator(
-        paths.host_abi_reference_profile, error);
-    while (!error && iterator != std::filesystem::directory_iterator{}) {
-      if (iterator->path().extension() == ".json")
-        references.push_back(iterator->path());
-      iterator.increment(error);
-    }
-  } else {
-    references.push_back(paths.host_abi_reference_profile);
-  }
-  std::sort(references.begin(), references.end());
-  for (const auto& reference : references)
-    fingerprint += HashRegularFile(reference);
   return paths.data_root / "rejections" /
          (candidate.staged.payload_id + "-" + runtime.build_id + "-" +
           HashText(fingerprint, 16) + "-" +
           std::string(CanaryGraphicsBackendName(graphics_backend)) + ".txt");
 }
+
+// How long a background run leaves a build alone after it failed probation or
+// could not be downloaded.
+constexpr std::chrono::hours kRetryAfter(6);
 
 bool RejectedForRuntime(const UpdatePaths& paths, const Candidate& candidate,
                         CanaryGraphicsBackend graphics_backend) {
@@ -292,7 +281,7 @@ bool RejectedForRuntime(const UpdatePaths& paths, const Candidate& candidate,
       std::filesystem::last_write_time(marker, filesystem_error);
   return !filesystem_error &&
          std::filesystem::file_time_type::clock::now() - modified <
-             std::chrono::hours(6);
+             kRetryAfter;
 }
 
 void RecordRejection(const UpdatePaths& paths, const Candidate& candidate,
@@ -324,8 +313,8 @@ void RecordRejection(const UpdatePaths& paths, const Candidate& candidate,
 
 ProviderChain BuildProviderChain(const UpdatePaths& paths) {
   ProviderChain chain;
-  if (!paths.download_sources_manifest.empty())
-    chain.Add(std::make_unique<PinnedApkProvider>(paths.download_sources_manifest));
+  if (!paths.compatibility_manifest.empty())
+    chain.Add(std::make_unique<PinnedApkProvider>(paths.compatibility_manifest));
   chain.Add(std::make_unique<ApkPureProvider>());
   return chain;
 }
@@ -397,32 +386,6 @@ struct ReferenceProfile {
   }
 };
 
-// `location` is one sidecar or a directory of them.
-std::map<std::string, std::filesystem::path> CollectReferenceSidecars(
-    const std::filesystem::path& location) {
-  std::map<std::string, std::filesystem::path> sidecars;
-  std::error_code filesystem_error;
-  std::vector<std::filesystem::path> files;
-  if (std::filesystem::is_directory(location, filesystem_error)) {
-    std::filesystem::directory_iterator iterator(
-        location, std::filesystem::directory_options::none, filesystem_error);
-    const std::filesystem::directory_iterator end;
-    while (!filesystem_error && iterator != end) {
-      if (iterator->path().extension() == ".json") {
-        files.push_back(iterator->path());
-      }
-      iterator.increment(filesystem_error);
-    }
-  } else if (std::filesystem::is_regular_file(location, filesystem_error)) {
-    files.push_back(location);
-  }
-  for (const std::filesystem::path& file : files) {
-    const HostAbiSidecarIdentity identity = ReadHostAbiSidecarIdentity(file);
-    if (identity) sidecars.emplace(identity.elf_build_id, file);
-  }
-  return sidecars;
-}
-
 // Library and sidecar are one unit: choosing the library by catalog order
 // let the two drift apart as soon as a newer profile was added, and the pair
 // then failed every derivation.
@@ -432,6 +395,10 @@ ReferenceProfile ResolveReference(
     const ApkProvider* provider, PayloadStore* store,
     const std::filesystem::path& workspace, int progress_fd) {
   ReferenceProfile result;
+  std::string reference_error;
+  const std::vector<CatalogReference> references =
+      LoadCatalogReferences(paths.compatibility_manifest, &reference_error);
+  const std::filesystem::path payloads = paths.data_root / "payloads";
   // An approved probation payload carries the sidecar derived for its own
   // bytes, and is the closest reference to whatever Roblox ships next.
   if (installed && !installed.host_abi_profile.empty()) {
@@ -458,41 +425,44 @@ ReferenceProfile ResolveReference(
       }
       // A machine-derived profile can lack the optional FMOD output-device
       // anchors. The shipped reference payload stays staged and has them.
-      const std::optional<SupportedPayloadProfile> shipped =
-          ResolveReferenceProfile(paths.host_abi_reference_profile, profiles,
-                                  nullptr);
+      const std::optional<CatalogReference> shipped =
+          ResolveReferenceProfile(references, profiles, payloads);
       if (shipped.has_value()) {
-        const std::string shipped_id = std::to_string(shipped->version_code) +
-                                       "-" + shipped->elf_build_id;
         const std::filesystem::path shipped_directory =
-            paths.data_root / "payloads" / shipped_id;
+            payloads / shipped->payload_id;
         const PayloadIntegrityResult shipped_payload =
             InspectPreparedPayload(shipped_directory);
-        if (shipped_id != installed.payload_id && shipped_payload &&
-            shipped_payload.payload_id == shipped_id) {
+        if (shipped->payload_id != installed.payload_id && shipped_payload &&
+            shipped_payload.payload_id == shipped->payload_id) {
           result.runtime_fallback_library = shipped_directory / "libroblox.so";
         }
       }
       return result;
     }
   }
-  std::filesystem::path sidecar;
-  const std::optional<SupportedPayloadProfile> selected =
-      ResolveReferenceProfile(paths.host_abi_reference_profile, profiles,
-                              &sidecar);
+  const std::optional<CatalogReference> selected =
+      ResolveReferenceProfile(references, profiles, payloads);
   if (!selected.has_value()) {
-    result.error =
-        "no HostAbi reference sidecar matches a supported Roblox profile";
+    result.error = "no catalog HostAbi reference matches a supported Roblox "
+                   "profile";
+    if (!reference_error.empty()) result.error += ": " + reference_error;
     return result;
   }
-  const SupportedPayloadProfile& reference = *selected;
-  const std::string reference_id =
-      std::to_string(reference.version_code) + "-" + reference.elf_build_id;
+  // The deriver reads its reference from a file; this run's workspace holds it.
+  const std::filesystem::path sidecar =
+      workspace / ("reference-" + selected->payload_id + ".json");
+  if (!WriteStateFile(sidecar,
+                      nlohmann::json::parse(selected->sidecar, nullptr, false))) {
+    result.error = "cannot stage HostAbi reference " + sidecar.string();
+    return result;
+  }
+  const SupportedPayloadProfile& reference = selected->profile;
   const std::filesystem::path reference_directory =
-      paths.data_root / "payloads" / reference_id;
+      payloads / selected->payload_id;
   const PayloadIntegrityResult reference_payload =
       InspectPreparedPayload(reference_directory);
-  if (reference_payload && reference_payload.payload_id == reference_id) {
+  if (reference_payload &&
+      reference_payload.payload_id == selected->payload_id) {
     result.library = reference_directory / "libroblox.so";
     result.profile = sidecar;
     result.compatibility_manifests.push_back(paths.compatibility_manifest);
@@ -715,12 +685,12 @@ std::string PlanDescription(const UpdateCandidatePlan& plan) {
 std::vector<std::string> ReferencePayloadIds(
     const UpdatePaths& paths,
     const std::vector<SupportedPayloadProfile>& profiles) {
-  const std::optional<SupportedPayloadProfile> reference =
-      ResolveReferenceProfile(paths.host_abi_reference_profile, profiles,
-                              nullptr);
+  std::string ignored;
+  const std::optional<CatalogReference> reference = ResolveReferenceProfile(
+      LoadCatalogReferences(paths.compatibility_manifest, &ignored), profiles,
+      paths.data_root / "payloads");
   if (!reference.has_value()) return {};
-  return {std::to_string(reference->version_code) + "-" +
-          reference->elf_build_id};
+  return {reference->payload_id};
 }
 
 // Called only once an install is known good; keeps the rollback target.
@@ -737,22 +707,35 @@ std::string CollectSupersededPayloads(PayloadStore* store,
 
 }  // namespace
 
-std::optional<SupportedPayloadProfile> ResolveReferenceProfile(
-    const std::filesystem::path& location,
+std::optional<CatalogReference> ResolveReferenceProfile(
+    const std::vector<CatalogReference>& references,
     const std::vector<SupportedPayloadProfile>& profiles,
-    std::filesystem::path* sidecar) {
-  const std::map<std::string, std::filesystem::path> sidecars =
-      CollectReferenceSidecars(location);
+    const std::filesystem::path& payloads) {
+  const auto staged = [&](const CatalogReference& reference) {
+    std::error_code ignored;
+    return !payloads.empty() &&
+           std::filesystem::is_directory(payloads / reference.payload_id,
+                                         ignored);
+  };
   // Newest one available: the shorter the distance to the candidate, the more
-  // signatures survive derivation.
-  std::optional<SupportedPayloadProfile> selected;
-  for (const SupportedPayloadProfile& profile : profiles) {
-    const auto found = sidecars.find(profile.elf_build_id);
-    if (found == sidecars.end()) continue;
-    if (!selected.has_value() ||
-        selected->version_code < profile.version_code) {
-      selected = profile;
-      if (sidecar != nullptr) *sidecar = found->second;
+  // signatures survive derivation. A staged one comes first, because the
+  // newest may be a build this network cannot download.
+  std::optional<CatalogReference> selected;
+  bool selected_staged = false;
+  for (const CatalogReference& reference : references) {
+    const bool supported = std::any_of(
+        profiles.begin(), profiles.end(),
+        [&](const SupportedPayloadProfile& profile) {
+          return profile.elf_build_id == reference.profile.elf_build_id &&
+                 profile.version_code == reference.profile.version_code;
+        });
+    if (!supported) continue;
+    const bool is_staged = staged(reference);
+    if (!selected.has_value() || (is_staged && !selected_staged) ||
+        (is_staged == selected_staged &&
+         selected->profile.version_code < reference.profile.version_code)) {
+      selected = reference;
+      selected_staged = is_staged;
     }
   }
   return selected;
@@ -782,17 +765,32 @@ std::vector<UpdateCandidatePlan> PlanUpdateCandidates(
     plan.origin = "provider latest";
     plans.push_back(std::move(plan));
   }
-  // Without this step a rejected latest candidate leaves the user on whatever
+  // Without these a rejected latest candidate leaves the user on whatever
   // ancient payload they had, fixable only by deleting the store by hand.
-  if (!runnable || preferred.version_code > runnable_code) {
-    if (plans.empty() ||
-        plans.front().identity.version_code != preferred.version_code) {
-      UpdateCandidatePlan plan;
-      plan.identity = ExactPayloadIdentity(preferred);
-      plan.exact_supported = true;
-      plan.origin = "supported catalog";
-      plans.push_back(std::move(plan));
+  // Older supported builds follow the preferred one, so a pin the download
+  // mirror does not carry yet still has a fallback.
+  std::vector<SupportedPayloadProfile> supported;
+  for (const SupportedPayloadProfile& profile : profiles) {
+    if (profile.version_code <= preferred.version_code) {
+      supported.push_back(profile);
     }
+  }
+  std::sort(supported.begin(), supported.end(),
+            [](const auto& left, const auto& right) {
+              return left.version_code > right.version_code;
+            });
+  for (const SupportedPayloadProfile& profile : supported) {
+    if (runnable && profile.version_code <= runnable_code) break;
+    const bool planned = std::any_of(
+        plans.begin(), plans.end(), [&](const UpdateCandidatePlan& plan) {
+          return plan.identity.version_code == profile.version_code;
+        });
+    if (planned) continue;
+    UpdateCandidatePlan plan;
+    plan.identity = ExactPayloadIdentity(profile);
+    plan.exact_supported = true;
+    plan.origin = "supported catalog";
+    plans.push_back(std::move(plan));
   }
   return plans;
 }
@@ -950,6 +948,9 @@ UpdateResult RunUpdate(const UpdatePaths& paths, const UpdateRequest& request,
         active &&
         active.version_code < std::max(
             supported_version_code, StoredVersion(state["latest_seen"]).version_code);
+    result.outdated =
+        active &&
+        active.version_code < StoredVersion(state["latest_seen"]).version_code;
     state["message"] = result.message;
     state["error"] = result.error;
     state["stale"] = result.stale;
@@ -1177,7 +1178,32 @@ UpdateResult RunUpdate(const UpdatePaths& paths, const UpdateRequest& request,
         {"version_code", candidate.staged.version_code},
         {"runtime_build_id", runtime.build_id}};
   };
+  // Every candidate's reason, so a failed install shows each one.
   std::string blocked;
+  const auto block = [&](const std::string& reason) {
+    blocked += (blocked.empty() ? "" : "; ") + reason;
+  };
+  // Background runs that already have a working Roblox leave a build alone
+  // for a while after its download failed, so a blocked provider costs one
+  // request per kRetryAfter instead of one per launch.
+  const std::int64_t now = std::time(nullptr);
+  const std::int64_t retry_after =
+      std::chrono::duration_cast<std::chrono::seconds>(kRetryAfter).count();
+  if (!state.contains("download_failed") ||
+      !state["download_failed"].is_object()) {
+    state["download_failed"] = nlohmann::json::object();
+  }
+  nlohmann::json& download_failed = state["download_failed"];
+  for (auto it = download_failed.begin(); it != download_failed.end();) {
+    if (!it->is_number_integer() ||
+        now - it->get<std::int64_t>() >= retry_after) {
+      it = download_failed.erase(it);
+    } else {
+      ++it;
+    }
+  }
+  const bool back_off =
+      (request.startup_preflight || request.download_only) && current;
   std::size_t attempt = 0;
   // Includes a rejected payload: it stays staged so the next launch
   // recognises it instead of downloading it again.
@@ -1204,12 +1230,24 @@ UpdateResult RunUpdate(const UpdatePaths& paths, const UpdateRequest& request,
     } else {
       candidate =
           FindStagedCandidate(paths, plan.identity, plan.exact_supported);
+      const std::string download_key =
+          std::to_string(plan.identity.version_code);
+      if (!candidate && back_off && download_failed.contains(download_key)) {
+        block(description + " was not downloaded again: it failed less than " +
+              std::to_string(kRetryAfter.count()) + " hours ago");
+        continue;
+      }
       if (!candidate) {
         save_phase("downloading");
         candidate = DownloadCandidate(
             &provider, &store, plan.identity, plan.exact_supported, paths,
             workspace / ("candidate-" + std::to_string(attempt)),
             request.progress_fd);
+        if (candidate) {
+          download_failed.erase(download_key);
+        } else {
+          download_failed[download_key] = now;
+        }
       }
     }
     if (candidate) {
@@ -1220,7 +1258,7 @@ UpdateResult RunUpdate(const UpdatePaths& paths, const UpdateRequest& request,
     }
     if (!candidate) {
       save_phase("blocked");
-      blocked = description + " could not be prepared: " + candidate.error;
+      block(description + " could not be prepared: " + candidate.error);
       continue;
     }
     examined.push_back(candidate.staged.payload_id);
@@ -1244,7 +1282,7 @@ UpdateResult RunUpdate(const UpdatePaths& paths, const UpdateRequest& request,
     }
     if (rejected) {
       note_rejected(candidate);
-      blocked = description + " already failed probation with this runtime";
+      block(description + " already failed probation with this runtime");
       continue;
     }
 
@@ -1336,7 +1374,7 @@ UpdateResult RunUpdate(const UpdatePaths& paths, const UpdateRequest& request,
                       candidate_error);
       note_rejected(candidate);
     }
-    blocked = description + " was rejected: " + candidate_error;
+    block(description + " was rejected: " + candidate_error);
   }
 
   cleanup();

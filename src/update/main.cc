@@ -34,11 +34,6 @@
   "config/roblox_signing_certificates.json"
 #endif
 
-#ifndef MOCKTAIL_DEFAULT_DOWNLOAD_SOURCES_MANIFEST
-#define MOCKTAIL_DEFAULT_DOWNLOAD_SOURCES_MANIFEST \
-  "config/roblox_download_sources.json"
-#endif
-
 namespace {
 
 std::optional<std::string> Environment(std::string_view name) {
@@ -94,21 +89,6 @@ std::filesystem::path InstalledMetadata(std::string_view filename) {
   return InstalledMetadataEntry(filename, false);
 }
 
-// A directory of per-Build-ID sidecars wins over the single legacy file.
-std::filesystem::path DefaultHostAbiReference() {
-  const std::filesystem::path installed_directory =
-      InstalledMetadataEntry("host_abi", true);
-  if (!installed_directory.empty()) return installed_directory;
-  const std::filesystem::path installed_file =
-      InstalledMetadata("roblox_host_abi_reference.json");
-  if (!installed_file.empty()) return installed_file;
-  std::error_code error;
-  if (std::filesystem::is_directory("config/host_abi", error)) {
-    return "config/host_abi";
-  }
-  return "config/roblox_host_abi_reference.json";
-}
-
 mocktail::update::UpdatePaths ResolvePaths() {
   mocktail::update::UpdatePaths paths;
   paths.config_file = Environment("MOCKTAIL_CONFIG_FILE")
@@ -131,8 +111,6 @@ mocktail::update::UpdatePaths ResolvePaths() {
       InstalledMetadata("roblox_compatibility.json");
   const std::filesystem::path installed_trust =
       InstalledMetadata("roblox_signing_certificates.json");
-  const std::filesystem::path default_host_abi_reference =
-      DefaultHostAbiReference();
   paths.compatibility_manifest =
       Environment("MOCKTAIL_UPDATE_COMPATIBILITY_PATH")
           .value_or(installed_compatibility.empty()
@@ -143,15 +121,6 @@ mocktail::update::UpdatePaths ResolvePaths() {
           .value_or(installed_trust.empty()
                         ? MOCKTAIL_DEFAULT_SIGNING_TRUST_MANIFEST
                         : installed_trust.string());
-  const auto installed_sources = InstalledMetadata("roblox_download_sources.json");
-  paths.download_sources_manifest =
-      Environment("MOCKTAIL_UPDATE_DOWNLOAD_SOURCES_PATH")
-          .value_or(installed_sources.empty()
-                        ? MOCKTAIL_DEFAULT_DOWNLOAD_SOURCES_MANIFEST
-                        : installed_sources.string());
-  paths.host_abi_reference_profile =
-      Environment("MOCKTAIL_UPDATE_HOST_ABI_REFERENCE")
-          .value_or(default_host_abi_reference.string());
   const mocktail::update::RuntimeLocation runtime =
       mocktail::update::LocateRuntime(ExecutablePath());
   const std::optional<std::string> canary_bin =
@@ -474,7 +443,7 @@ int main(int argc, char** argv) {
   }
   // Still exits zero so the session launches, but the user has to be told:
   // it is the Roblox servers, not Mocktail, that will refuse the join.
-  if (updated.stale) {
+  if (updated.outdated) {
     std::cerr << "[native-updater] warning: the active Roblox payload is out "
                  "of date and joining an experience can be refused\n";
   }

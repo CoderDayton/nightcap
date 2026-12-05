@@ -40,7 +40,6 @@ readelf -d "${runtime}/mocktail_settings" | grep -Fq 'libadwaita-1.so.0'
 
 [[ -f "${runtime}/libOpenSLES.so" ]]
 [[ -f "${data}/metadata/roblox_compatibility.json" ]]
-[[ -f "${data}/metadata/roblox_host_abi_reference.json" ]]
 [[ -f "${data}/metadata/roblox_signing_certificates.json" ]]
 [[ ! -d "${data}/scripts" ]]
 if find "${install_root}/usr" -type f \( -name '*.py' -o -name '*.sh' \) \

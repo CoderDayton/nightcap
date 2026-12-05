@@ -126,8 +126,7 @@ cp -- "${MOCKTAIL_PACKAGING_FIXTURES}/libEGL.so" "${APPDIR}/lib/mocktail/libEGL.
 cp -- "${MOCKTAIL_PACKAGING_FIXTURES}/libEGL.so" "${APPDIR}/lib/mocktail/libvulkan.so"
 cp -- "${MOCKTAIL_PACKAGING_FIXTURES}/libEGL.so" "${APPDIR}/lib/mocktail/libmediandk.so"
 cp -- "${11}" "${12}" "${APPDIR}/lib/"
-for metadata in roblox_compatibility \
-    roblox_host_abi_reference roblox_signing_certificates roblox_download_sources; do
+for metadata in roblox_compatibility roblox_signing_certificates; do
   printf '{}\n' >"${APPDIR}/share/mocktail/metadata/${metadata}.json"
 done
 for name in mocktail_updater mocktail_failure_dialog mocktail_settings \
@@ -303,8 +302,7 @@ done
 for adapter in libEGL.so libvulkan.so libmediandk.so; do
   cp -- "${MOCKTAIL_PACKAGING_FIXTURES}/libEGL.so" "${prefix}/lib/mocktail/${adapter}"
 done
-for metadata in roblox_compatibility \
-    roblox_host_abi_reference roblox_signing_certificates roblox_download_sources; do
+for metadata in roblox_compatibility roblox_signing_certificates; do
   printf '{}\n' >"${prefix}/share/mocktail/metadata/${metadata}.json"
 done
 EOF
