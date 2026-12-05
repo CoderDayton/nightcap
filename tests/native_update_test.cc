@@ -1088,6 +1088,19 @@ class CoordinatorProvider final : public ApkProvider {
   }
 };
 
+// Keys of the updater's retry store in update.json that start with `prefix`.
+std::vector<std::string> RetryKeys(const std::filesystem::path& data_root,
+                                   std::string_view prefix) {
+  std::vector<std::string> keys;
+  const auto state = ReadStateFile(data_root / "update.json");
+  if (!state.is_object() || !state.contains("retry_after")) return keys;
+  for (const auto& entry : state["retry_after"].items()) {
+    if (entry.key().compare(0, prefix.size(), prefix) == 0)
+      keys.push_back(entry.key());
+  }
+  return keys;
+}
+
 class UpdateCoordinatorDownloadTest : public ::testing::Test {
  protected:
   void SetUp() override {
@@ -1181,7 +1194,8 @@ TEST_F(UpdateCoordinatorDownloadTest,
     EXPECT_EQ(ReadFile(attempts), "x");
     EXPECT_EQ(ReadFile(paths.data_root / "current.json"), original);
   }
-  EXPECT_FALSE(std::filesystem::is_empty(paths.data_root / "rejections"));
+  EXPECT_EQ(RetryKeys(paths.data_root, "rejected:").size(), 1U);
+  EXPECT_FALSE(std::filesystem::exists(paths.data_root / "rejections"));
   const auto state = ReadStateFile(paths.data_root / "update.json");
   ASSERT_TRUE(state.contains("latest_rejected"));
   EXPECT_EQ(state["latest_rejected"]["version_code"], 200);
@@ -1216,9 +1230,10 @@ TEST_F(UpdateCoordinatorDownloadTest, InstallingTheRejectedBuildClearsIt) {
   UpdateRequest request;
   request.startup_preflight = true;
   ASSERT_TRUE(RunUpdate(paths, request, &provider));
-  ASSERT_TRUE(ReadStateFile(paths.data_root / "update.json")
-                  .contains("latest_rejected"));
-  std::filesystem::remove_all(paths.data_root / "rejections");
+  auto state = ReadStateFile(paths.data_root / "update.json");
+  ASSERT_TRUE(state.contains("latest_rejected"));
+  state.erase("retry_after");
+  ASSERT_TRUE(WriteStateFile(paths.data_root / "update.json", state));
   request.run_canary = false;
   const auto result = RunUpdate(paths, request, &provider);
   ASSERT_TRUE(result) << result.error;
@@ -1312,14 +1327,42 @@ TEST_F(UpdateCoordinatorDownloadTest, StartupBacksOffAPinThatCannotBeDownloaded)
             (std::vector<std::uint64_t>{300, 300}));
   // So does startup once the wait is over.
   auto state = ReadStateFile(paths.data_root / "update.json");
-  ASSERT_TRUE(state.contains("download_failed")) << state.dump();
-  for (auto& failed : state["download_failed"].items()) {
-    failed.value() = failed.value().get<std::int64_t>() - 7 * 3600;
-  }
+  ASSERT_TRUE(state["retry_after"].contains("download:300")) << state.dump();
+  auto& at = state["retry_after"]["download:300"]["at"];
+  at = at.get<std::int64_t>() - 7 * 3600;
   ASSERT_TRUE(WriteStateFile(paths.data_root / "update.json", state));
   ASSERT_TRUE(RunUpdate(paths, startup, &provider));
   EXPECT_EQ(provider.requested_versions,
             (std::vector<std::uint64_t>{300, 300, 300}));
+}
+
+// The previous release kept download failures in update.json and probation
+// failures as rejections/*.txt. Both move into the one store, expired ones
+// dropped.
+TEST_F(UpdateCoordinatorDownloadTest, OlderBackoffsMoveIntoTheRetryStore) {
+  const std::int64_t now = std::time(nullptr);
+  auto state = ReadStateFile(paths.data_root / "update.json");
+  if (!state.is_object()) state = nlohmann::json::object();
+  state["download_failed"] = {{"300", now - 60}, {"301", now - 7 * 3600}};
+  ASSERT_TRUE(WriteStateFile(paths.data_root / "update.json", state));
+  const std::string marker = "200-" + std::string(40, 'b') + "-runtime-hash";
+  Write(paths.data_root / "rejections" / (marker + "-direct-vulkan.txt"),
+        "graphics canary exited with status 1\n");
+
+  UpdateRequest startup;
+  startup.startup_preflight = true;
+  ASSERT_TRUE(RunUpdate(paths, startup, &provider));
+
+  state = ReadStateFile(paths.data_root / "update.json");
+  EXPECT_FALSE(state.contains("download_failed")) << state.dump();
+  EXPECT_EQ(RetryKeys(paths.data_root, "download:"),
+            (std::vector<std::string>{"download:300"}));
+  const auto rejected = RetryKeys(paths.data_root, "rejected:");
+  ASSERT_EQ(rejected.size(), 1U);
+  EXPECT_EQ(rejected[0], "rejected:" + marker + "-direct-vulkan");
+  EXPECT_EQ(state["retry_after"][rejected[0]]["reason"],
+            "graphics canary exited with status 1");
+  EXPECT_FALSE(std::filesystem::exists(paths.data_root / "rejections"));
 }
 
 // Startup never learns the latest version; old payloads still go.
@@ -2740,28 +2783,28 @@ class UpdateCoordinatorTest : public PayloadStorePromotionTest {
     };
   }
 
-  // The marker name also carries a hash of the manifest and current payload,
+  // The rejection key also carries a hash of the manifest and current payload,
   // so it is matched on everything else. Empty when there is none.
-  std::filesystem::path Marker() const {
+  std::string Marker() const {
     const auto identity = compat::ReadElfBuildId(paths.runtime_binary.string());
     EXPECT_TRUE(identity) << identity.error;
-    const std::string prefix = newer_id + "-" + identity.build_id + "-";
+    const std::string prefix =
+        "rejected:" + newer_id + "-" + identity.build_id + "-";
     const std::string suffix =
         "-" +
-        std::string(CanaryGraphicsBackendName(request.canary_graphics_backend)) +
-        ".txt";
-    std::error_code error;
-    for (const auto& entry :
-         std::filesystem::directory_iterator(root / "rejections", error)) {
-      const std::string name = entry.path().filename().string();
-      if (name.size() > prefix.size() + suffix.size() &&
-          name.compare(0, prefix.size(), prefix) == 0 &&
-          name.compare(name.size() - suffix.size(), suffix.size(), suffix) ==
-              0) {
-        return entry.path();
+        std::string(CanaryGraphicsBackendName(request.canary_graphics_backend));
+    for (const std::string& key : RetryKeys(root, prefix)) {
+      if (key.size() > prefix.size() + suffix.size() &&
+          key.compare(key.size() - suffix.size(), suffix.size(), suffix) == 0) {
+        return key;
       }
     }
     return {};
+  }
+
+  bool Holds(const std::string& key) const {
+    const auto keys = RetryKeys(root, "rejected:");
+    return !key.empty() && std::find(keys.begin(), keys.end(), key) != keys.end();
   }
 
   std::string CurrentId() const {
@@ -2780,7 +2823,7 @@ class UpdateCoordinatorTest : public PayloadStorePromotionTest {
     EXPECT_EQ(result.payload_id, active_id);
     EXPECT_EQ(CurrentId(), active_id);
     EXPECT_EQ(spawns, 1);
-    EXPECT_TRUE(std::filesystem::exists(Marker()));
+    EXPECT_FALSE(Marker().empty());
     WriteScript();
   }
 
@@ -2821,7 +2864,7 @@ TEST_P(UpdateCoordinatorTest, RetriesTheSameCandidateOnNextStartupAfterEagain) {
   EXPECT_EQ(first.payload_id, active_id);
   EXPECT_EQ(CurrentId(), active_id);
   EXPECT_EQ(spawns, 1);
-  EXPECT_FALSE(std::filesystem::exists(Marker()));
+  EXPECT_TRUE(Marker().empty());
 
   const auto second = RunUpdate(paths, request);
   ASSERT_TRUE(second) << second.error;
@@ -2829,7 +2872,7 @@ TEST_P(UpdateCoordinatorTest, RetriesTheSameCandidateOnNextStartupAfterEagain) {
   EXPECT_EQ(second.payload_id, newer_id);
   EXPECT_EQ(CurrentId(), newer_id);
   EXPECT_EQ(spawns, 2);
-  EXPECT_FALSE(std::filesystem::exists(Marker()));
+  EXPECT_TRUE(Marker().empty());
 }
 
 TEST_P(UpdateCoordinatorTest, StartupKeepsTheCurrentPayloadWhenUpdatesAreOff) {
@@ -2860,7 +2903,7 @@ TEST_P(UpdateCoordinatorTest, RealRejectionIsFilteredOnNextStartup) {
   EXPECT_EQ(second.payload_id, active_id);
   EXPECT_EQ(CurrentId(), active_id);
   EXPECT_EQ(spawns, 1);
-  EXPECT_TRUE(std::filesystem::exists(Marker()));
+  EXPECT_FALSE(Marker().empty());
   EXPECT_NE(second.message.find("already failed"), std::string::npos);
 }
 
@@ -2884,14 +2927,14 @@ TEST_P(UpdateCoordinatorTest, DifferentBackendRetriesRejectedCandidate) {
   RejectOnce();
   const auto old_marker = Marker();
   request.canary_graphics_backend = CanaryGraphicsBackend::kOpenGlEs;
-  EXPECT_FALSE(std::filesystem::exists(Marker()));
+  EXPECT_TRUE(Marker().empty());
   const auto result = RunUpdate(paths, request);
   ASSERT_TRUE(result) << result.error;
   EXPECT_TRUE(result.changed);
   EXPECT_EQ(CurrentId(), newer_id);
   EXPECT_EQ(spawns, 2);
-  EXPECT_TRUE(std::filesystem::exists(old_marker));
-  EXPECT_FALSE(std::filesystem::exists(Marker()));
+  EXPECT_TRUE(Holds(old_marker));
+  EXPECT_TRUE(Marker().empty());
 }
 
 TEST_P(UpdateCoordinatorTest, DifferentRuntimeBuildIdRetriesRejectedCandidate) {
@@ -2904,14 +2947,14 @@ TEST_P(UpdateCoordinatorTest, DifferentRuntimeBuildIdRetriesRejectedCandidate) {
   ASSERT_TRUE(identity) << identity.error;
   ASSERT_NE(identity.build_id, original.build_id);
   paths.runtime_binary = different;
-  EXPECT_FALSE(std::filesystem::exists(Marker()));
+  EXPECT_TRUE(Marker().empty());
   const auto result = RunUpdate(paths, request);
   ASSERT_TRUE(result) << result.error;
   EXPECT_TRUE(result.changed);
   EXPECT_EQ(CurrentId(), newer_id);
   EXPECT_EQ(spawns, 2);
-  EXPECT_TRUE(std::filesystem::exists(old_marker));
-  EXPECT_FALSE(std::filesystem::exists(Marker()));
+  EXPECT_TRUE(Holds(old_marker));
+  EXPECT_TRUE(Marker().empty());
 }
 
 TEST_P(UpdateCoordinatorTest, ExplicitUpdateCanRetryARejectedCandidate) {
@@ -2943,7 +2986,7 @@ TEST_P(UpdateCoordinatorTest, NonEagainSpawnErrorKeepsExistingRejectionPolicy) {
   EXPECT_FALSE(first.changed);
   EXPECT_EQ(first.payload_id, active_id);
   EXPECT_EQ(spawns, 1);
-  EXPECT_TRUE(std::filesystem::exists(Marker()));
+  EXPECT_FALSE(Marker().empty());
   request.canary_spawn = Spawn();
   const auto second = RunUpdate(paths, request);
   ASSERT_TRUE(second) << second.error;
@@ -2968,7 +3011,7 @@ TEST_P(UpdateCoordinatorTest, CanaryReportsSpawnEagainAndCleansItsWorkspace) {
     EXPECT_NE(entry.path().filename().string().find(".native-update-canary"),
               0U);
   }
-  EXPECT_FALSE(std::filesystem::exists(Marker()));
+  EXPECT_TRUE(Marker().empty());
 }
 
 TEST_P(UpdateCoordinatorTest, CanaryFailureBeforeSpawnHasNoSpawnError) {
