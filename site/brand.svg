@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Copyright 2026 CoderDayton -->
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="10.5 10.5 79 79">
+  <title>Nightcap</title>
+  <defs>
+    <linearGradient id="base" gradientUnits="userSpaceOnUse" x1="28.79" y1="13.26" x2="71.21" y2="86.74"><stop stop-color="#2c1c78"/><stop offset="1" stop-color="#381795"/></linearGradient>
+    <linearGradient id="pL" gradientUnits="userSpaceOnUse" x1="13.26" y1="71.21" x2="47.67" y2="58.69"><stop stop-color="#7a5de2"/><stop offset="1" stop-color="#6a4fd6"/></linearGradient>
+    <linearGradient id="pR" gradientUnits="userSpaceOnUse" x1="71.21" y1="86.74" x2="48.45" y2="55.80"><stop stop-color="#9987e3"/><stop offset="1" stop-color="#8d72ef"/></linearGradient>
+    <filter id="shadow" x="-25%" y="-25%" width="150%" height="150%" color-interpolation-filters="sRGB">
+      <feGaussianBlur in="SourceAlpha" stdDeviation=".7"/><feOffset dx=".5" dy=".8" result="c"/>
+      <feFlood flood-color="#0d022e" flood-opacity=".35"/><feComposite in2="c" operator="in" result="contact"/>
+      <feGaussianBlur in="SourceAlpha" stdDeviation="2.2"/><feOffset dx="1.1" dy="1.7" result="a"/>
+      <feFlood flood-color="#0d022e" flood-opacity=".25"/><feComposite in2="a" operator="in" result="ambient"/>
+      <feMerge><feMergeNode in="ambient"/><feMergeNode in="contact"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+  </defs>
+  <g filter="url(#shadow)">
+    <path d="M28.787 13.258L86.742 28.787L71.213 86.742L13.258 71.213ZM43.636 38.977L61.023 43.636L56.364 61.023L38.977 56.364Z" fill="url(#base)" fill-rule="evenodd"/>
+    <path d="M23.449 33.180L56.724 82.860L13.258 71.213Z" fill="url(#pL)"/>
+    <path d="M23.514 32.936L52.445 76.130L52.130 76.342L23.383 33.424Z" fill="#c0a5f6" fill-opacity=".55"/>
+    <path d="M81.404 48.709L71.213 86.742L27.747 75.095Z" fill="url(#pR)"/>
+    <path d="M81.476 48.439L27.439 75.013L28.055 75.178L81.332 48.979Z" fill="#ece6ff" fill-opacity=".8"/>
+    <path d="M23.514 32.936L28.787 13.258L86.742 28.787L85.640 29.423L29.423 14.360L24.179 33.930ZM13.258 71.213L23.383 33.423L24.049 34.417L14.360 70.577Z" fill="#cec1f4" fill-opacity=".45"/>
+  </g>
+</svg>
