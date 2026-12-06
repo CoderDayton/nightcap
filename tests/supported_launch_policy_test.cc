@@ -527,7 +527,8 @@ bool IcdsFail(const std::string&) { return false; }
 int RunPinnedIcdProbe(HostIcdLoader load_icds) {
   const std::filesystem::path root = MakeTempDir();
   if (root.empty()) return 60;
-  WriteFile(root / "vulkan/icd.d/radeon_icd.x86_64.json",
+  // No architecture in the name, so every build architecture selects it.
+  WriteFile(root / "vulkan/icd.d/radeon_icd.json",
             R"({"ICD":{"library_path":"/nonexistent/libvulkan_radeon.so"}})");
   if (!ClearGraphicsEnvironment() ||
       setenv("MOCKTAIL_GRAPHICS_BACKEND", "direct-vulkan", 1) != 0 ||
