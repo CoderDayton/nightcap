@@ -22,6 +22,9 @@ Release notes on GitHub are taken from the matching section here.
 
 - When no Roblox version can be installed, the error and session log name why each version was turned down,
   not only the last one tried.
+- The AppImage finds the libraries a system Vulkan driver needs outside `/usr/lib`, such as Gentoo's LLVM
+  folder, instead of closing with "could not open the game window". If the driver still can't load, it
+  falls back to OpenGL.
 
 ## [0.6.0] - 2026-12-04
 

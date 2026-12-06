@@ -3,7 +3,9 @@
 #include "runtime/frame_rate_policy.h"
 
 #include <dlfcn.h>
+#include <elf.h>
 #include <fcntl.h>
+#include <glob.h>
 #include <signal.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -11,17 +13,21 @@
 #include <algorithm>
 #include <cerrno>
 #include <chrono>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <sstream>
 #include <string>
 #include <string_view>
 #include <system_error>
 #include <thread>
 #include <utility>
 #include <vector>
+
+#include <nlohmann/json.hpp>
 
 #define VK_NO_PROTOTYPES
 #include <vulkan/vulkan_core.h>
@@ -235,7 +241,8 @@ struct VulkanIcdPolicy {
 };
 
 bool ApplyVulkanIcdPolicy(const std::vector<HostGpu>& gpus,
-                          VulkanIcdPolicy* policy, std::string* error) {
+                          HostIcdLoader load_icds, VulkanIcdPolicy* policy,
+                          std::string* error) {
   // A user-pinned driver list is used as given, lavapipe included.
   if (EnvSet("VK_DRIVER_FILES") || EnvSet("VK_ICD_FILENAMES")) {
     policy->user_pinned = true;
@@ -260,11 +267,213 @@ bool ApplyVulkanIcdPolicy(const std::vector<HostGpu>& gpus,
   if (selection.manifest.empty()) {
     return true;
   }
+  // Pinning a driver that cannot load leaves the loader with nothing, and
+  // skips the probe that would otherwise fall back to OpenGL.
+  if (load_icds != nullptr && !load_icds(selection.manifest)) {
+    std::fprintf(stderr,
+                 "  [runtime] vulkan: not pinning %s; it cannot load\n",
+                 selection.manifest.c_str());
+    return true;
+  }
   std::fprintf(stderr, "  [runtime] vulkan ICD=%s\n",
                selection.manifest.c_str());
   policy->vendor = selection.vendor;
   return SetDefault("VK_DRIVER_FILES", selection.manifest, error) &&
          SetDefault("VK_ICD_FILENAMES", selection.manifest, error);
+}
+
+// False when the child overran the deadline or waitpid failed; the child is
+// then killed and reaped, never left behind.
+bool WaitForChild(pid_t child, int* status) {
+  constexpr auto kTimeout = std::chrono::seconds(5);
+  const auto deadline = std::chrono::steady_clock::now() + kTimeout;
+  pid_t waited = 0;
+  for (;;) {
+    waited = waitpid(child, status, WNOHANG);
+    if (waited < 0 && errno == EINTR) {
+      continue;
+    }
+    if (waited != 0 || std::chrono::steady_clock::now() >= deadline) {
+      break;
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+  }
+  if (waited > 0) {
+    return true;
+  }
+  kill(child, SIGKILL);
+  while (waitpid(child, status, 0) < 0 && errno == EINTR) {
+  }
+  return false;
+}
+
+void SilenceChildOutput() {
+  const int null_fd = open("/dev/null", O_WRONLY | O_CLOEXEC);
+  if (null_fd >= 0) {
+    dup2(null_fd, STDOUT_FILENO);
+    dup2(null_fd, STDERR_FILENO);
+  }
+}
+
+#if defined(__x86_64__)
+#define NIGHTCAP_LIBRARY_TRIPLET "x86_64-linux-gnu"
+constexpr std::uint16_t kElfMachine = EM_X86_64;
+#elif defined(__aarch64__)
+#define NIGHTCAP_LIBRARY_TRIPLET "aarch64-linux-gnu"
+constexpr std::uint16_t kElfMachine = EM_AARCH64;
+#else
+#error "unsupported architecture"
+#endif
+
+constexpr const char* kHostLibraryDirectories[] = {
+    "/lib64",
+    "/usr/lib64",
+    "/lib/" NIGHTCAP_LIBRARY_TRIPLET,
+    "/usr/lib/" NIGHTCAP_LIBRARY_TRIPLET,
+    "/lib",
+    "/usr/lib",
+};
+
+void AddUnique(std::vector<std::filesystem::path>* list,
+               std::filesystem::path path) {
+  if (std::find(list->begin(), list->end(), path) == list->end()) {
+    list->push_back(std::move(path));
+  }
+}
+
+// ldconfig's format: directories split by whitespace, commas or colons;
+// `include` globs are relative to the including file.
+void ReadLdSoConf(const std::filesystem::path& file, int depth,
+                  std::vector<std::filesystem::path>* directories) {
+  if (depth > 8) {
+    return;
+  }
+  std::ifstream input(file);
+  std::string line;
+  while (std::getline(input, line)) {
+    line = line.substr(0, line.find('#'));
+    std::replace_if(
+        line.begin(), line.end(),
+        [](char c) { return c == ',' || c == ':' || c == '\t'; }, ' ');
+    std::istringstream words(line);
+    std::string word;
+    if (!(words >> word) || word == "hwcap") {
+      continue;
+    }
+    if (word != "include") {
+      do {
+        if (word.front() == '/') {
+          AddUnique(directories, word);
+        }
+      } while (words >> word);
+      continue;
+    }
+    while (words >> word) {
+      const std::filesystem::path pattern =
+          word.front() == '/' ? std::filesystem::path(word)
+                              : file.parent_path() / word;
+      glob_t matches{};
+      if (glob(pattern.c_str(), 0, nullptr, &matches) == 0) {
+        for (std::size_t index = 0; index < matches.gl_pathc; ++index) {
+          ReadLdSoConf(matches.gl_pathv[index], depth + 1, directories);
+        }
+      }
+      globfree(&matches);
+    }
+  }
+}
+
+bool ElfMatchesThisBuild(const std::filesystem::path& path) {
+  std::ifstream input(path, std::ios::binary);
+  unsigned char header[20] = {};
+  if (!input.read(reinterpret_cast<char*>(header), sizeof(header))) {
+    return false;
+  }
+  const std::uint16_t machine =
+      static_cast<std::uint16_t>(header[18] | (header[19] << 8));
+  return std::memcmp(header, ELFMAG, SELFMAG) == 0 &&
+         header[EI_CLASS] == (sizeof(void*) == 8 ? ELFCLASS64 : ELFCLASS32) &&
+         header[EI_DATA] == ELFDATA2LSB && machine == kElfMachine;
+}
+
+// glibc reports "<soname>: cannot open shared object file: ..." for a
+// DT_NEEDED entry no search path holds.
+std::string MissingLibrary(std::string_view error) {
+  const std::size_t end = error.find(": cannot open shared object file");
+  if (end == std::string_view::npos ||
+      error.substr(0, end).find('/') != std::string_view::npos) {
+    return {};
+  }
+  return std::string(error.substr(0, end));
+}
+
+std::string FindHostLibrary(
+    const std::string& name,
+    const std::vector<std::filesystem::path>& directories) {
+  for (const std::filesystem::path& directory : directories) {
+    const std::filesystem::path path = directory / name;
+    std::error_code error;
+    if (std::filesystem::is_regular_file(path, error) &&
+        ElfMatchesThisBuild(path)) {
+      return path.string();
+    }
+  }
+  return {};
+}
+
+constexpr int kResolveLoads = 20;
+constexpr int kResolveFails = 21;
+
+// Runs in the forked child. Writes "L" and the preloads, or "F" and the
+// dlerror text, one per line.
+int ResolveHostIcdLibraryInChild(
+    const std::string& library,
+    const std::vector<std::filesystem::path>& directories, int output) {
+  std::vector<std::string> pending = {library};
+  std::vector<std::string> preloads;
+  std::vector<std::string> looked_up;
+  std::string failure = "too many missing libraries";
+  for (int step = 0; step < 64 && !pending.empty(); ++step) {
+    const std::string target = pending.back();
+    if (dlopen(target.c_str(), RTLD_NOW | RTLD_LOCAL) != nullptr) {
+      pending.pop_back();
+      if (!pending.empty()) {
+        preloads.push_back(target);
+      }
+      continue;
+    }
+    const char* raw = dlerror();
+    failure = raw != nullptr ? raw : "dlopen failed";
+    const std::string missing = MissingLibrary(failure);
+    if (missing.empty() || std::find(looked_up.begin(), looked_up.end(),
+                                     missing) != looked_up.end()) {
+      break;
+    }
+    looked_up.push_back(missing);
+    const std::string found = FindHostLibrary(missing, directories);
+    if (found.empty()) {
+      break;
+    }
+    pending.push_back(found);
+  }
+  std::string message = pending.empty() ? "L\n" : "F\n" + failure + "\n";
+  if (pending.empty()) {
+    for (const std::string& preload : preloads) {
+      message += preload + "\n";
+    }
+  }
+  for (std::size_t written = 0; written < message.size();) {
+    const ssize_t count =
+        write(output, message.data() + written, message.size() - written);
+    if (count < 0 && errno == EINTR) {
+      continue;
+    }
+    if (count <= 0) {
+      break;
+    }
+    written += static_cast<std::size_t>(count);
+  }
+  return pending.empty() ? kResolveLoads : kResolveFails;
 }
 
 constexpr int kProbeHardware = 10;
@@ -387,28 +596,8 @@ HostVulkanDevices ProbeHostVulkanDevices() {
     }
     _exit(ProbeHostVulkanDevicesInChild());
   }
-  constexpr auto kTimeout = std::chrono::seconds(5);
-  const auto deadline = std::chrono::steady_clock::now() + kTimeout;
   int status = 0;
-  pid_t waited = 0;
-  for (;;) {
-    waited = waitpid(child, &status, WNOHANG);
-    if (waited < 0 && errno == EINTR) {
-      continue;
-    }
-    if (waited != 0 || std::chrono::steady_clock::now() >= deadline) {
-      break;
-    }
-    std::this_thread::sleep_for(std::chrono::milliseconds(10));
-  }
-  if (waited <= 0) {
-    // Timed out, or waitpid failed: never leave a hung probe behind.
-    kill(child, SIGKILL);
-    while (waitpid(child, &status, 0) < 0 && errno == EINTR) {
-    }
-    return HostVulkanDevices::kUnknown;
-  }
-  if (!WIFEXITED(status)) {
+  if (!WaitForChild(child, &status) || !WIFEXITED(status)) {
     return HostVulkanDevices::kUnknown;
   }
   switch (WEXITSTATUS(status)) {
@@ -506,9 +695,159 @@ std::string SelectVulkanIcdManifest(
   return {};
 }
 
+std::vector<std::filesystem::path> HostLibraryDirectories(
+    const std::filesystem::path& ld_so_conf) {
+  std::vector<std::filesystem::path> directories;
+  ReadLdSoConf(ld_so_conf, 0, &directories);
+  for (const char* directory : kHostLibraryDirectories) {
+    AddUnique(&directories, directory);
+  }
+  return directories;
+}
+
+std::string IcdManifestLibrary(const std::filesystem::path& manifest) {
+  std::ifstream input(manifest);
+  if (!input) {
+    return {};
+  }
+  const nlohmann::json json = nlohmann::json::parse(input, nullptr, false);
+  if (!json.is_object()) {
+    return {};
+  }
+  const auto icd = json.find("ICD");
+  if (icd == json.end() || !icd->is_object()) {
+    return {};
+  }
+  const auto path = icd->find("library_path");
+  if (path == icd->end() || !path->is_string()) {
+    return {};
+  }
+  const std::string library = path->get<std::string>();
+  if (library.empty() || library.front() == '/' ||
+      library.find('/') == std::string::npos) {
+    return library;
+  }
+  return (manifest.parent_path() / library).string();
+}
+
+HostIcdLoad ResolveHostIcdLibrary(
+    const std::string& library,
+    const std::vector<std::filesystem::path>& directories) {
+  HostIcdLoad load;
+  int pipe_fds[2];
+  if (pipe2(pipe_fds, O_CLOEXEC) != 0) {
+    return load;
+  }
+  std::fflush(nullptr);
+  const pid_t child = fork();
+  if (child < 0) {
+    close(pipe_fds[0]);
+    close(pipe_fds[1]);
+    return load;
+  }
+  if (child == 0) {
+    close(pipe_fds[0]);
+    SilenceChildOutput();
+    _exit(ResolveHostIcdLibraryInChild(library, directories, pipe_fds[1]));
+  }
+  close(pipe_fds[1]);
+  int status = 0;
+  const bool exited = WaitForChild(child, &status);
+  // Non-blocking: a process the driver spawned may still hold the write end.
+  fcntl(pipe_fds[0], F_SETFL, O_NONBLOCK);
+  std::string output;
+  char buffer[4096];
+  for (;;) {
+    const ssize_t count = read(pipe_fds[0], buffer, sizeof(buffer));
+    if (count < 0 && errno == EINTR) {
+      continue;
+    }
+    if (count <= 0) {
+      break;
+    }
+    output.append(buffer, static_cast<std::size_t>(count));
+  }
+  close(pipe_fds[0]);
+  if (!exited || !WIFEXITED(status)) {
+    return load;
+  }
+  std::istringstream lines(output);
+  std::string line;
+  std::getline(lines, line);
+  if (WEXITSTATUS(status) == kResolveLoads && line == "L") {
+    load.outcome = HostIcdLoad::Outcome::kLoads;
+    while (std::getline(lines, line)) {
+      if (!line.empty()) {
+        load.preloads.push_back(line);
+      }
+    }
+  } else if (WEXITSTATUS(status) == kResolveFails && line == "F") {
+    load.outcome = HostIcdLoad::Outcome::kFails;
+    std::getline(lines, load.error);
+  }
+  return load;
+}
+
+bool LoadPinnedHostIcds(const std::string& manifests) {
+  // The host's own ld.so finds every dependency through ld.so.cache; only the
+  // AppImage's bundled linker misses directories such as Gentoo's
+  // /usr/lib/llvm/<N>/lib64.
+  if (!EnvSet("SHARUN_DIR")) {
+    return true;
+  }
+  const auto started = std::chrono::steady_clock::now();
+  const std::vector<std::filesystem::path> directories =
+      HostLibraryDirectories("/etc/ld.so.conf");
+  bool any_loads = false;
+  std::string_view rest = manifests;
+  while (!rest.empty()) {
+    const std::size_t colon = rest.find(':');
+    const std::string manifest(rest.substr(0, colon));
+    rest = colon == std::string_view::npos ? std::string_view()
+                                           : rest.substr(colon + 1);
+    const std::string library = IcdManifestLibrary(manifest);
+    if (library.empty()) {
+      any_loads = true;  // Unreadable here; leave it to the loader.
+      continue;
+    }
+    const HostIcdLoad load = ResolveHostIcdLibrary(library, directories);
+    if (load.outcome == HostIcdLoad::Outcome::kUnknown) {
+      std::fprintf(stderr, "  [runtime] vulkan: could not check %s\n",
+                   library.c_str());
+      any_loads = true;
+      continue;
+    }
+    if (load.outcome == HostIcdLoad::Outcome::kFails) {
+      std::fprintf(stderr, "  [runtime] vulkan: %s cannot load: %s\n",
+                   library.c_str(), load.error.c_str());
+      continue;
+    }
+    bool preloaded = true;
+    for (const std::string& preload : load.preloads) {
+      if (dlopen(preload.c_str(), RTLD_NOW | RTLD_LOCAL) == nullptr) {
+        const char* reason = dlerror();
+        std::fprintf(stderr, "  [runtime] vulkan: cannot load host %s: %s\n",
+                     preload.c_str(), reason != nullptr ? reason : "");
+        preloaded = false;
+        break;
+      }
+      std::fprintf(stderr, "  [runtime] vulkan: loaded host %s for %s\n",
+                   preload.c_str(), library.c_str());
+    }
+    any_loads = any_loads || preloaded;
+  }
+  std::fprintf(stderr, "  [runtime] vulkan: host driver check %lld ms\n",
+               static_cast<long long>(
+                   std::chrono::duration_cast<std::chrono::milliseconds>(
+                       std::chrono::steady_clock::now() - started)
+                       .count()));
+  return any_loads;
+}
+
 bool ApplyGraphicsLaunchPolicy(RuntimeConfig* runtime_config,
                                std::string* error, HostVulkanProbe probe,
-                               HostGpuDetector detect_gpus) {
+                               HostGpuDetector detect_gpus,
+                               HostIcdLoader load_icds) {
   const RuntimeConfig& config = *runtime_config;
   if (!RuntimeConfig::IsValidPresentMode(config.present_mode())) {
     if (error != nullptr) *error = "cannot apply an invalid present mode";
@@ -547,7 +886,7 @@ bool ApplyGraphicsLaunchPolicy(RuntimeConfig* runtime_config,
   }
   const std::vector<HostGpu> gpus = detect_gpus();
   VulkanIcdPolicy icd;
-  if (!ApplyVulkanIcdPolicy(gpus, &icd, error)) {
+  if (!ApplyVulkanIcdPolicy(gpus, load_icds, &icd, error)) {
     return false;
   }
   if (icd.vendor == 0 && !icd.user_pinned && probe != nullptr) {

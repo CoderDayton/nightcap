@@ -612,6 +612,26 @@ target_link_libraries(supported_launch_policy_test PRIVATE
   Mocktail::Runtime
   GTest::gtest_main
 )
+# A driver whose dependency sits outside every linker search path, like a
+# host libvulkan_radeon.so needing Gentoo's /usr/lib/llvm/<N>/lib64 under
+# the AppImage's bundled linker.
+add_library(host_icd_dep_fixture SHARED host_icd_dep_fixture.cc)
+set_target_properties(host_icd_dep_fixture PROPERTIES
+  OUTPUT_NAME nightcap_host_icd_dep
+  SOVERSION 1
+  LIBRARY_OUTPUT_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/host_icd_fixture/deps
+)
+add_library(host_icd_fixture SHARED host_icd_fixture.cc)
+target_link_libraries(host_icd_fixture PRIVATE host_icd_dep_fixture)
+set_target_properties(host_icd_fixture PROPERTIES
+  SKIP_BUILD_RPATH ON
+  LIBRARY_OUTPUT_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/host_icd_fixture/icd
+)
+target_compile_definitions(supported_launch_policy_test PRIVATE
+  "NIGHTCAP_TEST_HOST_ICD=\"$<TARGET_FILE:host_icd_fixture>\""
+  "NIGHTCAP_TEST_HOST_ICD_DEP_DIR=\"$<TARGET_FILE_DIR:host_icd_dep_fixture>\""
+)
+add_dependencies(supported_launch_policy_test host_icd_fixture)
 
 add_executable(process_launch_policy_test process_launch_policy_test.cc)
 target_link_libraries(process_launch_policy_test PRIVATE

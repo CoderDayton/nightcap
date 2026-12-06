@@ -59,15 +59,43 @@ std::vector<HostGpu> DetectHostGpus();
 
 using HostGpuDetector = std::vector<HostGpu> (*)();
 
+std::vector<std::filesystem::path> HostLibraryDirectories(
+    const std::filesystem::path& ld_so_conf);
+
+std::string IcdManifestLibrary(const std::filesystem::path& manifest);
+
+struct HostIcdLoad {
+  enum class Outcome { kLoads, kFails, kUnknown };
+  Outcome outcome = Outcome::kUnknown;
+  std::vector<std::string> preloads;  // Dependencies first.
+  std::string error;
+};
+
+// Loads `library` in a short-lived child. A dependency the running linker
+// cannot find is looked up by name in `directories` and loaded by full path
+// first. kUnknown when the child crashed or timed out.
+HostIcdLoad ResolveHostIcdLibrary(
+    const std::string& library,
+    const std::vector<std::filesystem::path>& directories);
+
+// Makes the pinned (colon-separated) ICD manifests loadable in this process,
+// preloading host dependencies the bundled linker cannot see. Only acts in
+// a sharun bundle (AppImage); false when no pinned driver can load.
+bool LoadPinnedHostIcds(const std::string& manifests);
+
+using HostIcdLoader = bool (*)(const std::string& manifests);
+
 // Publishes the resolved graphics backend before the managed payload updater
 // starts. OpenGL is a strict system EGL/GLES path; it never silently retries
 // through ANGLE/Vulkan or accepts a window without a real graphics context.
-// When direct Vulkan has no pinned driver and `probe` finds no hardware
-// device, `config` is switched to OpenGL.
+// A pinned driver that `load_icds` cannot load is dropped. When direct Vulkan
+// then has no pinned driver and `probe` finds no hardware device, `config`
+// is switched to OpenGL.
 bool ApplyGraphicsLaunchPolicy(RuntimeConfig* config,
                                std::string* error = nullptr,
                                HostVulkanProbe probe = ProbeHostVulkanDevices,
-                               HostGpuDetector detect_gpus = DetectHostGpus);
+                               HostGpuDetector detect_gpus = DetectHostGpus,
+                               HostIcdLoader load_icds = LoadPinnedHostIcds);
 
 }  // namespace runtime
 }  // namespace mocktail
