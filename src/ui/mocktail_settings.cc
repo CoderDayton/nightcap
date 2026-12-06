@@ -98,7 +98,9 @@ list.boxed-list, .card {
   border-radius: 99px; padding: 2px 12px; font-size: smaller;
   background-color: rgba(255, 255, 255, 0.07);
 }
-.sidebar-title { font-size: 1.15em; text-shadow: 0 1px 2px alpha(black, 0.35); }
+.sidebar-title {
+  font-size: 1.15em; text-shadow: 0 1px 2px alpha(black, 0.35); padding-left: 0;
+}
 .sidebar-logo { -gtk-icon-shadow: 0 1px 2px alpha(black, 0.35); }
 .notice-bar {
   min-height: 54px; padding-right: 6px; background-color: @window_bg_color;
@@ -2921,7 +2923,19 @@ GtkWidget* BuildSidebarTitle() {
   GtkWidget* label = gtk_label_new("Nightcap");
   gtk_widget_add_css_class(label, "title");
   gtk_widget_add_css_class(label, "sidebar-title");
-  gtk_box_append(GTK_BOX(box), label);
+  gtk_label_set_xalign(GTK_LABEL(label), 0);
+  // Tells this app apart from the Mac edition.
+  GtkWidget* edition = gtk_label_new("Android edition");
+  gtk_widget_add_css_class(edition, "caption");
+  gtk_widget_add_css_class(edition, "dim-label");
+  gtk_label_set_xalign(GTK_LABEL(edition), 0);
+  GtkWidget* text = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+  gtk_widget_set_valign(text, GTK_ALIGN_CENTER);
+  // Replaces the header-bar title padding, which the caption doesn't get.
+  gtk_widget_set_margin_start(text, 12);
+  gtk_box_append(GTK_BOX(text), label);
+  gtk_box_append(GTK_BOX(text), edition);
+  gtk_box_append(GTK_BOX(box), text);
   return box;
 }
 
