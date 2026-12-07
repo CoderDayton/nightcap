@@ -70,6 +70,39 @@ TEST(VulkanEtc2EmulationTest, TranscodesToBcUnlessSwitchedOff) {
   EXPECT_FALSE(Etc2BcTranscodeEnabled("0"));
 }
 
+TEST(VulkanEtc2EmulationTest, SkipsGpuBcTranscodeOnSoftwareAndHasvkIntel) {
+  VkPhysicalDeviceProperties properties{};
+  properties.deviceType = VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU;
+  properties.vendorID = 0x10de;
+  properties.apiVersion = VK_API_VERSION_1_2;
+  EXPECT_TRUE(GpuBcTranscodeSupported(properties));
+
+  properties.deviceType = VK_PHYSICAL_DEVICE_TYPE_CPU;
+  properties.vendorID = 0x10005;
+  properties.apiVersion = VK_API_VERSION_1_4;
+  EXPECT_FALSE(GpuBcTranscodeSupported(properties));
+
+  // Ivy Bridge, Haswell, Bay Trail and Cherry View are matched by PCI ID, so
+  // hasvk_report_vk_1_3_version=true does not bring the hang back.
+  properties.deviceType = VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU;
+  properties.vendorID = 0x8086;
+  for (const std::uint32_t id : {0x0162u, 0x0412u, 0x0d26u, 0x0f31u, 0x22b0u}) {
+    SCOPED_TRACE(id);
+    properties.deviceID = id;
+    properties.apiVersion = VK_MAKE_API_VERSION(0, 1, 2, 335);
+    EXPECT_FALSE(GpuBcTranscodeSupported(properties));
+    properties.apiVersion = VK_API_VERSION_1_3;
+    EXPECT_FALSE(GpuBcTranscodeSupported(properties));
+  }
+  // Broadwell, and Skylake on a Mesa older than 22.0 that reports 1.2.
+  for (const std::uint32_t id : {0x1616u, 0x1916u}) {
+    SCOPED_TRACE(id);
+    properties.deviceID = id;
+    properties.apiVersion = VK_API_VERSION_1_2;
+    EXPECT_TRUE(GpuBcTranscodeSupported(properties));
+  }
+}
+
 TEST(VulkanEtc2EmulationTest, ParsesSmallTextureUpscale) {
   EXPECT_EQ(SmallTextureUpscale(nullptr), 4u);
   EXPECT_EQ(SmallTextureUpscale(""), 4u);

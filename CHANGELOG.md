@@ -26,6 +26,8 @@ Release notes on GitHub are taken from the matching section here.
   folder, instead of closing with "could not open the game window". If the driver still can't load, it
   falls back to OpenGL.
 - A Roblox link Nightcap can't read, passed without `--launch-uri`, says why instead of "unknown argument".
+- Vulkan on Ivy Bridge, Haswell, Bay Trail and Cherry View Intel graphics no longer crashes at startup.
+  Textures there stay decoded instead of being compressed to BC7 on the GPU, which hung it.
 
 ## [0.6.0] - 2026-12-04
 

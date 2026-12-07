@@ -58,6 +58,12 @@ bool Etc2SupportAdvertised();
 // decoded, anything else (or unset) transcodes.
 bool Etc2BcTranscodeEnabled(const char* value);
 
+// Whether the GPU may encode BC textures. Software Vulkan encodes about a
+// hundred times slower than a GPU. Our BC7 encoder hangs Haswell's GPU and the
+// device is lost; Ivy Bridge, Bay Trail and Cherry View, on the same Mesa
+// driver, are skipped with it, matched by PCI ID.
+bool GpuBcTranscodeSupported(const VkPhysicalDeviceProperties& properties);
+
 // Factor for ETC2 colour images up to kSmallTextureMaxExtent: 1 leaves them;
 // 2, 4 or 8 add log2(factor) levels above the image's own, upscaled from
 // level 0. 4 unless MOCKTAIL_SMALL_TEXTURE_UPSCALE holds a number, which is
