@@ -36,6 +36,10 @@ on:
         type: choice
         options: [stable, nightly]
         default: stable
+      site_only:
+        description: Republish the site and the served repository without building
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -56,6 +60,7 @@ jobs:
     outputs:
       channel: ${{ steps.plan.outputs.channel }}
       publish: ${{ steps.plan.outputs.publish }}
+      site_only: ${{ steps.plan.outputs.site_only }}
     steps:
       - name: Choose branch and publishing
         id: plan
@@ -65,10 +70,12 @@ jobs:
           REF: ${{ github.ref }}
           REPOSITORY: ${{ github.repository }}
           INPUT_CHANNEL: ${{ inputs.channel }}
+          INPUT_SITE_ONLY: ${{ inputs.site_only }}
         run: |
           set -Eeuo pipefail
           channel=stable
           publish=false
+          site_only=false
           # Forks have no signing key and no Pages site of ours.
           if [[ "$REPOSITORY" == CoderDayton/nightcap ]]; then
             if [[ "$REF" == refs/tags/v* ]]; then
@@ -79,11 +86,14 @@ jobs:
             elif [[ "$REF" == refs/heads/main && "$EVENT" == workflow_dispatch ]]; then
               channel="${INPUT_CHANNEL:-stable}"
               publish=true
+              if [[ "$INPUT_SITE_ONLY" == true ]]; then
+                site_only=true
+              fi
             fi
           fi
           [[ "$channel" == stable || "$channel" == nightly ]]
-          printf 'channel=%s\npublish=%s\n' "$channel" "$publish" |
-            tee -a "$GITHUB_OUTPUT"
+          printf 'channel=%s\npublish=%s\nsite_only=%s\n' \
+            "$channel" "$publish" "$site_only" | tee -a "$GITHUB_OUTPUT"
 
       # A queued publish replaces an older queued one, and a tag whose Flatpak
       # is cancelled that way never gets its release. Queue it again.
@@ -126,6 +136,9 @@ jobs:
     env:
       CHANNEL: ${{ needs.plan.outputs.channel }}
       MOCKTAIL_PUBLISH: ${{ needs.plan.outputs.publish }}
+      # Only the site changes: the served repository is mirrored, re-signed,
+      # checked and published again without a build.
+      SITE_ONLY: ${{ needs.plan.outputs.site_only }}
       PAGES_REPO_URL: https://coderdayton.github.io/nightcap/repo/
       APP_REF_PREFIX: app/io.github.CoderDayton.nightcap/x86_64
     steps:
@@ -208,7 +221,7 @@ jobs:
           echo "changed=$changed" >>"$GITHUB_OUTPUT"
 
       - name: Build Flatpak repository
-        if: steps.changed.outputs.changed == 'true'
+        if: steps.changed.outputs.changed == 'true' && env.SITE_ONLY != 'true'
         shell: bash
         run: |
           set -Eeuo pipefail
@@ -264,7 +277,7 @@ jobs:
             "${expected[@]}"
 
       - name: Build Flatpak bundle
-        if: steps.changed.outputs.changed == 'true'
+        if: steps.changed.outputs.changed == 'true' && env.SITE_ONLY != 'true'
         shell: bash
         run: |
           set -Eeuo pipefail
@@ -284,8 +297,8 @@ jobs:
         run: |
           set -Eeuo pipefail
           # The site always offers the stable bundle, from the stable branch
-          # it serves, whichever branch this run built.
-          if [[ "$CHANNEL" != stable ]]; then
+          # it serves, whichever branch this run built, if any.
+          if [[ "$CHANNEL" != stable || "$SITE_ONLY" == true ]]; then
             flatpak build-bundle --arch=x86_64 \
               --gpg-keys=nightcap-flatpak.gpg repo Nightcap-x86_64.flatpak \
               io.github.CoderDayton.nightcap stable
@@ -294,7 +307,7 @@ jobs:
             repo Nightcap-x86_64.flatpak nightcap-flatpak.gpg public
 
       - name: Upload Flatpak
-        if: steps.changed.outputs.changed == 'true'
+        if: steps.changed.outputs.changed == 'true' && env.SITE_ONLY != 'true'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: ${{ env.CHANNEL == 'stable' && 'Nightcap-x86_64-flatpak' || 'Nightcap-nightly-x86_64-flatpak' }}
