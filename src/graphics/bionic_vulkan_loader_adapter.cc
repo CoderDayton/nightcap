@@ -2165,12 +2165,20 @@ VKAPI_ATTR VkResult VKAPI_CALL vkCreateDevice(
     }
   }
   // BC images need textureCompressionBC, which an Android app never asks for.
-  // Software Vulkan transcodes about a hundred times slower than a GPU, so
-  // it keeps decoding. With Compress Textures off the feature stays on, so
-  // textures can still be BC once video memory runs low.
+  // A GPU that cannot encode BC keeps decoding. With Compress Textures off the
+  // feature stays on, so textures can still be BC once video memory runs low.
   bool bc_textures = false;
   VkBool32 requested_features2_bc = VK_FALSE;
-  if (etc2_emulated && properties.deviceType != VK_PHYSICAL_DEVICE_TYPE_CPU) {
+  const bool gpu_bc = mocktail::graphics::GpuBcTranscodeSupported(properties);
+  if (etc2_emulated && !gpu_bc &&
+      properties.deviceType != VK_PHYSICAL_DEVICE_TYPE_CPU) {
+    std::fprintf(stderr,
+                 "  [vulkan] BC textures off on %s (%04x:%04x): the BC7 "
+                 "encoder can hang it, so ETC2/EAC textures stay decoded\n",
+                 properties.deviceName, properties.vendorID,
+                 properties.deviceID);
+  }
+  if (etc2_emulated && gpu_bc) {
     VkPhysicalDeviceFeatures supported{};
     if (const auto host_get_features =
             reinterpret_cast<PFN_vkGetPhysicalDeviceFeatures>(

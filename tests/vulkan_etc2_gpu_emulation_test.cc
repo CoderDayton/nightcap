@@ -853,6 +853,30 @@ TEST(VulkanEtc2GpuEmulationTest, KeepsTheImageDecodedWhenBcCreationFails) {
   CloseTestDevices(&devices);
 }
 
+// A device that keeps no texture as BC never builds or self-tests the BC7
+// encoder, which hangs Haswell's GPU.
+TEST(VulkanEtc2GpuEmulationTest, SkipsTheBcEncoderWhenNoTextureCanBeBc) {
+  std::vector<VulkanTestDevice> devices = OpenTestDevices();
+  if (devices.empty()) {
+    GTEST_SKIP() << "no Vulkan device with a graphics and compute queue";
+  }
+  for (VulkanTestDevice& vk : devices) {
+    SCOPED_TRACE(vk.name);
+    VulkanEtc2Emulation emulation;
+    emulation.RegisterDevice(vk.device, vk.physical_device, true, vk.memory,
+                             vk.get_device_proc_addr, false, false, false);
+    emulation.RegisterQueue(vk.device, vk.queue, vk.family);
+    ::testing::internal::CaptureStderr();
+    const bool enabled =
+        emulation.EnableGpuDecode(vk.device, vk.queue, vk.family);
+    const std::string log = ::testing::internal::GetCapturedStderr();
+    ASSERT_TRUE(enabled) << log;
+    EXPECT_NE(log.find("BC7 encoder not built"), std::string::npos) << log;
+    emulation.DestroyDevice(vk.device);
+  }
+  CloseTestDevices(&devices);
+}
+
 // With Compress Textures off, textures stay decoded until video memory runs
 // low, new ones are BC7 while it is low, so a small GPU does not run out, and
 // decoded again once it frees up. Without the fallback they stay decoded.

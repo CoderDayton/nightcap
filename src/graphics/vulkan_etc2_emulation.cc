@@ -173,6 +173,29 @@ bool Etc2SupportAdvertised(const char* value) { return OnUnlessZero(value); }
 
 bool Etc2BcTranscodeEnabled(const char* value) { return OnUnlessZero(value); }
 
+bool GpuBcTranscodeSupported(const VkPhysicalDeviceProperties& properties) {
+  constexpr std::uint32_t kIntelVendorId = 0x8086;
+  // Ivy Bridge, Haswell and Bay Trail (Mesa's crocus_pci_ids.h), then Cherry
+  // View. Matched by ID: hasvk_report_vk_1_3_version=true makes them report
+  // Vulkan 1.3, and Mesa before 22.0 reports 1.2 on newer Intel GPUs too.
+  constexpr std::uint32_t kHangingIntelIds[] = {
+      0x0152, 0x0162, 0x0156, 0x0166, 0x015a, 0x016a, 0x0402, 0x0412, 0x0422,
+      0x0406, 0x0416, 0x0426, 0x040a, 0x041a, 0x042a, 0x040b, 0x041b, 0x042b,
+      0x040e, 0x041e, 0x042e, 0x0c02, 0x0c12, 0x0c22, 0x0c06, 0x0c16, 0x0c26,
+      0x0c0a, 0x0c1a, 0x0c2a, 0x0c0b, 0x0c1b, 0x0c2b, 0x0c0e, 0x0c1e, 0x0c2e,
+      0x0a02, 0x0a12, 0x0a22, 0x0a06, 0x0a16, 0x0a26, 0x0a0a, 0x0a1a, 0x0a2a,
+      0x0a0b, 0x0a1b, 0x0a2b, 0x0a0e, 0x0a1e, 0x0a2e, 0x0d02, 0x0d12, 0x0d22,
+      0x0d06, 0x0d16, 0x0d26, 0x0d0a, 0x0d1a, 0x0d2a, 0x0d0b, 0x0d1b, 0x0d2b,
+      0x0d0e, 0x0d1e, 0x0d2e, 0x0f31, 0x0f32, 0x0f33, 0x0157, 0x0155, 0x22b0,
+      0x22b1, 0x22b2, 0x22b3};
+  if (properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_CPU) {
+    return false;
+  }
+  return properties.vendorID != kIntelVendorId ||
+         std::find(std::begin(kHangingIntelIds), std::end(kHangingIntelIds),
+                   properties.deviceID) == std::end(kHangingIntelIds);
+}
+
 bool Etc2SupportAdvertised() {
   static const bool advertised =
       Etc2SupportAdvertised(std::getenv("MOCKTAIL_ADVERTISE_ETC2"));
@@ -5991,15 +6014,22 @@ bool VulkanEtc2Emulation::EnableGpuDecode(VkDevice device, VkQueue queue,
   }
   if (dev->gpu != nullptr) {
     std::fprintf(stderr,
-                 "  [vulkan] ETC2 GPU decode enabled; reusing the decoder and "
-                 "BC encoder of the kept device\n");
+                 "  [vulkan] ETC2 GPU decode enabled; reusing the decoder%s of "
+                 "the kept device\n",
+                 dev->gpu->TranscodeBuilt() ? " and BC encoder" : "");
     return true;
   }
-  const bool background = (dev->bc_textures || dev->bc_fallback) &&
-                          state_->encoder_build_wait.has_value();
+  const bool any_bc = dev->bc_textures || dev->bc_fallback;
+  const bool background = any_bc && state_->encoder_build_wait.has_value();
   std::string error;
   std::unique_ptr<Etc2GpuDecoder> decoder = Etc2GpuDecoder::Create(
-      device, dev->get_device_proc_addr, &error, !background);
+      device, dev->get_device_proc_addr, &error, any_bc && !background);
+  if (decoder != nullptr && !any_bc) {
+    // Create leaves an unbuilt encoder awaited; nothing will build it.
+    decoder->DisableTranscode();
+    std::fprintf(stderr, "  [vulkan] BC7 encoder not built; no texture is "
+                         "kept as BC on this device\n");
+  }
   if (decoder == nullptr ||
       !decoder->SelfTest(queue, queue_family, dev->memory, &error)) {
     std::fprintf(stderr,
