@@ -44,6 +44,19 @@ void SecureErase(char* data, std::size_t size) {
   }
 }
 
+bool HasRobloxScheme(std::string_view argument) {
+  std::string scheme(argument.substr(0, argument.find(':')));
+  if (scheme.size() == argument.size()) {
+    return false;
+  }
+  for (char& character : scheme) {
+    if (character >= 'A' && character <= 'Z') {
+      character = static_cast<char>(character - 'A' + 'a');
+    }
+  }
+  return scheme == "roblox" || scheme == "roblox-player";
+}
+
 }  // namespace
 
 CommandLineParseResult ParseCommandLine(int argc, const char* const argv[]) {
@@ -138,7 +151,10 @@ CommandLineParseResult ParseCommandLine(int argc, const char* const argv[]) {
       const Status launch_status =
           ParseRobloxLaunchUri(argument, &launch_request);
       if (!launch_status.ok()) {
-        result.error = "unknown argument";
+        result.error = HasRobloxScheme(argument)
+                           ? "invalid Roblox launch URI: " +
+                                 launch_status.message()
+                           : "unknown argument";
         return result;
       }
       result.options.raw_launch_argument = argument;

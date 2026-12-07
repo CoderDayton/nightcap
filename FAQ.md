@@ -69,6 +69,18 @@ address at ipinfo.io once per new server. Only the server's address is sent.
 With the popup off, nothing is looked up, even with the frame rate or ping
 shown.
 
+## Play on roblox.com only says to download Roblox
+
+Some privacy-focused Firefox-based browsers, such as Mullvad Browser and
+Waterfox, block websites from opening other apps. Roblox's page then shows
+its download prompt, and Nightcap never starts. Open `about:config` and add
+these two booleans:
+
+- `network.protocol-handler.external.roblox-player` = `true`
+- `network.protocol-handler.warn-external.roblox-player` = `true`
+
+Play then asks to open the link, and Nightcap starts.
+
 ## Where can I find logs for a bug report?
 
 Nightcap saves logs automatically. Reproduce the issue, close Nightcap, and
