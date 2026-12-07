@@ -190,6 +190,19 @@ TEST(CommandLineTest, RejectsUnsupportedPositionalArgument) {
   EXPECT_EQ(result.error, "unknown argument");
 }
 
+TEST(CommandLineTest, ExplainsWhyAPositionalLaunchUriIsInvalid) {
+  const std::array<const char*, 2> arguments = {
+      "mocktail", "roblox-player:1+launchmode:play+gameinfo:SECRET"};
+
+  const CommandLineParseResult result =
+      ParseCommandLine(arguments.size(), arguments.data());
+
+  EXPECT_FALSE(result);
+  EXPECT_EQ(result.error,
+            "invalid Roblox launch URI: Roblox player launch contract is "
+            "incomplete");
+}
+
 TEST(CommandLineTest, RejectsUnknownOptionBeforeRuntimeWork) {
   const std::array<const char*, 2> arguments = {"mocktail", "--unknown"};
 
