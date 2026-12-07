@@ -18,8 +18,19 @@ userspace hosted by FreeBSD's Linuxulator. It provides the Android ABI and JNI
 pieces the client expects, then connects them to SDL3 and Vulkan or OpenGL on
 the Linux side.
 
+This is the Android edition of Nightcap. The
+[Mac edition](https://github.com/CoderDayton/nightcap-mac) runs Roblox's macOS
+desktop client instead.
+
 Nightcap is an independent community project. It is not affiliated with Roblox
 Corporation or VinegarHQ and does not distribute the Roblox client.
+
+## Two editions
+
+| Edition | Runs | Repo |
+|---|---|---|
+| Nightcap Android | Roblox's Android app | this repo |
+| Nightcap Mac | Roblox's macOS desktop client | [CoderDayton/nightcap-mac](https://github.com/CoderDayton/nightcap-mac) |
 
 ## About this fork
 
