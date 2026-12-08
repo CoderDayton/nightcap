@@ -433,13 +433,15 @@ mocktail_apply_compile_options(vulkan_host_fixture)
 
 add_executable(vulkan_loader_adapter_test vulkan_loader_adapter_test.cc)
 target_link_libraries(vulkan_loader_adapter_test PRIVATE
-  Vulkan::Headers GTest::gtest_main ${CMAKE_DL_LIBS}
+  Vulkan::Headers SDL3::SDL3 GTest::gtest_main ${CMAKE_DL_LIBS}
 )
 target_compile_definitions(vulkan_loader_adapter_test PRIVATE
   MOCKTAIL_VULKAN_HOST_FIXTURE="$<TARGET_FILE:vulkan_host_fixture>"
   MOCKTAIL_VULKAN_ADAPTER="$<TARGET_FILE:stub_vulkan>"
 )
 add_dependencies(vulkan_loader_adapter_test stub_vulkan vulkan_host_fixture)
+# The adapter finds the test's window through symbols the executable exports.
+set_target_properties(vulkan_loader_adapter_test PROPERTIES ENABLE_EXPORTS ON)
 mocktail_apply_compile_options(vulkan_loader_adapter_test)
 
 add_executable(http_client_policy_test http_client_policy_test.cc)
