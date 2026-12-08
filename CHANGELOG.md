@@ -8,9 +8,9 @@ Release notes on GitHub are taken from the matching section here.
 ### Changed
 
 - The settings window's sidebar says "Android edition" under the name, to tell it apart from the Mac app.
-- Runs Roblox 2.749.1425, and new installs start on it. If it can't be downloaded or fails its test launch,
-  the updater installs 2.748.1527 instead, and tries 2.749 again at startup after 6 hours rather than on
-  every launch. ARM64 stays on 2.748.1527.
+- Runs Roblox 2.749.1427, and new installs start on it, from the download mirror. If it can't be downloaded
+  or fails its test launch, the updater installs 2.748.1527 instead, and tries 2.749 again at startup after
+  6 hours rather than on every launch. ARM64 stays on 2.748.1527.
 - Roblox 2.736, 2.742 and 2.746 are no longer supported.
 
 ### Removed
