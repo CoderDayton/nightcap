@@ -53,6 +53,16 @@
     <binary>mocktail</binary>
   </provides>
   <releases>
+    <release version="0.6.1" date="2026-12-08">
+      <description>
+        <ul>
+          <li>Runs Roblox 2.749.1427, and new installs start on it.</li>
+          <li>Vulkan no longer crashes at startup on older Intel graphics such as Haswell.</li>
+          <li>The AppImage loads system Vulkan drivers that need libraries outside /usr/lib.</li>
+          <li>Failed installs and unreadable Roblox links say what went wrong.</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.6.0" date="2026-12-04">
       <description>
         <ul>
