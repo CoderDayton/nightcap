@@ -17,6 +17,7 @@
 #include <mutex>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -221,6 +222,10 @@ struct AdapterState {
     VkAllocationCallbacks allocator{};
   };
   std::vector<DeviceRecord> device_records;
+  // Re-entrant creates by in-process libraries; never adopted into the
+  // app-facing state above.
+  std::unordered_set<VkInstance> nested_instances;
+  std::unordered_set<VkDevice> nested_devices;
   mocktail::graphics::VulkanTextOverlayCompositor text_overlay;
   mocktail::graphics::VulkanEtc2Emulation etc2;
   std::atomic<NotePresentFn> note_present{nullptr};
@@ -426,6 +431,24 @@ struct ThreadCommandBufferDispatchCache {
   AdapterState::DeviceDispatch dispatch{};
 };
 static thread_local ThreadCommandBufferDispatchCache t_command_buffer_cache;
+
+// Re-entrancy guard. In-process libraries resolve Vulkan with dlopen, which
+// lands on this adapter: lsfg-vk's frame generator, for example, creates its
+// own instance and device inside the app's first vkCreateSwapchainKHR. Such
+// creates belong to the library and must not touch the app-facing state.
+static thread_local int t_adapter_call_depth = 0;
+// The instance most recently created re-entrantly on this thread.
+static thread_local VkInstance t_nested_instance = VK_NULL_HANDLE;
+
+class AdapterCallScope final {
+ public:
+  AdapterCallScope() { ++t_adapter_call_depth; }
+  ~AdapterCallScope() { --t_adapter_call_depth; }
+  AdapterCallScope(const AdapterCallScope&) = delete;
+  AdapterCallScope& operator=(const AdapterCallScope&) = delete;
+};
+
+bool AdapterCallInProgress() { return t_adapter_call_depth > 0; }
 
 void InvalidateFastDispatchCaches() {
   g_dispatch_generation.fetch_add(1, std::memory_order_release);
@@ -1709,6 +1732,58 @@ void DestroyStaleKeptDevice(VkDevice device, PFN_vkDestroyDevice host_destroy,
   });
 }
 
+// Forwards a library's device create to the host unmodified, bypassing
+// the adapter's device management while still registering dispatch so
+// the adapter's wrappers continue working for its calls.
+VkResult CreateNestedDevice(VkPhysicalDevice physical_device,
+                            const VkDeviceCreateInfo* create_info,
+                            const VkAllocationCallbacks* allocator,
+                            VkDevice* device) {
+  VkInstance instance = VK_NULL_HANDLE;
+  PFN_vkGetInstanceProcAddr host_get_instance_proc_addr = nullptr;
+  {
+    AdapterState& state = State();
+    std::lock_guard<std::mutex> lock(state.mutex);
+    host_get_instance_proc_addr = state.host_get_instance_proc_addr;
+    instance = t_nested_instance != VK_NULL_HANDLE
+                   ? t_nested_instance
+                   : state.latest_instance;
+  }
+  if (t_nested_instance == VK_NULL_HANDLE) {
+    std::fprintf(stderr,
+                 "  [vulkan] nested VkDevice create without a nested "
+                 "instance; falling back to the app's VkInstance\n");
+  }
+  const auto host_create = reinterpret_cast<PFN_vkCreateDevice>(
+      HostInstanceProc(instance, "vkCreateDevice"));
+  if (host_create == nullptr || host_get_instance_proc_addr == nullptr) {
+    return VK_ERROR_INITIALIZATION_FAILED;
+  }
+  // Any create arriving inside this host call is nested as well.
+  const AdapterCallScope nested_call;
+  const VkResult result =
+      host_create(physical_device, create_info, allocator, device);
+  if (result != VK_SUCCESS) {
+    return result;
+  }
+  {
+    AdapterState& state = State();
+    std::lock_guard<std::mutex> lock(state.mutex);
+    state.nested_devices.insert(*device);
+  }
+  const auto nested_get_device_proc_addr =
+      reinterpret_cast<PFN_vkGetDeviceProcAddr>(
+          host_get_instance_proc_addr(instance, "vkGetDeviceProcAddr"));
+  if (nested_get_device_proc_addr != nullptr) {
+    RegisterHostDeviceDispatch(*device, physical_device,
+                               nested_get_device_proc_addr);
+  }
+  std::fprintf(stderr,
+               "  [vulkan] host VkDevice created for a nested caller; passing "
+               "it through\n");
+  return result;
+}
+
 void PostSwapchainDestroy(const mocktail::graphics::HeldSwapchain& held) {
   if (!held) {
     return;
@@ -1793,6 +1868,9 @@ vkCreateInstance(const VkInstanceCreateInfo* create_info,
   if (!EnsureInitialized() || create_info == nullptr || instance == nullptr) {
     return VK_ERROR_INITIALIZATION_FAILED;
   }
+  // Captured before the scope below, which marks this call itself.
+  const bool reentrant = AdapterCallInProgress();
+  const AdapterCallScope call_scope;
   std::vector<std::string> requested;
   requested.reserve(create_info->enabledExtensionCount);
   for (std::uint32_t index = 0; index < create_info->enabledExtensionCount;
@@ -1845,10 +1923,16 @@ vkCreateInstance(const VkInstanceCreateInfo* create_info,
   }
   std::string key = mocktail::graphics::VulkanInstanceKey(host_info);
   VkInstance kept = VK_NULL_HANDLE;
+  bool nested = false;
   {
     AdapterState& state = State();
     std::lock_guard<std::mutex> lock(state.mutex);
-    kept = state.kept_instance.Take(key);
+    // While the game's instance is active, or inside another adapter call,
+    // a create belongs to a library, not the game.
+    nested = state.active_instance_count != 0 || reentrant;
+    if (!nested) {
+      kept = state.kept_instance.Take(key);
+    }
   }
   VkResult result = VK_SUCCESS;
   if (kept != VK_NULL_HANDLE) {
@@ -1860,19 +1944,28 @@ vkCreateInstance(const VkInstanceCreateInfo* create_info,
   if (result == VK_SUCCESS) {
     AdapterState& state = State();
     std::lock_guard<std::mutex> lock(state.mutex);
-    ++state.active_instance_count;
-    state.latest_instance = *instance;
-    state.latest_instance_key = std::move(key);
-    state.host_get_device_proc_addr.store(
-        reinterpret_cast<PFN_vkGetDeviceProcAddr>(
-            state.host_get_instance_proc_addr(*instance, "vkGetDeviceProcAddr")),
-        std::memory_order_release);
-    std::fprintf(stderr, "  [vulkan] host VkInstance created\n");
-    mocktail::graphics::PinLoadedVulkanDrivers();
-    if (host_application_info.apiVersion != requested_api) {
+    if (nested) {
+      state.nested_instances.insert(*instance);
+      t_nested_instance = *instance;
       std::fprintf(stderr,
-                   "  [vulkan] instance API raised to 1.2 for imported "
-                   "libplacebo device interop\n");
+                   "  [vulkan] host VkInstance created for a nested caller; "
+                   "passing it through\n");
+    } else {
+      ++state.active_instance_count;
+      state.latest_instance = *instance;
+      state.latest_instance_key = std::move(key);
+      state.host_get_device_proc_addr.store(
+          reinterpret_cast<PFN_vkGetDeviceProcAddr>(
+              state.host_get_instance_proc_addr(*instance,
+                                                "vkGetDeviceProcAddr")),
+          std::memory_order_release);
+      std::fprintf(stderr, "  [vulkan] host VkInstance created\n");
+      mocktail::graphics::PinLoadedVulkanDrivers();
+      if (host_application_info.apiVersion != requested_api) {
+        std::fprintf(stderr,
+                     "  [vulkan] instance API raised to 1.2 for imported "
+                     "libplacebo device interop\n");
+      }
     }
   }
   return result;
@@ -1882,6 +1975,21 @@ VKAPI_ATTR void VKAPI_CALL
 vkDestroyInstance(VkInstance instance, const VkAllocationCallbacks* allocator) {
   const auto host_destroy = reinterpret_cast<PFN_vkDestroyInstance>(
       HostInstanceProc(instance, "vkDestroyInstance"));
+  bool nested = false;
+  {
+    AdapterState& state = State();
+    std::lock_guard<std::mutex> lock(state.mutex);
+    nested = state.nested_instances.erase(instance) != 0;
+  }
+  if (nested) {
+    if (instance == t_nested_instance) {
+      t_nested_instance = VK_NULL_HANDLE;
+    }
+    if (host_destroy != nullptr) {
+      host_destroy(instance, allocator);
+    }
+    return;
+  }
   bool kept = false;
   bool parent_of_kept_device = false;
   {
@@ -2053,6 +2161,9 @@ vkGetInstanceProcAddr(VkInstance instance, const char* name) {
     const PFN_vkVoidFunction host = HostInstanceProc(instance, name);
     AdapterState& state = State();
     std::lock_guard<std::mutex> lock(state.mutex);
+    if (instance != state.latest_instance) {
+      return host;
+    }
     state.host_surface_capabilities =
         reinterpret_cast<PFN_vkGetPhysicalDeviceSurfaceCapabilitiesKHR>(host);
     return host != nullptr ? reinterpret_cast<PFN_vkVoidFunction>(
@@ -2064,6 +2175,9 @@ vkGetInstanceProcAddr(VkInstance instance, const char* name) {
     const PFN_vkVoidFunction host = HostInstanceProc(instance, name);
     AdapterState& state = State();
     std::lock_guard<std::mutex> lock(state.mutex);
+    if (instance != state.latest_instance) {
+      return host;
+    }
     state.host_surface_present_modes =
         reinterpret_cast<PFN_vkGetPhysicalDeviceSurfacePresentModesKHR>(host);
     return host != nullptr ? reinterpret_cast<PFN_vkVoidFunction>(
@@ -2111,6 +2225,11 @@ VKAPI_ATTR VkResult VKAPI_CALL vkCreateDevice(
   if (create_info == nullptr || device == nullptr) {
     return VK_ERROR_INITIALIZATION_FAILED;
   }
+  if (AdapterCallInProgress()) {
+    // Checked before the scope below, so only outer calls count.
+    return CreateNestedDevice(physical_device, create_info, allocator, device);
+  }
+  const AdapterCallScope call_scope;
   VkInstance instance = VK_NULL_HANDLE;
   PFN_vkGetInstanceProcAddr host_get_instance_proc_addr = nullptr;
   PFN_vkGetDeviceProcAddr host_get_device_proc_addr = nullptr;
@@ -2439,6 +2558,19 @@ VKAPI_ATTR void VKAPI_CALL
 vkDestroyDevice(VkDevice device, const VkAllocationCallbacks* allocator) {
   const auto host_destroy = reinterpret_cast<PFN_vkDestroyDevice>(
       HostDeviceProc(device, "vkDestroyDevice"));
+  bool nested = false;
+  {
+    AdapterState& state = State();
+    std::lock_guard<std::mutex> lock(state.mutex);
+    nested = state.nested_devices.erase(device) != 0;
+  }
+  if (nested) {
+    RemoveHostDeviceDispatch(device);
+    if (host_destroy != nullptr) {
+      host_destroy(device, allocator);
+    }
+    return;
+  }
   State().text_overlay.DestroyDevice(device);
   if (State().etc2.EncoderBuilding(device)) {
     PostSwapchainDestroy(Retirement().ReleaseIfDevice(device));
@@ -2523,6 +2655,7 @@ VKAPI_ATTR VkResult VKAPI_CALL vkCreateSwapchainKHR(
     VkDevice device, const VkSwapchainCreateInfoKHR* create_info,
     const VkAllocationCallbacks* allocator, VkSwapchainKHR* swapchain) {
   VulkanCallObservation observation("vkCreateSwapchainKHR");
+  const AdapterCallScope nested_call;
   const auto host_create = reinterpret_cast<PFN_vkCreateSwapchainKHR>(
       HostDeviceProc(device, "vkCreateSwapchainKHR"));
   if (host_create == nullptr || create_info == nullptr ||
@@ -2705,6 +2838,7 @@ VKAPI_ATTR VkResult VKAPI_CALL vkAcquireNextImageKHR(
     VkDevice device, VkSwapchainKHR swapchain, std::uint64_t timeout,
     VkSemaphore semaphore, VkFence fence, std::uint32_t* image_index) {
   VulkanCallObservation observation("vkAcquireNextImageKHR");
+  const AdapterCallScope nested_call;
   const PFN_vkAcquireNextImageKHR host_acquire =
       HostDispatchForDevice(device).acquire_next_image;
   if (host_acquire == nullptr) {
@@ -2731,6 +2865,7 @@ VKAPI_ATTR VkResult VKAPI_CALL vkAcquireNextImage2KHR(
     VkDevice device, const VkAcquireNextImageInfoKHR* acquire_info,
     std::uint32_t* image_index) {
   VulkanCallObservation observation("vkAcquireNextImage2KHR");
+  const AdapterCallScope nested_call;
   const PFN_vkAcquireNextImage2KHR host_acquire =
       HostDispatchForDevice(device).acquire_next_image2;
   if (host_acquire == nullptr || acquire_info == nullptr) {
@@ -3175,6 +3310,7 @@ VKAPI_ATTR VkResult VKAPI_CALL vkGetPhysicalDeviceSurfacePresentModesKHR(
 VKAPI_ATTR VkResult VKAPI_CALL
 vkQueuePresentKHR(VkQueue queue, const VkPresentInfoKHR* present_info) {
   VulkanCallObservation observation("vkQueuePresentKHR(adapter)");
+  const AdapterCallScope nested_call;
   AdapterState& state = State();
   const PFN_vkQueuePresentKHR host_present =
       HostDispatchForQueue(queue).queue_present;

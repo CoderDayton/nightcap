@@ -5,6 +5,11 @@ Release notes on GitHub are taken from the matching section here.
 
 ## [Unreleased]
 
+### Fixed
+
+- Enabling lsfg-vk frame generation no longer leaves Roblox with no window. The frame generator's own
+  Vulkan instance and device were adopted as the game's, so Roblox's first frame was never presented.
+
 ## [0.6.1] - 2026-12-08
 
 ### Changed
