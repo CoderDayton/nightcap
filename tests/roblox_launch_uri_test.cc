@@ -221,6 +221,33 @@ TEST(RobloxLaunchUriTest, ParsesClassicWebsiteRequestPrivateGameLaunch) {
   ExpectCanonicalRequestMatches(request);
 }
 
+TEST(RobloxLaunchUriTest, ParsesClassicWebsiteLocalizedPlaceLauncherPaths) {
+  for (const char* path_segment : {
+           "pt",
+           "pt-br",
+           "PT-BR",
+           "zh-hans",
+       }) {
+    const std::string game_segment =
+        std::string_view(path_segment) == "PT-BR" ? "Game" : "game";
+    const std::string uri =
+        "roblox-player:1+launchmode:play+gameinfo:ignored+launchtime:123+"
+        "placelauncherurl:https%3A%2F%2Fwww.roblox.com%2F" +
+        std::string(path_segment) + "%2F" + game_segment +
+        "%2FPlaceLauncher.ashx%3Frequest%3DRequestPrivateGame%26"
+        "browserTrackerId%3D7%26placeId%3D17580461965%26"
+        "linkCode%3Dvip%252Fcode";
+    RobloxExperienceLaunchRequest request;
+
+    const Status status = ParseRobloxLaunchUri(uri, &request);
+
+    ASSERT_TRUE(status.ok()) << path_segment << ": " << status.message();
+    EXPECT_EQ(request.place_id, 17580461965);
+    EXPECT_EQ(request.link_code, "vip/code");
+    ExpectCanonicalRequestMatches(request);
+  }
+}
+
 TEST(RobloxLaunchUriTest, RejectsInvalidOrAmbiguousModernIdentifiers) {
   for (const char* uri : {
            "roblox://experiences/start",
@@ -291,6 +318,16 @@ TEST(RobloxLaunchUriTest, RejectsUntrustedClassicPlaceLauncherUrl) {
            "3Frequest%3DRequestGame%26placeId%3D1",
            "https%3A%2F%2Fwww.roblox.com%2FGame%2FPlaceLauncher.ashx%"
            "3Frequest%3DRequestGame%26placeId%3D1%23fragment",
+           "https%3A%2F%2Fwww.roblox.com%2Fevil%2Fgame%2FPlaceLauncher.ashx%"
+           "3Frequest%3DRequestGame%26placeId%3D1",
+           "https%3A%2F%2Fwww.roblox.com%2F..%2Fgame%2FPlaceLauncher.ashx%"
+           "3Frequest%3DRequestGame%26placeId%3D1",
+           "https%3A%2F%2Fwww.roblox.com%2Fpt%2Fextra%2Fgame%2F"
+           "PlaceLauncher.ashx%3Frequest%3DRequestGame%26placeId%3D1",
+           "https%3A%2F%2Fwww.roblox.com%2Fpt-%2Fgame%2FPlaceLauncher.ashx%"
+           "3Frequest%3DRequestGame%26placeId%3D1",
+           "https%3A%2F%2Fwww.roblox.com%2F12%2Fgame%2FPlaceLauncher.ashx%"
+           "3Frequest%3DRequestGame%26placeId%3D1",
        }) {
     const std::string uri =
         std::string("roblox-player:1+launchmode:play+gameinfo:ignored+") +

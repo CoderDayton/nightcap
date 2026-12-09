@@ -380,6 +380,41 @@ bool HasUrlPart(CURLU* url, CURLUPart part) {
          value.get() != nullptr && value.get()[0] != '\0';
 }
 
+bool IsAsciiLowerAlpha(char ch) { return ch >= 'a' && ch <= 'z'; }
+
+bool IsValidLocaleSegment(std::string_view locale) {
+  const std::size_t dash = locale.find('-');
+  if (dash == std::string_view::npos) {
+    return locale.size() >= 2 && locale.size() <= 3 &&
+           std::all_of(locale.begin(), locale.end(), IsAsciiLowerAlpha);
+  }
+  const std::string_view primary = locale.substr(0, dash);
+  const std::string_view subtag = locale.substr(dash + 1);
+  return primary.size() >= 2 && primary.size() <= 3 && subtag.size() >= 2 &&
+         subtag.size() <= 4 &&
+         std::all_of(primary.begin(), primary.end(), IsAsciiLowerAlpha) &&
+         std::all_of(subtag.begin(), subtag.end(), IsAsciiLowerAlpha);
+}
+
+bool IsAllowedPlaceLauncherPath(std::string_view path) {
+  const std::string normalized = AsciiLower(path);
+  if (normalized == kPlaceLauncherPath) {
+    return true;
+  }
+  if (normalized.size() <= kPlaceLauncherPath.size() + 1 ||
+      normalized.front() != '/') {
+    return false;
+  }
+  if (normalized.compare(normalized.size() - kPlaceLauncherPath.size(),
+                         kPlaceLauncherPath.size(), kPlaceLauncherPath) != 0) {
+    return false;
+  }
+  const std::string_view locale =
+      std::string_view(normalized)
+          .substr(1, normalized.size() - kPlaceLauncherPath.size() - 1);
+  return IsValidLocaleSegment(locale);
+}
+
 Status ParsePlaceLauncherUrl(std::string_view launcher_url,
                              LaunchFields* fields) {
   if (launcher_url.empty() ||
@@ -417,7 +452,7 @@ Status ParsePlaceLauncherUrl(std::string_view launcher_url,
   if (AsciiLower(scheme) != "https" ||
       (normalized_host != "www.roblox.com" && normalized_host != "roblox.com" &&
        normalized_host != "assetgame.roblox.com") ||
-      AsciiLower(path) != kPlaceLauncherPath ||
+      !IsAllowedPlaceLauncherPath(path) ||
       HasUrlPart(parsed.get(), CURLUPART_USER) ||
       HasUrlPart(parsed.get(), CURLUPART_PASSWORD) ||
       HasUrlPart(parsed.get(), CURLUPART_FRAGMENT)) {
