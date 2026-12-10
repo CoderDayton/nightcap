@@ -383,6 +383,34 @@ input:
   }
 }
 
+TEST(RuntimeConfigFileTest, ServerHistoryKeepsTwentyByDefaultAndLoadsFromYaml) {
+  TemporaryDirectory defaulted_directory;
+  const RuntimeConfigLoadResult defaulted = LoadRuntimeConfig(
+      MapEnvironment(), defaulted_directory.Write("version: 1\n"));
+  ASSERT_TRUE(defaulted) << defaulted.error;
+  EXPECT_EQ(defaulted.config.server_history(), 20);
+
+  for (const int servers : {0, 5, 100}) {
+    TemporaryDirectory directory;
+    const RuntimeConfigLoadResult loaded = LoadRuntimeConfig(
+        MapEnvironment(),
+        directory.Write("version: 1\nlauncher:\n  server_history: " +
+                        std::to_string(servers) + "\n"));
+    ASSERT_TRUE(loaded) << loaded.error;
+    EXPECT_EQ(loaded.config.server_history(), servers);
+  }
+
+  for (const char* bad : {"101", "-1", "2.5", "off"}) {
+    TemporaryDirectory directory;
+    const RuntimeConfigLoadResult invalid = LoadRuntimeConfig(
+        MapEnvironment(),
+        directory.Write(std::string("version: 1\nlauncher:\n  server_history: ") +
+                        bad + "\n"));
+    EXPECT_NE(Why(invalid).find("launcher.server_history"), std::string::npos)
+        << bad;
+  }
+}
+
 TEST(RuntimeConfigFileTest, SystemCursorDefaultsOffAndLoadsFromYaml) {
   TemporaryDirectory defaulted_directory;
   const RuntimeConfigLoadResult defaulted = LoadRuntimeConfig(

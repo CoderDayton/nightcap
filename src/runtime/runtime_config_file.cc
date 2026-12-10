@@ -170,6 +170,7 @@ bool ValidateAndMap(const ValueMap& yaml, ValueMap* environment,
       "runtime.headless",
       "auth.use_libsecret",
       "runtime.roblox_library",
+      "launcher.server_history",
       "appearance.theme",
       "graphics.backend",
       "graphics.frame_rate_limit",
@@ -576,6 +577,15 @@ bool ValidateAndMap(const ValueMap& yaml, ValueMap* environment,
     }
     (*environment)["MOCKTAIL_CONTROLLER_DEADZONE"] = *deadzone;
   }
+  if (const auto servers = value("launcher.server_history");
+      servers.has_value()) {
+    if (!nightcap::session::ParseServerHistoryLimit(*servers).has_value()) {
+      *error = "launcher.server_history must be a whole number from 0 to " +
+               std::to_string(nightcap::session::kServerHistoryMax);
+      return false;
+    }
+    (*environment)["NIGHTCAP_SERVER_HISTORY"] = *servers;
+  }
   if (const auto desktop_playability =
           value("compatibility.desktop_playability");
       desktop_playability.has_value()) {
@@ -879,7 +889,7 @@ bool ParseYaml(std::string_view contents, const std::string& source,
                  key == "graphics" || key == "performance" ||
                  key == "audio" || key == "window" || key == "input" ||
                  key == "compatibility" || key == "network" ||
-                 key == "overlay" || key == "assets") {
+                 key == "overlay" || key == "assets" || key == "launcher") {
         valid = ReadMapping(&document, value_node, key, values, error);
       } else if (key == "integrations") {
         valid = ReadNestedMapping(&document, value_node, key, 2, values, error);
@@ -1161,6 +1171,8 @@ bool ExportRuntimeConfigEnvironment(const RuntimeConfig& config,
           "MOCKTAIL_CONTROLLER_DEADZONE",
           std::to_string(config.input_capabilities().controller_deadzone),
           error) &&
+      SetEnvironmentValue("NIGHTCAP_SERVER_HISTORY",
+                          std::to_string(config.server_history()), error) &&
       SetEnvironmentValue("MOCKTAIL_DESKTOP_PLAYABILITY",
                           config.desktop_playability() ? "1" : "0", error) &&
       SetEnvironmentValue("MOCKTAIL_FRAME_RATE_LIMIT",

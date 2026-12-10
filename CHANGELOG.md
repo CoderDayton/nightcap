@@ -5,6 +5,11 @@ Release notes on GitHub are taken from the matching section here.
 
 ## [Unreleased]
 
+### Added
+
+- Nightcap remembers the servers you join, with the code of a private server, in `servers.json` in its
+  state folder. `launcher.server_history` sets how many it keeps: 20 by default, up to 100, or 0 for none.
+
 ### Fixed
 
 - Enabling lsfg-vk frame generation no longer leaves Roblox with no window. The frame generator's own

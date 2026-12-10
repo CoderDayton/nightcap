@@ -32,6 +32,11 @@ runtime:
   # active verified payload.
   # roblox_library: /absolute/path/to/libroblox.so
 
+launcher:
+  # Integer 0-100 (default: 20): servers kept in servers.json in the state
+  # folder. 0 keeps none and empties the list.
+  server_history: 20
+
 auth:
   use_libsecret: false
 

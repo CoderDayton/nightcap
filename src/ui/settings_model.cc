@@ -1222,6 +1222,22 @@ const std::vector<SettingsPage>& SettingsPages() {
             false,
             "Leave the Roblox library empty to run the verified build "
             "Nightcap downloads."},
+           {"Server history",
+            {
+                {"launcher.server_history",
+                 "Servers to remember",
+                 "Kept in servers.json in the state folder, with the codes "
+                 "of private servers. Off keeps none and empties the list "
+                 "when Nightcap next starts.",
+                 SettingKind::kNumber,
+                 {},
+                 "20",
+                 {},
+                 0,
+                 nightcap::session::kServerHistoryMax,
+                 1,
+                 "Off"},
+            }},
            {"Files",
             {
                 {"roblox_cache",

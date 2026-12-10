@@ -171,7 +171,7 @@ TEST_F(SettingsModelTest, EveryConfigKeyHasARow) {
            "audio.output_device", "audio.input_device",
            "window.width", "window.height", "window.title", "window.high_dpi",
            "input.raw_mouse", "input.system_cursor", "input.hardware_cursor",
-           "input.controller_deadzone",
+           "input.controller_deadzone", "launcher.server_history",
            "overlay.location", "overlay.location_offset", "overlay.fps",
            "overlay.ping", "overlay.position",
            "network.use_system_proxy", "network.proxy_scheme",
