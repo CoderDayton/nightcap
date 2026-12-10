@@ -12,7 +12,9 @@
 #include "runtime/server_history.h"
 #include "ui/settings_model.h"
 
-namespace mocktail::ui {
+namespace nightcap::ui {
+
+using mocktail::ui::Setting;
 
 inline constexpr std::string_view kQuickSettingsKey = "launcher.quick_settings";
 inline constexpr char kQuickSettingsVariable[] = "NIGHTCAP_QUICK_SETTINGS";

@@ -8,11 +8,14 @@
 #include <functional>
 #include <string>
 #include <string_view>
+#include <vector>
 
-namespace mocktail::ui {
+namespace nightcap::ui {
 
 struct LauncherHost {
   std::filesystem::path servers_file;
+  // Names and icons fetched for the places in the history.
+  std::filesystem::path place_cache;
   std::string roblox_version;
   std::string nightcap_version;
   std::function<std::string(std::string_view key)> value;
@@ -24,7 +27,6 @@ struct LauncherHost {
   std::function<void(std::string_view page)> open_page;
   // An empty link plays without joining.
   std::function<void(const std::string& link)> launch;
-  std::function<void()> open_release_notes;
   std::function<void(const std::string& text)> toast;
 };
 
@@ -32,6 +34,8 @@ struct LauncherPages {
   GtkWidget* home = nullptr;
   GtkWidget* servers = nullptr;
   GtkWidget* bar = nullptr;
+  // Flow boxes a narrow-window breakpoint sets to two tiles a line.
+  std::vector<GtkWidget*> tile_rows;
   std::function<void()> refresh;
 };
 

@@ -209,11 +209,11 @@ TEST_F(SettingsModelTest, EveryConfigKeyHasARow) {
     EXPECT_EQ(Find(row).key, row) << key;
   }
   // Exempt: the Home picker edits it, and a comma list makes a poor row.
-  EXPECT_EQ(kQuickSettingsKey, "launcher.quick_settings");
+  EXPECT_EQ(nightcap::ui::kQuickSettingsKey, "launcher.quick_settings");
   for (const SettingsPage& page : SettingsPages()) {
     for (const SettingsGroup& group : page.groups) {
       for (const Setting& setting : group.settings) {
-        EXPECT_NE(setting.key, kQuickSettingsKey);
+        EXPECT_NE(setting.key, nightcap::ui::kQuickSettingsKey);
       }
     }
   }

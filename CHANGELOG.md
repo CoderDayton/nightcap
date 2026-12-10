@@ -7,8 +7,9 @@ Release notes on GitHub are taken from the matching section here.
 
 ### Added
 
-- A launcher opens before Roblox. Home has four quick settings (Edit picks which), your recent servers to
-  rejoin and the release notes. Servers lists your history by day and joins a place ID or roblox.com link.
+- A launcher opens before Roblox. Home has four quick settings (Edit picks which) and your recent servers
+  to rejoin, with each game's name and icon. Servers lists your history by day and joins a place ID,
+  a roblox.com game page or a server link from a game's server list.
   "Skip launcher" in the launcher or Settings > Advanced starts Roblox directly. Restarts and links skip it.
 - Nightcap remembers the servers you join, with the code of a private server, in `servers.json` in its
   state folder. `launcher.server_history` sets how many it keeps: 20 by default, up to 100, or 0 for none.

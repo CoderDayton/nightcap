@@ -156,6 +156,14 @@ target_link_libraries(server_history_test PRIVATE
 mocktail_apply_compile_options(server_history_test)
 gtest_discover_tests(server_history_test)
 
+add_executable(place_cache_test place_cache_test.cc)
+target_link_libraries(place_cache_test PRIVATE
+  Mocktail::Runtime
+  GTest::gtest_main
+)
+mocktail_apply_compile_options(place_cache_test)
+gtest_discover_tests(place_cache_test)
+
 add_executable(https_json_test https_json_test.cc)
 target_link_libraries(https_json_test PRIVATE
   Mocktail::Runtime

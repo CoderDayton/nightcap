@@ -4,28 +4,42 @@
 #include <time.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cctype>
+#include <chrono>
 #include <cstdlib>
 #include <ctime>
+#include <iostream>
+#include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
 #include "accessible_rows.h"
+#include "runtime/https_json.h"
 #include "runtime/launcher.h"
+#include "runtime/place_cache.h"
+#include "runtime/place_metadata.h"
 #include "runtime/server_history.h"
 #include "ui/launcher_model.h"
 #include "ui/settings_model.h"
 
-namespace mocktail::ui {
+namespace nightcap::ui {
+
+using namespace mocktail::ui;
 namespace {
 
 using nightcap::session::PastServer;
 
 constexpr std::string_view kSkipKey = "launcher.open_game_directly";
 constexpr std::size_t kShelfSize = 4;
+// Places looked up per start; the rest wait for the next one.
+constexpr std::size_t kPlaceLookupsPerStart = 30;
+constexpr std::size_t kIconBytesMaximum = 1024 * 1024;
 
 struct Launcher {
   LauncherHost host;
@@ -35,29 +49,108 @@ struct Launcher {
   GtkWidget* quick = nullptr;
   GtkWidget* edit = nullptr;
   GtkWidget* shelf = nullptr;
+  GtkWidget* shelf_empty = nullptr;
   GtkWidget* servers = nullptr;
   GtkWidget* skip = nullptr;
   bool hovered = false;
   bool filling = false;
   guint refresh_source = 0;
+  // The tiles shown, so a refresh can update them in place and keep focus.
+  std::vector<const Setting*> quick_shown;
+  std::vector<GtkWidget*> quick_controls;
+  // Place names and icons from the cache, and the thread that fills it.
+  std::map<std::int64_t, nightcap::places::CachedPlace> places;
+  std::map<std::int64_t, GdkTexture*> icons;
+  std::thread fetcher;
+  std::atomic<bool> cancel_fetch{false};
+  std::atomic<unsigned> fetched{0};
+  std::atomic<bool> fetch_done{false};
+  unsigned fetched_shown = 0;
+  guint fetch_timer = 0;
+  // Each card and row shown, so arriving names and icons fill them in place
+  // and keep keyboard focus.
+  struct PlaceView {
+    PastServer server;
+    GtkWidget* art = nullptr;
+    // The shelf card's overlay or the list's row.
+    GtkWidget* holder = nullptr;
+    // The shelf card's name; null for a row, whose title is the name.
+    GtkWidget* name = nullptr;
+    bool large = false;
+    bool has_icon = false;
+    std::string shown_name;
+  };
+  std::vector<PlaceView> shelf_views;
+  std::vector<PlaceView> server_views;
 };
 
 void RemoveChildren(GtkWidget* box) {
+  if (GTK_IS_FLOW_BOX(box)) {
+    gtk_flow_box_remove_all(GTK_FLOW_BOX(box));
+    return;
+  }
   while (GtkWidget* child = gtk_widget_get_first_child(box)) {
     gtk_box_remove(GTK_BOX(box), child);
   }
 }
 
-// Four equal tiles. Their labels ellipsize, so the row never forces the
-// window wider.
+// Four equal tiles a line; a narrow window's breakpoint makes it two. Their
+// labels ellipsize, so the row never forces the window wider.
 GtkWidget* TileRow(int spacing) {
-  GtkWidget* row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, spacing);
-  gtk_box_set_homogeneous(GTK_BOX(row), TRUE);
+  GtkWidget* row = gtk_flow_box_new();
+  gtk_flow_box_set_selection_mode(GTK_FLOW_BOX(row), GTK_SELECTION_NONE);
+  gtk_flow_box_set_homogeneous(GTK_FLOW_BOX(row), TRUE);
+  gtk_flow_box_set_min_children_per_line(GTK_FLOW_BOX(row), 4);
+  gtk_flow_box_set_max_children_per_line(GTK_FLOW_BOX(row), 4);
+  gtk_flow_box_set_column_spacing(GTK_FLOW_BOX(row), spacing);
+  gtk_flow_box_set_row_spacing(GTK_FLOW_BOX(row), spacing);
+  gtk_widget_add_css_class(row, "tile-row");
   return row;
 }
 
 void AddTile(GtkWidget* row, GtkWidget* tile) {
-  gtk_box_append(GTK_BOX(row), tile);
+  gtk_flow_box_append(GTK_FLOW_BOX(row), tile);
+  gtk_widget_set_focusable(gtk_widget_get_parent(tile), FALSE);
+}
+
+// The server with its place's name from the cache when the history has none.
+PastServer Shown(const Launcher* launcher, PastServer server) {
+  if (server.place_name.empty()) {
+    const auto found = launcher->places.find(server.place_id);
+    if (found != launcher->places.end()) server.place_name = found->second.name;
+  }
+  return server;
+}
+
+void LoadPlaces(Launcher* launcher, const std::vector<PastServer>& servers) {
+  for (const PastServer& server : servers) {
+    if (launcher->places.count(server.place_id) != 0) continue;
+    if (auto cached = nightcap::places::ReadCachedPlace(launcher->host.place_cache,
+                                                        server.place_id)) {
+      launcher->places.emplace(server.place_id, std::move(*cached));
+    }
+  }
+}
+
+GdkTexture* PlaceIcon(Launcher* launcher, std::int64_t place_id) {
+  if (const auto known = launcher->icons.find(place_id); known != launcher->icons.end()) {
+    return known->second;
+  }
+  GdkTexture* texture = nullptr;
+  const auto place = launcher->places.find(place_id);
+  if (place != launcher->places.end() && !place->second.icon.empty()) {
+    texture = gdk_texture_new_from_filename(place->second.icon.c_str(), nullptr);
+  }
+  launcher->icons.emplace(place_id, texture);
+  return texture;
+}
+
+void ForgetPlaces(Launcher* launcher) {
+  for (auto& [place, texture] : launcher->icons) {
+    if (texture != nullptr) g_object_unref(texture);
+  }
+  launcher->icons.clear();
+  launcher->places.clear();
 }
 
 GtkWidget* Label(const std::string& text, const char* css = nullptr,
@@ -86,8 +179,34 @@ std::string Initials(const PastServer& server) {
   return initials;
 }
 
-// The coloured square that stands in until servers have pictures.
-GtkWidget* ServerArt(const PastServer& server, bool large) {
+// The game's icon, or a coloured square with its initials until the icon is
+// cached.
+GtkWidget* ServerArt(Launcher* launcher, const PastServer& server, bool large) {
+  if (GdkTexture* icon = PlaceIcon(launcher, server.place_id)) {
+    GtkWidget* picture = gtk_picture_new_for_paintable(GDK_PAINTABLE(icon));
+    gtk_picture_set_content_fit(GTK_PICTURE(picture), GTK_CONTENT_FIT_COVER);
+    gtk_picture_set_can_shrink(GTK_PICTURE(picture), TRUE);
+    // As an overlay the picture fills the art's size without setting it, and
+    // the frame rounds its corners.
+    GtkWidget* overlay = gtk_overlay_new();
+    GtkWidget* space = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+    gtk_widget_set_hexpand(space, TRUE);
+    gtk_widget_set_vexpand(space, TRUE);
+    gtk_overlay_set_child(GTK_OVERLAY(overlay), space);
+    gtk_overlay_add_overlay(GTK_OVERLAY(overlay), picture);
+    GtkWidget* frame = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+    gtk_widget_add_css_class(frame, large ? "server-art" : "server-art-small");
+    gtk_widget_set_overflow(frame, GTK_OVERFLOW_HIDDEN);
+    gtk_box_append(GTK_BOX(frame), overlay);
+    // Set explicitly so the spacer's expand doesn't widen a list row's icon.
+    gtk_widget_set_hexpand(frame, large);
+    gtk_widget_set_vexpand(frame, FALSE);
+    if (!large) {
+      gtk_widget_set_size_request(frame, 36, 36);
+      gtk_widget_set_halign(frame, GTK_ALIGN_START);
+    }
+    return frame;
+  }
   const std::string initials = Initials(server);
   GtkWidget* art = initials.empty()
                        ? gtk_image_new_from_icon_name(
@@ -190,8 +309,11 @@ void SetupChoiceLabel(GtkSignalListItemFactory*, GObject* item, gpointer short_l
   GtkWidget* label = gtk_label_new(nullptr);
   gtk_label_set_xalign(GTK_LABEL(label), 0);
   if (short_label != nullptr) {
+    // A small natural width keeps four tiles on a line; hexpand then lets
+    // the text use the whole button and cuts it only when the tile is narrow.
     gtk_label_set_ellipsize(GTK_LABEL(label), PANGO_ELLIPSIZE_END);
     gtk_label_set_max_width_chars(GTK_LABEL(label), 8);
+    gtk_widget_set_hexpand(label, TRUE);
   }
   gtk_list_item_set_child(GTK_LIST_ITEM(item), label);
 }
@@ -210,58 +332,68 @@ GtkListItemFactory* ChoiceLabels(bool short_label) {
   return factory;
 }
 
+bool SwitchOn(const Setting& setting, const std::string& value) {
+  return (value.empty() ? std::string(setting.default_value) : value) == "true";
+}
+
+// A dropdown's choices for `value`, with the one it shows in `selected`.
+std::vector<std::string> ChoiceTexts(const Setting& setting, const std::string& value,
+                                     guint* selected) {
+  std::vector<std::string> labels;
+  for (const SettingChoice& choice : setting.choices) labels.emplace_back(choice.label);
+  *selected = 0;
+  if (setting.kind == SettingKind::kFrameRate) {
+    const FrameRate rate = ParseFrameRate(value);
+    *selected = static_cast<guint>(rate.mode);
+    if (rate.mode == FrameRateMode::kCustom && *selected < labels.size()) {
+      labels[*selected] = std::to_string(rate.custom) + " FPS";
+    }
+    return labels;
+  }
+  const std::size_t index = ChoiceIndex(setting, value);
+  if (index == kNoChoice) {
+    labels.emplace_back(value);
+    *selected = static_cast<guint>(labels.size() - 1);
+  } else {
+    *selected = static_cast<guint>(index);
+  }
+  return labels;
+}
+
 GtkWidget* QuickTile(Launcher* launcher, const Setting& setting) {
-  GtkWidget* tile = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
+  // Every tile is the same three lines: group, name, then the control at the
+  // bottom, so names and controls line up across the row.
+  GtkWidget* tile = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
   gtk_widget_add_css_class(tile, "quick-tile");
-  const bool toggle = setting.kind == SettingKind::kToggle;
-  // A switch shows its own state, so the caption names its group and the
-  // setting's own name gets the width below.
-  GtkWidget* caption = Label(toggle ? std::string(QuickSettingContext(setting.key))
-                                    : std::string(setting.title),
-                             "caption");
+  // Stops the name's vexpand at the tile, so it only fills the row's height.
+  gtk_widget_set_vexpand(tile, FALSE);
+  GtkWidget* caption = Label(std::string(QuickSettingContext(setting.key)), "caption");
   gtk_widget_add_css_class(caption, "dim-label");
   gtk_label_set_ellipsize(GTK_LABEL(caption), PANGO_ELLIPSIZE_END);
   gtk_label_set_max_width_chars(GTK_LABEL(caption), 10);
-  gtk_widget_set_hexpand(caption, TRUE);
+  gtk_box_append(GTK_BOX(tile), caption);
+  GtkWidget* name = Label(std::string(setting.title), "heading");
+  gtk_label_set_wrap(GTK_LABEL(name), TRUE);
+  gtk_label_set_lines(GTK_LABEL(name), 2);
+  gtk_label_set_ellipsize(GTK_LABEL(name), PANGO_ELLIPSIZE_END);
+  gtk_label_set_max_width_chars(GTK_LABEL(name), 10);
+  gtk_widget_set_valign(name, GTK_ALIGN_START);
+  gtk_widget_set_vexpand(name, TRUE);
+  gtk_widget_set_margin_top(name, 2);
+  gtk_widget_set_margin_bottom(name, 12);
+  gtk_widget_set_tooltip_text(name, std::string(setting.title).c_str());
+  gtk_box_append(GTK_BOX(tile), name);
   const std::string value = launcher->host.value(setting.key);
   GtkWidget* control = nullptr;
-  if (toggle) {
-    const bool on = (value.empty() ? std::string(setting.default_value) : value) == "true";
-    GtkWidget* top = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+  if (setting.kind == SettingKind::kToggle) {
     control = gtk_switch_new();
-    gtk_switch_set_active(GTK_SWITCH(control), on);
-    gtk_widget_set_valign(control, GTK_ALIGN_CENTER);
+    gtk_switch_set_active(GTK_SWITCH(control), SwitchOn(setting, value));
+    gtk_widget_set_halign(control, GTK_ALIGN_START);
     g_signal_connect(control, "notify::active", G_CALLBACK(OnQuickSwitch), launcher);
-    gtk_box_append(GTK_BOX(top), caption);
-    gtk_box_append(GTK_BOX(top), control);
-    gtk_box_append(GTK_BOX(tile), top);
-    GtkWidget* name = Label(std::string(setting.title), "heading");
-    gtk_label_set_wrap(GTK_LABEL(name), TRUE);
-    gtk_label_set_lines(GTK_LABEL(name), 2);
-    gtk_label_set_ellipsize(GTK_LABEL(name), PANGO_ELLIPSIZE_END);
-    gtk_label_set_max_width_chars(GTK_LABEL(name), 10);
-    gtk_widget_set_tooltip_text(name, std::string(setting.title).c_str());
-    gtk_box_append(GTK_BOX(tile), name);
+    gtk_box_append(GTK_BOX(tile), control);
   } else {
-    gtk_box_append(GTK_BOX(tile), caption);
-    std::vector<std::string> labels;
-    for (const SettingChoice& choice : setting.choices) labels.emplace_back(choice.label);
     guint selected = 0;
-    if (setting.kind == SettingKind::kFrameRate) {
-      const FrameRate rate = ParseFrameRate(value);
-      selected = static_cast<guint>(rate.mode);
-      if (rate.mode == FrameRateMode::kCustom && selected < labels.size()) {
-        labels[selected] = std::to_string(rate.custom) + " FPS";
-      }
-    } else {
-      const std::size_t index = ChoiceIndex(setting, value);
-      if (index == kNoChoice) {
-        labels.emplace_back(value);
-        selected = static_cast<guint>(labels.size() - 1);
-      } else {
-        selected = static_cast<guint>(index);
-      }
-    }
+    const std::vector<std::string> labels = ChoiceTexts(setting, value, &selected);
     std::vector<const char*> strings;
     for (const std::string& label : labels) strings.push_back(label.c_str());
     strings.push_back(nullptr);
@@ -275,6 +407,7 @@ GtkWidget* QuickTile(Launcher* launcher, const Setting& setting) {
     g_object_unref(button);
     g_object_unref(list);
     gtk_drop_down_set_selected(GTK_DROP_DOWN(control), selected);
+    gtk_widget_add_css_class(control, "quick-choice");
     g_signal_connect(control, "notify::selected", G_CALLBACK(OnQuickChoice), launcher);
     gtk_box_append(GTK_BOX(tile), control);
   }
@@ -282,7 +415,31 @@ GtkWidget* QuickTile(Launcher* launcher, const Setting& setting) {
   SetAccessibleLabel(control, std::string(setting.title));
   gtk_widget_set_sensitive(tile, launcher->host.active(setting.key));
   gtk_widget_set_hexpand(tile, TRUE);
+  launcher->quick_controls.push_back(control);
   return tile;
+}
+
+// Sets a shown tile to the saved value. False when its dropdown's choices
+// changed, which needs a new tile.
+bool UpdateQuickTile(Launcher* launcher, GtkWidget* control, const Setting& setting) {
+  const std::string value = launcher->host.value(setting.key);
+  GtkWidget* tile = gtk_widget_get_parent(control);
+  gtk_widget_set_sensitive(tile, launcher->host.active(setting.key));
+  if (setting.kind == SettingKind::kToggle) {
+    gtk_switch_set_active(GTK_SWITCH(control), SwitchOn(setting, value));
+    return true;
+  }
+  guint selected = 0;
+  const std::vector<std::string> labels = ChoiceTexts(setting, value, &selected);
+  GListModel* model = gtk_drop_down_get_model(GTK_DROP_DOWN(control));
+  if (g_list_model_get_n_items(model) != labels.size()) return false;
+  for (guint index = 0; index < labels.size(); ++index) {
+    if (labels[index] != gtk_string_list_get_string(GTK_STRING_LIST(model), index)) {
+      return false;
+    }
+  }
+  gtk_drop_down_set_selected(GTK_DROP_DOWN(control), selected);
+  return true;
 }
 
 std::vector<const Setting*> QuickInUse(Launcher* launcher) {
@@ -292,8 +449,17 @@ std::vector<const Setting*> QuickInUse(Launcher* launcher) {
 }
 
 void FillQuick(Launcher* launcher) {
+  const std::vector<const Setting*> chosen = QuickInUse(launcher);
+  // Updating in place keeps keyboard focus on the control just used.
+  bool updated = chosen == launcher->quick_shown;
+  for (std::size_t index = 0; updated && index < chosen.size(); ++index) {
+    updated = UpdateQuickTile(launcher, launcher->quick_controls[index], *chosen[index]);
+  }
+  if (updated) return;
   RemoveChildren(launcher->quick);
-  for (const Setting* setting : QuickInUse(launcher)) {
+  launcher->quick_controls.clear();
+  launcher->quick_shown = chosen;
+  for (const Setting* setting : chosen) {
     AddTile(launcher->quick, QuickTile(launcher, *setting));
   }
 }
@@ -477,29 +643,41 @@ void FillStatus(Launcher* launcher) {
   gtk_widget_add_css_class(launcher->status_dot, ready ? "ok" : "warn");
 }
 
+GtkWidget* ShelfEmpty() {
+  GtkWidget* empty = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
+  gtk_widget_add_css_class(empty, "shelf-empty");
+  GtkWidget* icon = gtk_image_new_from_icon_name("document-open-recent-symbolic");
+  gtk_image_set_pixel_size(GTK_IMAGE(icon), 40);
+  gtk_widget_add_css_class(icon, "dim-label");
+  gtk_widget_set_margin_bottom(icon, 6);
+  GtkWidget* title = Label("No servers yet", "heading");
+  GtkWidget* hint = Label("Servers you join show up here, so you can go back to them.");
+  gtk_widget_add_css_class(hint, "dim-label");
+  gtk_label_set_wrap(GTK_LABEL(hint), TRUE);
+  gtk_label_set_justify(GTK_LABEL(hint), GTK_JUSTIFY_CENTER);
+  for (GtkWidget* part : {icon, title, hint}) {
+    gtk_widget_set_halign(part, GTK_ALIGN_CENTER);
+    gtk_box_append(GTK_BOX(empty), part);
+  }
+  return empty;
+}
+
 void FillShelf(Launcher* launcher) {
   RemoveChildren(launcher->shelf);
-  const std::vector<PastServer> recent = RecentServers(
-      nightcap::session::ReadServerHistory(launcher->host.servers_file), kShelfSize);
-  if (recent.empty()) {
-    GtkWidget* empty =
-        Label("Servers you join show up here, so you can go back to them.");
-    gtk_widget_add_css_class(empty, "dim-label");
-    gtk_label_set_wrap(GTK_LABEL(empty), TRUE);
-    gtk_box_set_homogeneous(GTK_BOX(launcher->shelf), FALSE);
-    AddTile(launcher->shelf, empty);
-    return;
-  }
-  gtk_box_set_homogeneous(GTK_BOX(launcher->shelf), TRUE);
+  launcher->shelf_views.clear();
+  const std::vector<PastServer> history =
+      nightcap::session::ReadServerHistory(launcher->host.servers_file);
+  LoadPlaces(launcher, history);
+  const std::vector<PastServer> recent = RecentServers(history, kShelfSize);
+  gtk_widget_set_visible(launcher->shelf_empty, recent.empty());
+  gtk_widget_set_visible(launcher->shelf, !recent.empty());
   const std::time_t now = std::time(nullptr);
-  for (std::size_t index = 0; index < kShelfSize; ++index) {
+  for (const PastServer& listed : recent) {
+    const PastServer server = Shown(launcher, listed);
     GtkWidget* card = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
     AddTile(launcher->shelf, card);
-    // Empty slots keep the cards one size.
-    if (index >= recent.size()) continue;
-    const PastServer& server = recent[index];
     GtkWidget* overlay = gtk_overlay_new();
-    GtkWidget* art = ServerArt(server, true);
+    GtkWidget* art = ServerArt(launcher, server, true);
     gtk_widget_set_size_request(art, -1, 116);
     gtk_overlay_set_child(GTK_OVERLAY(overlay), art);
     GtkWidget* badge = Label(ServerKind(server), "server-badge");
@@ -520,6 +698,9 @@ void FillShelf(Launcher* launcher) {
     GtkWidget* when = Label(PlayedAgo(server.last_played, now), "caption");
     gtk_widget_add_css_class(when, "dim-label");
     gtk_box_append(GTK_BOX(text), name);
+    launcher->shelf_views.push_back({listed, art, overlay, name, true,
+                                     launcher->icons[server.place_id] != nullptr,
+                                     ServerName(server)});
     gtk_box_append(GTK_BOX(text), when);
     gtk_box_append(GTK_BOX(row), text);
     gtk_box_append(GTK_BOX(row), RejoinButton(launcher, server, true));
@@ -541,19 +722,20 @@ void FillHome(Launcher* launcher) {
   launcher->filling = false;
 }
 
+void StartPlaceLookups(Launcher* launcher);
+
 void OnHomeMapped(GtkWidget*, gpointer user_data) {
-  FillHome(static_cast<Launcher*>(user_data));
+  auto* launcher = static_cast<Launcher*>(user_data);
+  FillHome(launcher);
+  StartPlaceLookups(launcher);
 }
 
 void OnAllServers(GtkButton*, gpointer user_data) {
   static_cast<Launcher*>(user_data)->host.open_page("servers");
 }
 
-void OnNotesActivated(AdwActionRow*, gpointer user_data) {
-  static_cast<Launcher*>(user_data)->host.open_release_notes();
-}
-
 GtkWidget* Scrolled(GtkWidget* content) {
+  gtk_widget_add_css_class(content, "launcher-page");
   gtk_widget_set_margin_top(content, 18);
   gtk_widget_set_margin_bottom(content, 24);
   gtk_widget_set_margin_start(content, 14);
@@ -581,6 +763,9 @@ GtkWidget* BuildHome(Launcher* launcher) {
   launcher->status_title = Label("", "title-3");
   launcher->status_detail = Label("");
   gtk_widget_add_css_class(launcher->status_detail, "dim-label");
+  // Both give way in a narrow window instead of setting its minimum width.
+  gtk_label_set_wrap(GTK_LABEL(launcher->status_title), TRUE);
+  gtk_label_set_ellipsize(GTK_LABEL(launcher->status_detail), PANGO_ELLIPSIZE_END);
   gtk_widget_set_valign(launcher->status_detail, GTK_ALIGN_BASELINE_CENTER);
   gtk_widget_set_valign(launcher->status_title, GTK_ALIGN_BASELINE_CENTER);
   gtk_box_append(GTK_BOX(status), launcher->status_dot);
@@ -632,21 +817,9 @@ GtkWidget* BuildHome(Launcher* launcher) {
   gtk_box_append(GTK_BOX(shelf_section), shelf_header);
   launcher->shelf = TileRow(14);
   gtk_box_append(GTK_BOX(shelf_section), launcher->shelf);
+  launcher->shelf_empty = ShelfEmpty();
+  gtk_box_append(GTK_BOX(shelf_section), launcher->shelf_empty);
   gtk_box_append(GTK_BOX(content), shelf_section);
-
-  GtkWidget* notes_list = gtk_list_box_new();
-  gtk_list_box_set_selection_mode(GTK_LIST_BOX(notes_list), GTK_SELECTION_NONE);
-  gtk_widget_add_css_class(notes_list, "boxed-list");
-  GtkWidget* notes = adw_action_row_new();
-  const std::string notes_title = "What's new in Nightcap " + launcher->host.nightcap_version;
-  adw_preferences_row_set_title(ADW_PREFERENCES_ROW(notes), notes_title.c_str());
-  adw_action_row_set_subtitle(ADW_ACTION_ROW(notes), "The release notes on GitHub");
-  gtk_list_box_row_set_activatable(GTK_LIST_BOX_ROW(notes), TRUE);
-  adw_action_row_add_suffix(ADW_ACTION_ROW(notes),
-                            gtk_image_new_from_icon_name("adw-external-link-symbolic"));
-  g_signal_connect(notes, "activated", G_CALLBACK(OnNotesActivated), launcher);
-  gtk_list_box_append(GTK_LIST_BOX(notes_list), notes);
-  gtk_box_append(GTK_BOX(content), notes_list);
 
   GtkWidget* page = Scrolled(content);
   g_signal_connect(page, "map", G_CALLBACK(OnHomeMapped), launcher);
@@ -686,9 +859,11 @@ void OnClearClicked(GtkButton* button, gpointer user_data) {
 
 void FillServers(Launcher* launcher) {
   RemoveChildren(launcher->servers);
-  const std::vector<ServerDay> days = GroupServersByDay(
-      nightcap::session::ReadServerHistory(launcher->host.servers_file),
-      std::time(nullptr));
+  launcher->server_views.clear();
+  std::vector<PastServer> history =
+      nightcap::session::ReadServerHistory(launcher->host.servers_file);
+  LoadPlaces(launcher, history);
+  const std::vector<ServerDay> days = GroupServersByDay(history, std::time(nullptr));
   if (days.empty()) {
     const bool off = launcher->host.value("launcher.server_history") == "0";
     GtkWidget* empty = adw_status_page_new();
@@ -706,16 +881,20 @@ void FillServers(Launcher* launcher) {
   for (const ServerDay& day : days) {
     GtkWidget* group = adw_preferences_group_new();
     adw_preferences_group_set_title(ADW_PREFERENCES_GROUP(group), day.label.c_str());
-    for (const PastServer& server : day.servers) {
+    for (const PastServer& listed : day.servers) {
+      const PastServer server = Shown(launcher, listed);
       GtkWidget* row = adw_action_row_new();
       adw_preferences_row_set_use_markup(ADW_PREFERENCES_ROW(row), FALSE);
       adw_preferences_row_set_title(ADW_PREFERENCES_ROW(row), ServerName(server).c_str());
       const std::string subtitle =
           ServerKind(server) + " · " + PlayedTime(server.last_played);
       adw_action_row_set_subtitle(ADW_ACTION_ROW(row), subtitle.c_str());
-      GtkWidget* art = ServerArt(server, false);
+      GtkWidget* art = ServerArt(launcher, server, false);
       gtk_widget_set_valign(art, GTK_ALIGN_CENTER);
       adw_action_row_add_prefix(ADW_ACTION_ROW(row), art);
+      launcher->server_views.push_back({listed, art, row, nullptr, false,
+                                        launcher->icons[server.place_id] != nullptr,
+                                        ServerName(server)});
       GtkWidget* rejoin = RejoinButton(launcher, server, false);
       adw_action_row_add_suffix(ADW_ACTION_ROW(row), rejoin);
       adw_action_row_set_activatable_widget(ADW_ACTION_ROW(row), rejoin);
@@ -725,8 +904,114 @@ void FillServers(Launcher* launcher) {
   }
 }
 
+// Swaps in the names and icons that arrived. Nothing focusable is replaced.
+void UpdatePlaceViews(Launcher* launcher, std::vector<Launcher::PlaceView>* views) {
+  for (Launcher::PlaceView& view : *views) {
+    LoadPlaces(launcher, {view.server});
+    const PastServer server = Shown(launcher, view.server);
+    const std::string name = ServerName(server);
+    if (name != view.shown_name) {
+      view.shown_name = name;
+      if (view.name != nullptr) {
+        gtk_label_set_text(GTK_LABEL(view.name), name.c_str());
+        gtk_widget_set_tooltip_text(view.name, name.c_str());
+      } else {
+        adw_preferences_row_set_title(ADW_PREFERENCES_ROW(view.holder), name.c_str());
+      }
+    }
+    const bool has_icon = PlaceIcon(launcher, server.place_id) != nullptr;
+    if (has_icon == view.has_icon) continue;
+    view.has_icon = has_icon;
+    GtkWidget* art = ServerArt(launcher, server, view.large);
+    if (view.large) {
+      gtk_widget_set_size_request(art, -1, 116);
+      gtk_overlay_set_child(GTK_OVERLAY(view.holder), art);
+    } else {
+      gtk_widget_set_valign(art, GTK_ALIGN_CENTER);
+      adw_action_row_remove(ADW_ACTION_ROW(view.holder), view.art);
+      adw_action_row_add_prefix(ADW_ACTION_ROW(view.holder), art);
+    }
+    view.art = art;
+  }
+}
+
+gboolean OnLookupTick(gpointer user_data) {
+  auto* launcher = static_cast<Launcher*>(user_data);
+  const bool done = launcher->fetch_done.load();
+  const unsigned fetched = launcher->fetched.load();
+  if (fetched != launcher->fetched_shown) {
+    launcher->fetched_shown = fetched;
+    ForgetPlaces(launcher);
+    UpdatePlaceViews(launcher, &launcher->shelf_views);
+    UpdatePlaceViews(launcher, &launcher->server_views);
+  }
+  if (done && launcher->fetched.load() == launcher->fetched_shown) {
+    launcher->fetch_timer = 0;
+    return G_SOURCE_REMOVE;
+  }
+  return G_SOURCE_CONTINUE;
+}
+
+// Looks up the names and icons the cache lacks on one thread, newest servers
+// first. The cards are redrawn from the cache on the main loop as they land.
+void StartPlaceLookups(Launcher* launcher) {
+  if (launcher->fetcher.joinable() || launcher->host.place_cache.empty()) return;
+  const std::int64_t now = std::time(nullptr);
+  std::vector<std::int64_t> wanted;
+  std::set<std::int64_t> seen;
+  for (const PastServer& server :
+       nightcap::session::ReadServerHistory(launcher->host.servers_file)) {
+    // Home and Servers list no others, so their places need no lookup.
+    if (server.place_id <= 0 || !nightcap::session::CanRejoin(server) ||
+        !seen.insert(server.place_id).second) {
+      continue;
+    }
+    if (!nightcap::places::NeedsRefresh(
+            nightcap::places::ReadCachedPlace(launcher->host.place_cache,
+                                              server.place_id),
+            now)) {
+      continue;
+    }
+    wanted.push_back(server.place_id);
+    if (wanted.size() == kPlaceLookupsPerStart) break;
+  }
+  if (wanted.empty()) return;
+  const std::filesystem::path dir = launcher->host.place_cache;
+  launcher->fetcher = std::thread([launcher, wanted, dir] {
+    const auto started = std::chrono::steady_clock::now();
+    std::atomic<bool>* cancel = &launcher->cancel_fetch;
+    unsigned named = 0;
+    for (const std::int64_t place : wanted) {
+      const nightcap::places::PlaceMetadata found =
+          nightcap::places::ResolvePlaceMetadata(place, cancel, "256x256");
+      std::string icon;
+      if (!cancel->load() && !found.icon_url.empty()) {
+        icon = mocktail::runtime::GetHttpsBytes(found.icon_url, kIconBytesMaximum, cancel)
+                   .value_or("");
+      }
+      if (cancel->load()) break;
+      std::string error;
+      if (!nightcap::places::StoreCachedPlace(dir, place, found.name, icon,
+                                              std::time(nullptr), &error)) {
+        std::cerr << "  [launcher] place " << place << ": " << error << '\n';
+      }
+      if (!found.name.empty()) ++named;
+      launcher->fetched.fetch_add(1);
+    }
+    const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::steady_clock::now() - started);
+    std::cerr << "  [launcher] looked up " << launcher->fetched.load() << " of "
+              << wanted.size() << " places, " << named << " found, in "
+              << elapsed.count() << " ms\n";
+    launcher->fetch_done = true;
+  });
+  launcher->fetch_timer = g_timeout_add(300, OnLookupTick, launcher);
+}
+
 void OnServersMapped(GtkWidget*, gpointer user_data) {
-  FillServers(static_cast<Launcher*>(user_data));
+  auto* launcher = static_cast<Launcher*>(user_data);
+  FillServers(launcher);
+  StartPlaceLookups(launcher);
 }
 
 void OnJoin(GtkWidget* source, gpointer user_data) {
@@ -816,7 +1101,6 @@ GtkWidget* BuildBar(Launcher* launcher) {
   adw_button_content_set_label(ADW_BUTTON_CONTENT(play_content), "Play");
   gtk_button_set_child(GTK_BUTTON(play), play_content);
   gtk_widget_add_css_class(play, "suggested-action");
-  gtk_widget_add_css_class(play, "pill");
   gtk_widget_add_css_class(play, "launch-play");
   gtk_widget_set_valign(play, GTK_ALIGN_CENTER);
   g_signal_connect(play, "clicked", G_CALLBACK(OnPlay), launcher);
@@ -845,6 +1129,7 @@ LauncherPages BuildLauncherPages(LauncherHost host) {
   pages.home = BuildHome(launcher);
   pages.servers = BuildServers(launcher);
   pages.bar = BuildBar(launcher);
+  pages.tile_rows = {launcher->quick, launcher->shelf};
   launcher->filling = true;
   FillSkip(launcher);
   launcher->filling = false;
@@ -855,6 +1140,13 @@ LauncherPages BuildLauncherPages(LauncherHost host) {
                            if (owned->refresh_source != 0) {
                              g_source_remove(owned->refresh_source);
                            }
+                           // A lookup in flight stops within one poll.
+                           owned->cancel_fetch = true;
+                           if (owned->fetcher.joinable()) owned->fetcher.join();
+                           if (owned->fetch_timer != 0) {
+                             g_source_remove(owned->fetch_timer);
+                           }
+                           ForgetPlaces(owned);
                            delete owned;
                          });
   pages.refresh = [launcher] {

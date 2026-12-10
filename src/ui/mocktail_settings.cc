@@ -26,6 +26,7 @@
 #include "mocktail/platform/sdl_window_icon_data.h"
 #include "runtime/custom_font.h"
 #include "runtime/launcher.h"
+#include "runtime/place_cache.h"
 #include "runtime/server_history.h"
 #include "runtime/environment.h"
 #include "runtime/payload_update_preflight.h"
@@ -131,24 +132,41 @@ list.boxed-list, .card {
 .status-badge.error {
   background-color: alpha(@error_color, 0.2); color: @error_color;
 }
+/* Launcher: one corner radius, 12px, for every card, tile, picture and
+   button; only switches and the round Rejoin buttons differ. */
 .launcher-hero {
-  padding: 20px 22px; border-radius: 18px; background-color: #2a2540;
-  box-shadow: inset 0 0 0 1px rgba(165, 148, 224, 0.22);
+  padding: 20px 22px; border-radius: 12px; background-color: @card_bg_color;
+  box-shadow: inset 0 0 0 1px alpha(@window_fg_color, 0.07);
 }
+.launcher-hero .caption-heading { color: alpha(@window_fg_color, 0.55); }
 .status-dot { min-width: 9px; min-height: 9px; border-radius: 99px; }
 .status-dot.ok { background-color: #57c38a; }
 .status-dot.warn { background-color: #e5a50a; }
 .quick-tile {
-  padding: 12px 14px; border-radius: 12px;
-  background-color: rgba(0, 0, 0, 0.22);
+  padding: 12px 14px 14px; border-radius: 12px;
+  background-color: alpha(@window_fg_color, 0.045);
 }
-.quick-edit { padding: 2px 8px; min-height: 0; }
+.quick-tile dropdown > button, .launcher-hero button, .join-card button,
+.launcher-page button:not(.circular) { border-radius: 12px; }
+.quick-edit { padding: 2px 10px; min-height: 0; }
+.tile-row > flowboxchild { padding: 0; }
+.quick-choice > button {
+  margin: 0 -6px; padding: 2px 6px; min-height: 28px;
+  background: none; box-shadow: none;
+}
+.quick-choice > button:hover { background-color: alpha(@window_fg_color, 0.08); }
+.quick-choice > button > box { border-spacing: 4px; }
+.shelf-empty {
+  padding: 28px 16px; border-radius: 12px;
+  background-color: alpha(@window_fg_color, 0.03);
+  box-shadow: inset 0 0 0 1px alpha(@window_fg_color, 0.07);
+}
 .server-art, .server-art-small {
   color: rgba(255, 255, 255, 0.85); font-weight: 800;
 }
-.server-art { border-radius: 14px; font-size: 2em; }
+.server-art { border-radius: 12px; font-size: 2em; }
 .server-art-small {
-  min-width: 36px; min-height: 36px; border-radius: 9px; font-size: 0.85em;
+  min-width: 36px; min-height: 36px; border-radius: 12px; font-size: 0.85em;
 }
 .tint-0 { background-color: #3b3560; }
 .tint-1 { background-color: #2f4a46; }
@@ -157,16 +175,20 @@ list.boxed-list, .card {
 .tint-4 { background-color: #40304a; }
 .tint-5 { background-color: #4a2f38; }
 .server-badge {
-  padding: 2px 8px; border-radius: 99px; font-size: smaller; font-weight: 700;
+  padding: 2px 8px; border-radius: 12px; font-size: smaller; font-weight: 700;
   background-color: rgba(0, 0, 0, 0.45); color: #e6e6ea;
 }
 .join-card { padding: 7px 7px 7px 10px; border-radius: 12px; }
 .join-card entry { background: none; box-shadow: none; }
 .launch-bar {
-  padding: 12px 22px 12px 24px; background-color: @window_bg_color;
+  min-height: 48px; padding: 14px 18px 14px 24px;
+  background-color: @window_bg_color;
   box-shadow: inset 0 1px alpha(@window_fg_color, 0.1);
 }
-.launch-play { padding: 8px 28px; font-weight: 700; }
+.launch-play {
+  min-height: 44px; min-width: 148px; padding: 0 24px; border-radius: 12px;
+  font-size: 1.1em; font-weight: 800;
+}
 )";
 
 struct SettingsWindow;
@@ -293,6 +315,8 @@ struct SettingsWindow {
   // Where Play and Rejoin tell `mocktail` what to do; -1 when nothing waits.
   int reply_fd = -1;
   std::filesystem::path servers_file;
+  std::filesystem::path place_cache;
+  std::vector<GtkWidget*> tile_rows;
   GtkWidget* launch_bar = nullptr;
   std::function<void()> launcher_refresh;
 };
@@ -1267,18 +1291,33 @@ gint OnNumberInput(GtkSpinButton* spin, double* value, gpointer user_data) {
   return TRUE;
 }
 
-void OnTextApplied(AdwEntryRow* entry, gpointer user_data) {
-  Row* row = static_cast<Row*>(user_data);
+bool ApplyText(Row* row) {
   SettingsDocument& document = EditDocument(row->window);
   std::string error;
   const std::size_t before = document.saved_changes();
-  const std::string_view text = gtk_editable_get_text(GTK_EDITABLE(entry));
+  const std::string_view text = gtk_editable_get_text(GTK_EDITABLE(row->widget));
   // A field with no default left empty means unset, not an empty text the
   // loader would refuse.
   const bool saved = text.empty() && row->setting->default_value.empty()
                          ? document.Set(row->setting->key, text, &error)
                          : document.SetText(row->setting->key, text, &error);
   ShowSaved(row, before, saved, error);
+  return saved;
+}
+
+void OnTextApplied(AdwEntryRow*, gpointer user_data) {
+  ApplyText(static_cast<Row*>(user_data));
+}
+
+bool IsTextRow(const Row& row) {
+  return row.setting->kind == SettingKind::kText ||
+         row.setting->kind == SettingKind::kPassword ||
+         row.setting->kind == SettingKind::kFile;
+}
+
+bool TextEdited(const Row& row) {
+  return IsTextRow(row) &&
+         row.shown != gtk_editable_get_text(GTK_EDITABLE(row.widget));
 }
 
 void OnReset(GtkButton*, gpointer user_data) {
@@ -3292,6 +3331,11 @@ void OpenPage(SettingsWindow* window, std::string_view name) {
 // closes the window.
 void LaunchGame(SettingsWindow* window, const std::string& link) {
   SaveStepped(window);
+  // Play counts as applying text typed into a field. A refused text shows its
+  // error and keeps the window open to fix it.
+  for (Row& row : window->rows) {
+    if (TextEdited(row) && !ApplyText(&row)) return;
+  }
   if (window->reply_fd >= 0) {
     nightcap::launcher::LauncherChoice choice;
     choice.action = link.empty() ? nightcap::launcher::LauncherAction::kPlay
@@ -3313,8 +3357,9 @@ void LaunchGame(SettingsWindow* window, const std::string& link) {
 }
 
 void AddLauncherPages(SettingsWindow* window, GtkWidget* stack) {
-  mocktail::ui::LauncherHost host;
+  nightcap::ui::LauncherHost host;
   host.servers_file = window->servers_file;
+  host.place_cache = window->place_cache;
   host.roblox_version = window->roblox_version;
   host.nightcap_version =
       mocktail::runtime::CurrentSessionBuildInformation().version;
@@ -3342,19 +3387,13 @@ void AddLauncherPages(SettingsWindow* window, GtkWidget* stack) {
   };
   host.open_page = [window](std::string_view name) { OpenPage(window, name); };
   host.launch = [window](const std::string& link) { LaunchGame(window, link); };
-  host.open_release_notes = [window] {
-    GtkUriLauncher* launcher =
-        gtk_uri_launcher_new((std::string(kRepositoryUrl) + "/releases").c_str());
-    gtk_uri_launcher_launch(launcher, GTK_WINDOW(window->widget), nullptr,
-                            nullptr, nullptr);
-    g_object_unref(launcher);
-  };
   host.toast = [window](const std::string& text) { Toast(window, text); };
-  mocktail::ui::LauncherPages pages =
-      mocktail::ui::BuildLauncherPages(std::move(host));
+  nightcap::ui::LauncherPages pages =
+      nightcap::ui::BuildLauncherPages(std::move(host));
   gtk_stack_add_named(GTK_STACK(stack), pages.home, "home");
   gtk_stack_add_named(GTK_STACK(stack), pages.servers, "servers");
   window->launch_bar = pages.bar;
+  window->tile_rows = pages.tile_rows;
   window->launcher_refresh = std::move(pages.refresh);
 }
 
@@ -3486,6 +3525,23 @@ GtkWidget* BuildSplitView(SettingsWindow* window,
       window->split,
       adw_navigation_page_new(BuildSidebar(window), "Nightcap"));
 
+  // The launcher's four-tile rows go to two a line before tiles get too
+  // narrow. The last matching breakpoint wins, so the narrow one repeats it.
+  GValue two = G_VALUE_INIT;
+  g_value_init(&two, G_TYPE_UINT);
+  g_value_set_uint(&two, 2);
+  const auto two_a_line = [&](AdwBreakpoint* breakpoint) {
+    for (GtkWidget* row : window->tile_rows) {
+      adw_breakpoint_add_setter(breakpoint, G_OBJECT(row), "min-children-per-line", &two);
+      adw_breakpoint_add_setter(breakpoint, G_OBJECT(row), "max-children-per-line", &two);
+    }
+  };
+  if (!window->tile_rows.empty()) {
+    AdwBreakpoint* medium =
+        adw_breakpoint_new(adw_breakpoint_condition_parse("max-width: 940sp"));
+    two_a_line(medium);
+    adw_application_window_add_breakpoint(window_widget, medium);
+  }
   AdwBreakpoint* narrow =
       adw_breakpoint_new(adw_breakpoint_condition_parse("max-width: 620sp"));
   GValue collapsed = G_VALUE_INIT;
@@ -3493,6 +3549,8 @@ GtkWidget* BuildSplitView(SettingsWindow* window,
   g_value_set_boolean(&collapsed, TRUE);
   adw_breakpoint_add_setter(narrow, G_OBJECT(split), "collapsed", &collapsed);
   g_value_unset(&collapsed);
+  two_a_line(narrow);
+  g_value_unset(&two);
   adw_application_window_add_breakpoint(window_widget, narrow);
   return split;
 }
@@ -3526,10 +3584,7 @@ gboolean OnCloseRequest(GtkWindow*, gpointer user_data) {
   SaveStepped(window);
   const Row* edited = nullptr;
   for (const Row& row : window->rows) {
-    if ((row.setting->kind == SettingKind::kText ||
-         row.setting->kind == SettingKind::kPassword ||
-         row.setting->kind == SettingKind::kFile) &&
-        row.shown != gtk_editable_get_text(GTK_EDITABLE(row.widget))) {
+    if (TextEdited(row)) {
       edited = &row;
       break;
     }
@@ -3654,9 +3709,15 @@ int main(int argc, char* argv[]) {
       absolute_path(mocktail::runtime::kRestartProgramVariable);
   window.servers_file =
       nightcap::session::ServerHistoryFile(paths.state_root());
+  window.place_cache = nightcap::places::PlaceCacheDir(paths.cache_root());
   window.launcher = launcher;
   constexpr int reply_fd = nightcap::launcher::kLauncherReplyFd;
-  if (launcher && fcntl(reply_fd, F_GETFD) >= 0) {
+  const char* handed = std::getenv(nightcap::launcher::kLauncherReplyVariable);
+  const bool reply_handed =
+      handed != nullptr && std::string_view(handed) == std::to_string(reply_fd);
+  // Children of this window must not see the marker.
+  unsetenv(nightcap::launcher::kLauncherReplyVariable);
+  if (launcher && reply_handed && fcntl(reply_fd, F_GETFD) >= 0) {
     // A browser opened from here must not hold the pipe `mocktail` waits on.
     fcntl(reply_fd, F_SETFD, FD_CLOEXEC);
     window.reply_fd = reply_fd;

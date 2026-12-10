@@ -60,6 +60,25 @@ TEST(LauncherTest, GamePageBecomesALink) {
             "roblox://experiences/start?placeId=920587237");
   EXPECT_EQ(Join("https://www.roblox.com/de/games/920587237/Adopt-Me"),
             "roblox://experiences/start?placeId=920587237");
+  EXPECT_EQ(Join("HTTPS://WWW.Roblox.COM/games/920587237"),
+            "roblox://experiences/start?placeId=920587237");
+}
+
+TEST(LauncherTest, StartLinkKeepsTheServer) {
+  EXPECT_EQ(Join("https://www.roblox.com/games/start?placeId=1818"),
+            "roblox://experiences/start?placeId=1818");
+  EXPECT_EQ(Join("https://www.roblox.com/games/start?placeId=1818&"
+                 "gameInstanceId=6f1d6a0e-5c1b-4d0e-9a51-1b2c3d4e5f60"),
+            "roblox://experiences/start?placeId=1818&"
+            "gameInstanceId=6f1d6a0e-5c1b-4d0e-9a51-1b2c3d4e5f60");
+  EXPECT_EQ(JoinError("https://www.roblox.com/games/start?placeId=1818&"
+                      "gameInstanceId=x'y"),
+            "That server link is not valid.");
+  EXPECT_EQ(JoinError("https://www.roblox.com/games/start?placeId=1818&"
+                      "gameInstanceId=---"),
+            "That server link is not valid.");
+  EXPECT_EQ(JoinError("https://www.roblox.com/games/start"),
+            "Paste a place ID or a roblox.com game link.");
 }
 
 TEST(LauncherTest, PrivateServerLinkKeepsItsCode) {

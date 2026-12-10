@@ -53,11 +53,16 @@ void ServerHistoryRecorder::Start() {
     Post([](ServerList& list) { list.clear(); });
   }
   if (options_.hook) {
+    bool owner = false;
     {
       std::lock_guard<std::mutex> lock(g_hook_mutex);
-      if (g_hooked == nullptr) g_hooked = this;
+      if (g_hooked == nullptr) {
+        g_hooked = this;
+        owner = true;
+      }
     }
-    if (!mocktail_android_log_add_observer(&ObserveLog)) {
+    // Only the owner registers, since only the owner removes it in Stop.
+    if (owner && !mocktail_android_log_add_observer(&ObserveLog)) {
       std::cerr << "  [server-history] no log observer slot; joins not saved\n";
     }
   }

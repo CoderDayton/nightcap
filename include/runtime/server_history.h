@@ -47,7 +47,8 @@ ServerList ReadServerHistory(const std::filesystem::path& file);
 
 // Replaces the entry with the same place and job id, keeping its name, icon and
 // region when `server` has none, and its join and codes when `server` is
-// neither public nor has a code; the list is cut to `keep`.
+// neither public nor has a code; the list is cut to `keep`, oldest servers
+// that cannot be rejoined first.
 void AddServer(ServerList& list, PastServer server, std::size_t keep);
 
 // Leaves a file it cannot read alone and returns false; one that doesn't parse

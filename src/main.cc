@@ -254,6 +254,14 @@ void RequestAccountSwitchRestart(void* vm, bool signed_in) {
   kill(getpid(), SIGTERM);
 }
 
+// A server picked in the launcher. Restarts before the join pass it on, as
+// the launcher does not show again on a restart.
+std::string g_launcher_link;
+
+void AddLauncherLink(mocktail::runtime::LaunchCommand* command) {
+  if (!g_launcher_link.empty()) command->arguments.push_back(g_launcher_link);
+}
+
 void RestartNightcap(bool after_ota_patches) {
   std::optional<mocktail::runtime::LaunchCommand> command =
       mocktail::runtime::ReadLaunchCommand(getpid());
@@ -264,6 +272,7 @@ void RestartNightcap(bool after_ota_patches) {
   if (after_ota_patches) {
     command->environment.push_back(std::string(kOtaRestartedVariable) +
                                    "=1");
+    AddLauncherLink(&*command);
   }
   std::vector<std::string>& environment = command->environment;
   const std::string signed_out_prefix =
@@ -596,6 +605,7 @@ NightcapGate RequireNightcapThatCanJoin(
     std::string error;
     mocktail::runtime::LaunchCommand updated = *launch;
     nightcap::launcher::AddSkipLauncher(&updated.environment, nullptr);
+    AddLauncherLink(&updated);
     if (!mocktail::runtime::ReplaceProcess(*appimage, updated, &error)) {
       std::cerr << "  [update] cannot start the new AppImage: " << error
                 << '\n';
@@ -662,7 +672,7 @@ bool RunLauncher(mocktail::runtime::CommandLineOptions* options) {
 
   std::string error;
   const std::optional<std::string> reply =
-      mocktail::runtime::RunLauncherWindow(environment, &error);
+      nightcap::launcher::RunLauncherWindow(environment, &error);
   const std::optional<nightcap::launcher::LauncherChoice> choice =
       reply ? nightcap::launcher::ParseLauncherReply(*reply) : std::nullopt;
   if (!choice) {
@@ -678,6 +688,7 @@ bool RunLauncher(mocktail::runtime::CommandLineOptions* options) {
     mocktail::runtime::RobloxExperienceLaunchRequest request;
     if (mocktail::runtime::ParseRobloxLaunchUri(choice->link, &request).ok()) {
       options->raw_launch_argument = choice->link;
+      g_launcher_link = choice->link;
       options->launch_request_json = request.canonical_json;
     }
   }

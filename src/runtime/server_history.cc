@@ -11,6 +11,7 @@
 #include <cctype>
 #include <charconv>
 #include <cstring>
+#include <iterator>
 #include <system_error>
 #include <utility>
 
@@ -75,8 +76,10 @@ class FileLock {
     if (fd_ < 0) return;
     while (::flock(fd_, LOCK_EX) != 0) {
       if (errno == EINTR) continue;
+      const int lock_errno = errno;
       ::close(fd_);
       fd_ = -1;
+      errno = lock_errno;
       return;
     }
   }
@@ -235,7 +238,14 @@ void AddServer(ServerList& list, PastServer server, std::size_t keep) {
     }
   }
   list.insert(list.begin(), std::move(server));
-  if (list.size() > keep) list.resize(keep);
+  // Teleports go first, so they cannot push out servers Home can rejoin.
+  while (list.size() > keep) {
+    const auto stale = std::find_if(
+        list.rbegin(), list.rend(),
+        [](const PastServer& seen) { return !CanRejoin(seen); });
+    list.erase(stale == list.rend() ? std::prev(list.end())
+                                    : std::next(stale).base());
+  }
 }
 
 bool UpdateServerHistory(const fs::path& file,

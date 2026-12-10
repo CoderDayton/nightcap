@@ -136,6 +136,21 @@ TEST(ServerListTest, TheOldestFallOffPastTheLimit) {
   EXPECT_EQ(list.back().place_id, 3);
 }
 
+TEST(ServerListTest, TeleportsFallOffBeforeServersThatCanBeRejoined) {
+  ServerList list;
+  AddServer(list, Server(1, kJob, 10), 2);
+  PastServer teleport = Server(2, kOtherJob, 11, false);
+  teleport.join_type = "teleport";
+  AddServer(list, teleport, 2);
+  teleport.job_id = "aa-bb";
+  teleport.last_played = 12;
+  AddServer(list, teleport, 2);
+  ASSERT_EQ(list.size(), 2u);
+  EXPECT_EQ(list[0].job_id, "aa-bb");
+  EXPECT_EQ(list[1].place_id, 1);
+  EXPECT_TRUE(CanRejoin(list[1]));
+}
+
 TEST(ServerListTest, RejoinLinksRepeatWhatTheJoinUsed) {
   EXPECT_EQ(RejoinLink(Server(42, kJob)),
             std::string("roblox://experiences/start?placeId=42&gameInstanceId=") +

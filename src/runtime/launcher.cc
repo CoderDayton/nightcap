@@ -62,6 +62,14 @@ std::optional<std::string_view> QueryValue(std::string_view query,
   return std::nullopt;
 }
 
+bool ServerIdSafe(std::string_view id) {
+  return id.size() <= 64 &&
+         std::all_of(id.begin(), id.end(), [](char c) {
+           return std::isxdigit(static_cast<unsigned char>(c)) != 0 || c == '-';
+         }) &&
+         id.find_first_not_of('-') != std::string_view::npos;
+}
+
 bool LinkCodeSafe(std::string_view code) {
   return !code.empty() && code.size() <= 128 &&
          std::all_of(code.begin(), code.end(), [](char c) {
@@ -109,7 +117,18 @@ std::optional<std::string> JoinLinkFromInput(std::string_view input,
     *error = kPasteHint;
     return std::nullopt;
   }
-  std::string_view url = input;
+  // Scheme and host are case-insensitive; the path and query are not.
+  std::string lowered(input);
+  const std::size_t scheme_end = lowered.find("://");
+  const std::size_t host_end = lowered.find(
+      '/', scheme_end == std::string::npos ? 0 : scheme_end + 3);
+  std::transform(lowered.begin(),
+                 lowered.begin() + static_cast<std::ptrdiff_t>(std::min(
+                                       host_end, lowered.size())),
+                 lowered.begin(), [](unsigned char c) {
+                   return static_cast<char>(std::tolower(c));
+                 });
+  std::string_view url = lowered;
   for (std::string_view scheme : {"https://", "http://"}) {
     if (StartsWith(url, scheme)) url.remove_prefix(scheme.size());
   }
@@ -138,12 +157,24 @@ std::optional<std::string> JoinLinkFromInput(std::string_view input,
   if (segment != "games" && segment.size() >= 2 && segment.size() <= 5) {
     segment = NextSegment(&path);
   }
-  const std::string_view place = NextSegment(&path);
-  if (segment != "games" || !AllDigits(place)) {
+  std::string_view place = NextSegment(&path);
+  // Server lists link /games/start?placeId=<id>&gameInstanceId=<server>.
+  const bool start_link = segment == "games" && place == "start";
+  if (start_link) place = QueryValue(query, "placeId").value_or("");
+  if (segment != "games" || !AllDigits(place) ||
+      place.find_first_not_of('0') == std::string_view::npos) {
     *error = kPasteHint;
     return std::nullopt;
   }
   std::string link = std::string(kExperiencePrefix) + std::string(place);
+  if (const auto server = start_link ? QueryValue(query, "gameInstanceId")
+                                     : std::nullopt) {
+    if (!ServerIdSafe(*server)) {
+      *error = "That server link is not valid.";
+      return std::nullopt;
+    }
+    link += "&gameInstanceId=" + std::string(*server);
+  }
   if (const auto code = QueryValue(query, "privateServerLinkCode")) {
     if (!LinkCodeSafe(*code)) {
       *error = "That private server link is not valid.";

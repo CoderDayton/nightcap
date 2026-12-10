@@ -16,6 +16,8 @@ inline constexpr char kLauncherArgument[] = "--launcher";
 // The window writes its reply to this descriptor, not stdout, so a library's
 // stray output cannot change it.
 inline constexpr int kLauncherReplyFd = 3;
+// Set only by mocktail, so the launcher trusts fd 3 only when it was handed one.
+inline constexpr char kLauncherReplyVariable[] = "NIGHTCAP_LAUNCHER_REPLY_FD";
 
 enum class LauncherAction { kQuit, kPlay, kJoin };
 

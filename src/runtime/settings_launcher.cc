@@ -7,6 +7,8 @@
 #include <cerrno>
 #include <cstring>
 #include <string>
+#include <string_view>
+#include <vector>
 
 #include "runtime/helper_program.h"
 #include "runtime/launcher.h"
@@ -34,17 +36,35 @@ bool ExecSettingsWindow(const Environment& environment, std::string* error) {
   return false;
 }
 
-std::optional<std::string> RunLauncherWindow(const Environment& environment,
-                                             std::string* error) {
-  const std::filesystem::path helper = FindSettingsWindow(environment);
+}  // namespace runtime
+}  // namespace mocktail
+
+namespace nightcap::launcher {
+
+std::optional<std::string> RunLauncherWindow(
+    const mocktail::runtime::Environment& environment, std::string* error) {
+  const std::filesystem::path helper =
+      mocktail::runtime::FindSettingsWindow(environment);
   if (helper.empty()) {
     *error = "the settings window program (mocktail_settings) is not "
              "installed";
     return std::nullopt;
   }
   std::string helper_string = helper.string();
-  std::string launcher_argument = nightcap::launcher::kLauncherArgument;
+  std::string launcher_argument = kLauncherArgument;
   char* arguments[] = {helper_string.data(), launcher_argument.data(), nullptr};
+  // Built before fork: the child may only call async-signal-safe functions.
+  std::vector<std::string> environment_entries;
+  for (char** entry = environ; *entry != nullptr; ++entry) {
+    if (std::string_view(*entry).rfind(std::string(kLauncherReplyVariable) + "=", 0) != 0) {
+      environment_entries.emplace_back(*entry);
+    }
+  }
+  environment_entries.push_back(std::string(kLauncherReplyVariable) + "=" +
+                                std::to_string(kLauncherReplyFd));
+  std::vector<char*> child_environment;
+  for (std::string& entry : environment_entries) child_environment.push_back(entry.data());
+  child_environment.push_back(nullptr);
   int reply[2];
   if (pipe2(reply, O_CLOEXEC) != 0) {
     *error = "cannot open the launcher: " + std::string(std::strerror(errno));
@@ -58,13 +78,13 @@ std::optional<std::string> RunLauncherWindow(const Environment& environment,
     return std::nullopt;
   }
   if (child == 0) {
-    constexpr int fd = nightcap::launcher::kLauncherReplyFd;
+    constexpr int fd = kLauncherReplyFd;
     // dup2 onto itself keeps close-on-exec, so clear it by hand then.
     if (reply[1] == fd ? fcntl(fd, F_SETFD, 0) != 0
                        : dup2(reply[1], fd) != fd) {
       _exit(127);
     }
-    execv(helper_string.c_str(), arguments);
+    execve(helper_string.c_str(), arguments, child_environment.data());
     _exit(127);
   }
   close(reply[1]);
@@ -98,5 +118,4 @@ std::optional<std::string> RunLauncherWindow(const Environment& environment,
   return text;
 }
 
-}  // namespace runtime
-}  // namespace mocktail
+}  // namespace nightcap::launcher

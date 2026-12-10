@@ -24,13 +24,17 @@ std::filesystem::path FindSettingsWindow(const Environment& environment);
 // with `error` set.
 bool ExecSettingsWindow(const Environment& environment, std::string* error);
 
+}  // namespace runtime
+}  // namespace mocktail
+
+namespace nightcap::launcher {
+
 // Opens the settings window as the launcher and waits for it to close.
 // Returns what it wrote to its reply pipe, or nullopt with `error` set when it
 // could not start or did not exit cleanly.
-std::optional<std::string> RunLauncherWindow(const Environment& environment,
-                                             std::string* error);
+std::optional<std::string> RunLauncherWindow(
+    const mocktail::runtime::Environment& environment, std::string* error);
 
-}  // namespace runtime
-}  // namespace mocktail
+}  // namespace nightcap::launcher
 
 #endif  // MOCKTAIL_RUNTIME_SETTINGS_LAUNCHER_H_

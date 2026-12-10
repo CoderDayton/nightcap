@@ -5,6 +5,7 @@
 #include <cstdlib>
 #include <limits>
 #include <mutex>
+#include <utility>
 
 #include "compat/host_ca_bundle.h"
 #include "runtime/environment.h"
@@ -17,6 +18,7 @@ constexpr std::size_t kMaximumResponseBytes = 512U * 1024U;
 
 struct BoundedResponse {
   std::string body;
+  std::size_t limit = kMaximumResponseBytes;
   bool exceeded = false;
 };
 
@@ -35,8 +37,8 @@ size_t WriteHttpResponse(char* data, size_t size, size_t count,
     return 0;
   }
   const std::size_t bytes = size * count;
-  if (bytes > kMaximumResponseBytes ||
-      response->body.size() > kMaximumResponseBytes - bytes) {
+  if (bytes > response->limit ||
+      response->body.size() > response->limit - bytes) {
     response->exceeded = true;
     return 0;
   }
@@ -81,8 +83,9 @@ void EnsureCurlInitialized() {
   std::call_once(g_curl_init_once, InitializeCurl);
 }
 
-std::optional<nlohmann::json> GetHttpsJson(const std::string& url,
-                                           const std::atomic<bool>* cancel) {
+std::optional<std::string> GetHttpsBytes(const std::string& url,
+                                        std::size_t limit,
+                                        const std::atomic<bool>* cancel) {
   if (Cancelled(cancel)) {
     return std::nullopt;
   }
@@ -95,6 +98,7 @@ std::optional<nlohmann::json> GetHttpsJson(const std::string& url,
     return std::nullopt;
   }
   BoundedResponse response;
+  response.limit = limit;
   curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
   curl_easy_setopt(curl, CURLOPT_HTTPGET, 1L);
   curl_easy_setopt(curl, CURLOPT_PROTOCOLS_STR, "https");
@@ -132,7 +136,17 @@ std::optional<nlohmann::json> GetHttpsJson(const std::string& url,
   if (status != CURLE_OK || http_status != 200 || response.exceeded) {
     return std::nullopt;
   }
-  nlohmann::json parsed = nlohmann::json::parse(response.body, nullptr, false);
+  return std::move(response.body);
+}
+
+std::optional<nlohmann::json> GetHttpsJson(const std::string& url,
+                                           const std::atomic<bool>* cancel) {
+  const std::optional<std::string> body =
+      GetHttpsBytes(url, kMaximumResponseBytes, cancel);
+  if (!body) {
+    return std::nullopt;
+  }
+  nlohmann::json parsed = nlohmann::json::parse(*body, nullptr, false);
   if (parsed.is_discarded()) {
     return std::nullopt;
   }

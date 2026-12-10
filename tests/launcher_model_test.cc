@@ -7,7 +7,9 @@
 #include <string>
 #include <vector>
 
-namespace mocktail::ui {
+namespace nightcap::ui {
+
+using namespace mocktail::ui;
 namespace {
 
 using nightcap::session::PastServer;
@@ -170,4 +172,4 @@ TEST(LauncherModelTest, NamesAndLabels) {
 }
 
 }  // namespace
-}  // namespace mocktail::ui
+}  // namespace nightcap::ui
