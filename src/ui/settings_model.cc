@@ -1222,8 +1222,16 @@ const std::vector<SettingsPage>& SettingsPages() {
             false,
             "Leave the Roblox library empty to run the verified build "
             "Nightcap downloads."},
-           {"Server history",
+           {"Launcher",
             {
+                {"launcher.open_game_directly",
+                 "Skip launcher",
+                 "Start Roblox without showing Home. Turn this off here to "
+                 "see Home again.",
+                 SettingKind::kToggle,
+                 {},
+                 "false",
+                 {}},
                 {"launcher.server_history",
                  "Servers to remember",
                  "Kept in servers.json in the state folder, with the codes "

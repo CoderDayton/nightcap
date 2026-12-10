@@ -43,6 +43,7 @@
 #include "runtime/fleasion.h"
 #include "runtime/game_mode.h"
 #include "runtime/graphics_launch_policy.h"
+#include "runtime/launcher.h"
 #include "runtime/luau_codegen_switch.h"
 #include "runtime/memory_limit.h"
 #include "runtime/owned_pthread.h"
@@ -56,6 +57,7 @@
 #include "runtime/roblox_desktop_app_policy.h"
 #include "runtime/roblox_experience_launch_bridge.h"
 #include "runtime/roblox_fullscreen_runtime_bridge.h"
+#include "runtime/roblox_launch_uri.h"
 #include "runtime/runtime_config_bootstrap.h"
 #include "runtime/runtime_config_file.h"
 #include "runtime/runtime_paths.h"
@@ -280,6 +282,7 @@ void RestartNightcap(bool after_ota_patches) {
   if (g_signed_out_restart) {
     environment.push_back(signed_out_prefix + "1");
   }
+  nightcap::launcher::AddSkipLauncher(&environment, nullptr);
   std::cout.flush();
   std::cerr.flush();
   std::string error;
@@ -591,7 +594,9 @@ NightcapGate RequireNightcapThatCanJoin(
     std::cout.flush();
     std::fflush(nullptr);
     std::string error;
-    if (!mocktail::runtime::ReplaceProcess(*appimage, *launch, &error)) {
+    mocktail::runtime::LaunchCommand updated = *launch;
+    nightcap::launcher::AddSkipLauncher(&updated.environment, nullptr);
+    if (!mocktail::runtime::ReplaceProcess(*appimage, updated, &error)) {
       std::cerr << "  [update] cannot start the new AppImage: " << error
                 << '\n';
     }
@@ -617,6 +622,66 @@ void PrintPluginFlags(const nightcap::plugins::MergedFlags& merged) {
   for (const std::string& note : merged.notes) {
     std::cout << "  [plugins] " << note << '\n';
   }
+}
+
+// Shows the launcher on a plain start. False when it was closed, so Nightcap
+// quits; a join it picked becomes this launch's link.
+bool RunLauncher(mocktail::runtime::CommandLineOptions* options) {
+  const mocktail::runtime::ProcessEnvironment environment;
+  nightcap::launcher::LauncherGate gate;
+  gate.run_mode = options->mode == mocktail::runtime::CommandMode::kRun;
+  gate.has_link = !options->launch_request_json.empty();
+  gate.headless =
+      options->window_mode == mocktail::runtime::WindowMode::kHeadless;
+  gate.force_run_latest = options->force_run_latest;
+  gate.isolated_canary =
+      environment.GetOr("MOCKTAIL_ISOLATED_CANARY", "0") == "1";
+  gate.skip_requested =
+      environment.GetOr(nightcap::launcher::kSkipLauncherVariable, "0") == "1";
+  if (!nightcap::launcher::ShouldShowLauncher(gate)) return true;
+  const mocktail::runtime::RuntimeConfigLoadResult saved =
+      mocktail::runtime::LoadRuntimeConfig(
+          environment,
+          mocktail::runtime::RuntimePaths::FromEnvironment(environment)
+              .config_file());
+  // A broken file is reported by the normal start below. --windowed
+  // overrides the file's headless.
+  if (!saved || (saved.config.headless() &&
+                 options->window_mode !=
+                     mocktail::runtime::WindowMode::kWindowed)) {
+    return true;
+  }
+  gate.open_game_directly = saved.config.open_game_directly();
+  if (!nightcap::launcher::ShouldShowLauncher(gate)) return true;
+  // A second start only reaches the "already running" message below.
+  if (mocktail::runtime::FindRunningInstance(
+          mocktail::runtime::CurrentUserInstanceLockPath())
+          .running) {
+    return true;
+  }
+
+  std::string error;
+  const std::optional<std::string> reply =
+      mocktail::runtime::RunLauncherWindow(environment, &error);
+  const std::optional<nightcap::launcher::LauncherChoice> choice =
+      reply ? nightcap::launcher::ParseLauncherReply(*reply) : std::nullopt;
+  if (!choice) {
+    std::cerr << "  [launcher] "
+              << (reply ? "unknown reply from the launcher" : error)
+              << "; starting the game\n";
+    return true;
+  }
+  if (choice->action == nightcap::launcher::LauncherAction::kQuit) {
+    return false;
+  }
+  if (choice->action == nightcap::launcher::LauncherAction::kJoin) {
+    mocktail::runtime::RobloxExperienceLaunchRequest request;
+    if (mocktail::runtime::ParseRobloxLaunchUri(choice->link, &request).ok()) {
+      options->raw_launch_argument = choice->link;
+      options->launch_request_json = request.canonical_json;
+    }
+  }
+  return true;
 }
 
 }  // namespace
@@ -662,6 +727,9 @@ int main(int argc, char* argv[]) {
     // Started from the app menu there is no terminal to read that on.
     mocktail::runtime::ShowFailureDialog(settings_environment, settings_error);
     return EXIT_FAILURE;
+  }
+  if (!RunLauncher(&command_line.options)) {
+    return EXIT_SUCCESS;
   }
   // Normalize inherited process state before bootstrap or helpers can create
   // threads. Keep research/canary resource limits under their caller's control.

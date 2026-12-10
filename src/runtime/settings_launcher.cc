@@ -1,5 +1,7 @@
 #include "runtime/settings_launcher.h"
 
+#include <fcntl.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 #include <cerrno>
@@ -7,6 +9,7 @@
 #include <string>
 
 #include "runtime/helper_program.h"
+#include "runtime/launcher.h"
 
 namespace mocktail {
 namespace runtime {
@@ -29,6 +32,70 @@ bool ExecSettingsWindow(const Environment& environment, std::string* error) {
   *error = "cannot start the settings window: " +
            std::string(std::strerror(errno));
   return false;
+}
+
+std::optional<std::string> RunLauncherWindow(const Environment& environment,
+                                             std::string* error) {
+  const std::filesystem::path helper = FindSettingsWindow(environment);
+  if (helper.empty()) {
+    *error = "the settings window program (mocktail_settings) is not "
+             "installed";
+    return std::nullopt;
+  }
+  std::string helper_string = helper.string();
+  std::string launcher_argument = nightcap::launcher::kLauncherArgument;
+  char* arguments[] = {helper_string.data(), launcher_argument.data(), nullptr};
+  int reply[2];
+  if (pipe2(reply, O_CLOEXEC) != 0) {
+    *error = "cannot open the launcher: " + std::string(std::strerror(errno));
+    return std::nullopt;
+  }
+  const pid_t child = fork();
+  if (child < 0) {
+    *error = "cannot open the launcher: " + std::string(std::strerror(errno));
+    close(reply[0]);
+    close(reply[1]);
+    return std::nullopt;
+  }
+  if (child == 0) {
+    constexpr int fd = nightcap::launcher::kLauncherReplyFd;
+    // dup2 onto itself keeps close-on-exec, so clear it by hand then.
+    if (reply[1] == fd ? fcntl(fd, F_SETFD, 0) != 0
+                       : dup2(reply[1], fd) != fd) {
+      _exit(127);
+    }
+    execv(helper_string.c_str(), arguments);
+    _exit(127);
+  }
+  close(reply[1]);
+  std::string text;
+  char buffer[1024];
+  for (;;) {
+    const ssize_t length = read(reply[0], buffer, sizeof(buffer));
+    if (length < 0 && errno == EINTR) continue;
+    if (length <= 0) break;
+    // A reply is one short line; more than this is not one.
+    if (text.size() < 8192) text.append(buffer, static_cast<std::size_t>(length));
+  }
+  close(reply[0]);
+  int status = 0;
+  pid_t waited = -1;
+  do {
+    waited = waitpid(child, &status, 0);
+  } while (waited < 0 && errno == EINTR);
+  if (waited < 0) {
+    *error = "cannot wait for the launcher: " + std::string(std::strerror(errno));
+    return std::nullopt;
+  }
+  if (!WIFEXITED(status) || WEXITSTATUS(status) != 0) {
+    *error = WIFEXITED(status)
+                 ? "the launcher exited with status " +
+                       std::to_string(WEXITSTATUS(status))
+                 : "the launcher stopped on signal " +
+                       std::to_string(WTERMSIG(status));
+    return std::nullopt;
+  }
+  return text;
 }
 
 }  // namespace runtime

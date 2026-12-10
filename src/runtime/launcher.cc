@@ -1,0 +1,184 @@
+#include "runtime/launcher.h"
+
+#include <algorithm>
+#include <cctype>
+
+#include "runtime/roblox_launch_uri.h"
+
+namespace nightcap::launcher {
+namespace {
+
+constexpr std::string_view kPlayReply = "play\n";
+constexpr std::string_view kJoinPrefix = "join ";
+constexpr std::string_view kExperiencePrefix =
+    "roblox://experiences/start?placeId=";
+constexpr char kPasteHint[] = "Paste a place ID or a roblox.com game link.";
+
+bool Launchable(std::string_view link) {
+  mocktail::runtime::RobloxExperienceLaunchRequest request;
+  return mocktail::runtime::ParseRobloxLaunchUri(link, &request).ok();
+}
+
+bool AllDigits(std::string_view text) {
+  return !text.empty() && text.size() <= 19 &&
+         std::all_of(text.begin(), text.end(), [](char c) {
+           return std::isdigit(static_cast<unsigned char>(c)) != 0;
+         });
+}
+
+bool StartsWith(std::string_view text, std::string_view prefix) {
+  return text.substr(0, prefix.size()) == prefix;
+}
+
+std::string_view Trim(std::string_view text) {
+  while (!text.empty() && std::isspace(static_cast<unsigned char>(text.front()))) {
+    text.remove_prefix(1);
+  }
+  while (!text.empty() && std::isspace(static_cast<unsigned char>(text.back()))) {
+    text.remove_suffix(1);
+  }
+  return text;
+}
+
+std::string_view NextSegment(std::string_view* path) {
+  const std::size_t end = path->find('/');
+  const std::string_view segment = path->substr(0, end);
+  path->remove_prefix(end == std::string_view::npos ? path->size() : end + 1);
+  return segment;
+}
+
+// The value of `name` in a query string, or nullopt when it is absent.
+std::optional<std::string_view> QueryValue(std::string_view query,
+                                           std::string_view name) {
+  while (!query.empty()) {
+    const std::size_t end = query.find('&');
+    const std::string_view pair = query.substr(0, end);
+    if (StartsWith(pair, name) && pair.size() > name.size() &&
+        pair[name.size()] == '=') {
+      return pair.substr(name.size() + 1);
+    }
+    query.remove_prefix(end == std::string_view::npos ? query.size() : end + 1);
+  }
+  return std::nullopt;
+}
+
+bool LinkCodeSafe(std::string_view code) {
+  return !code.empty() && code.size() <= 128 &&
+         std::all_of(code.begin(), code.end(), [](char c) {
+           return std::isalnum(static_cast<unsigned char>(c)) != 0 ||
+                  c == '-' || c == '_';
+         });
+}
+
+}  // namespace
+
+std::string FormatLauncherReply(const LauncherChoice& choice) {
+  switch (choice.action) {
+    case LauncherAction::kPlay:
+      return std::string(kPlayReply);
+    case LauncherAction::kJoin:
+      return std::string(kJoinPrefix) + choice.link + "\n";
+    case LauncherAction::kQuit:
+      break;
+  }
+  return {};
+}
+
+std::optional<LauncherChoice> ParseLauncherReply(std::string_view reply) {
+  if (reply.empty()) return LauncherChoice{};
+  if (reply == kPlayReply) return LauncherChoice{LauncherAction::kPlay, {}};
+  if (!StartsWith(reply, kJoinPrefix) || reply.back() != '\n') {
+    return std::nullopt;
+  }
+  const std::string_view link =
+      reply.substr(kJoinPrefix.size(), reply.size() - kJoinPrefix.size() - 1);
+  if (link.find('\n') != std::string_view::npos || !Launchable(link)) {
+    return std::nullopt;
+  }
+  return LauncherChoice{LauncherAction::kJoin, std::string(link)};
+}
+
+std::optional<std::string> JoinLinkFromInput(std::string_view input,
+                                             std::string* error) {
+  input = Trim(input);
+  if (AllDigits(input) && input.find_first_not_of('0') != std::string_view::npos) {
+    return std::string(kExperiencePrefix) + std::string(input);
+  }
+  if (StartsWith(input, "roblox://") || StartsWith(input, "roblox-player:")) {
+    if (Launchable(input)) return std::string(input);
+    *error = kPasteHint;
+    return std::nullopt;
+  }
+  std::string_view url = input;
+  for (std::string_view scheme : {"https://", "http://"}) {
+    if (StartsWith(url, scheme)) url.remove_prefix(scheme.size());
+  }
+  for (std::string_view host : {"www.", "web."}) {
+    if (StartsWith(url, host)) url.remove_prefix(host.size());
+  }
+  if (!StartsWith(url, "roblox.com/")) {
+    *error = kPasteHint;
+    return std::nullopt;
+  }
+  url.remove_prefix(std::string_view("roblox.com/").size());
+  // Game pages add tabs as #!/game-instances.
+  url = url.substr(0, url.find('#'));
+  const std::size_t query_at = url.find('?');
+  std::string_view path = url.substr(0, query_at);
+  const std::string_view query = query_at == std::string_view::npos
+                                     ? std::string_view{}
+                                     : url.substr(query_at + 1);
+  std::string_view segment = NextSegment(&path);
+  if (segment == "share") {
+    *error = "Share links aren't supported yet. Open it in your browser "
+             "instead.";
+    return std::nullopt;
+  }
+  // Localized pages put the language first: /de/games/<id>.
+  if (segment != "games" && segment.size() >= 2 && segment.size() <= 5) {
+    segment = NextSegment(&path);
+  }
+  const std::string_view place = NextSegment(&path);
+  if (segment != "games" || !AllDigits(place)) {
+    *error = kPasteHint;
+    return std::nullopt;
+  }
+  std::string link = std::string(kExperiencePrefix) + std::string(place);
+  if (const auto code = QueryValue(query, "privateServerLinkCode")) {
+    if (!LinkCodeSafe(*code)) {
+      *error = "That private server link is not valid.";
+      return std::nullopt;
+    }
+    link += "&linkCode=" + std::string(*code);
+  }
+  if (!Launchable(link)) {
+    *error = kPasteHint;
+    return std::nullopt;
+  }
+  return link;
+}
+
+bool ShouldShowLauncher(const LauncherGate& gate) {
+  return gate.run_mode && !gate.has_link && !gate.headless &&
+         !gate.force_run_latest && !gate.isolated_canary &&
+         !gate.skip_requested && !gate.open_game_directly;
+}
+
+void AddSkipLauncher(std::vector<std::string>* environment,
+                     char* const* inherited) {
+  const std::string prefix = std::string(kSkipLauncherVariable) + "=";
+  if (environment->empty() && inherited != nullptr) {
+    for (char* const* entry = inherited; *entry != nullptr; ++entry) {
+      environment->emplace_back(*entry);
+    }
+  }
+  environment->erase(
+      std::remove_if(environment->begin(), environment->end(),
+                     [&](const std::string& entry) {
+                       return StartsWith(entry, prefix);
+                     }),
+      environment->end());
+  environment->push_back(prefix + "1");
+}
+
+}

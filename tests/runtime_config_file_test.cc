@@ -411,6 +411,37 @@ TEST(RuntimeConfigFileTest, ServerHistoryKeepsTwentyByDefaultAndLoadsFromYaml) {
   }
 }
 
+TEST(RuntimeConfigFileTest, LauncherShowsByDefaultAndTakesQuickSettings) {
+  TemporaryDirectory defaulted_directory;
+  const RuntimeConfigLoadResult defaulted = LoadRuntimeConfig(
+      MapEnvironment(), defaulted_directory.Write("version: 1\n"));
+  ASSERT_TRUE(defaulted) << defaulted.error;
+  EXPECT_FALSE(defaulted.config.open_game_directly());
+
+  TemporaryDirectory directory;
+  const RuntimeConfigLoadResult loaded = LoadRuntimeConfig(
+      MapEnvironment(),
+      directory.Write("version: 1\nlauncher:\n  open_game_directly: true\n"
+                      "  quick_settings: overlay.fps,overlay.ping\n"));
+  ASSERT_TRUE(loaded) << loaded.error;
+  EXPECT_TRUE(loaded.config.open_game_directly());
+
+  TemporaryDirectory bad_switch;
+  EXPECT_NE(Why(LoadRuntimeConfig(MapEnvironment(),
+                                  bad_switch.Write("version: 1\nlauncher:\n"
+                                                   "  open_game_directly: "
+                                                   "maybe\n")))
+                .find("launcher.open_game_directly"),
+            std::string::npos);
+  TemporaryDirectory bad_list;
+  EXPECT_NE(Why(LoadRuntimeConfig(MapEnvironment(),
+                                  bad_list.Write("version: 1\nlauncher:\n"
+                                                 "  quick_settings: "
+                                                 "\"overlay.fps; rm\"\n")))
+                .find("launcher.quick_settings"),
+            std::string::npos);
+}
+
 TEST(RuntimeConfigFileTest, SystemCursorDefaultsOffAndLoadsFromYaml) {
   TemporaryDirectory defaulted_directory;
   const RuntimeConfigLoadResult defaulted = LoadRuntimeConfig(

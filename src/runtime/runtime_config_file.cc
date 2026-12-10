@@ -171,6 +171,8 @@ bool ValidateAndMap(const ValueMap& yaml, ValueMap* environment,
       "auth.use_libsecret",
       "runtime.roblox_library",
       "launcher.server_history",
+      "launcher.open_game_directly",
+      "launcher.quick_settings",
       "appearance.theme",
       "graphics.backend",
       "graphics.frame_rate_limit",
@@ -586,6 +588,18 @@ bool ValidateAndMap(const ValueMap& yaml, ValueMap* environment,
     }
     (*environment)["NIGHTCAP_SERVER_HISTORY"] = *servers;
   }
+  if (const auto quick = value("launcher.quick_settings");
+      quick.has_value()) {
+    // Setting keys, comma-separated; only the settings window reads them.
+    if (quick->size() > 512 ||
+        quick->find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789_.,") !=
+            std::string::npos) {
+      *error = "launcher.quick_settings must be setting keys separated by "
+               "commas";
+      return false;
+    }
+    (*environment)["NIGHTCAP_QUICK_SETTINGS"] = *quick;
+  }
   if (const auto desktop_playability =
           value("compatibility.desktop_playability");
       desktop_playability.has_value()) {
@@ -661,6 +675,7 @@ bool ValidateAndMap(const ValueMap& yaml, ValueMap* environment,
            {"integrations.fleasion.clear_cache_on_launch",
             "MOCKTAIL_FLEASION_CLEAR_CACHE_ON_LAUNCH"},
            {"auth.use_libsecret", "MOCKTAIL_USE_LIBSECRET"},
+           {"launcher.open_game_directly", "NIGHTCAP_OPEN_GAME_DIRECTLY"},
            {"integrations.discord_rpc.show_place_name",
             "MOCKTAIL_DISCORD_RPC_SHOW_PLACE_NAME"},
            {"integrations.discord_rpc.show_elapsed_time",
@@ -1173,6 +1188,8 @@ bool ExportRuntimeConfigEnvironment(const RuntimeConfig& config,
           error) &&
       SetEnvironmentValue("NIGHTCAP_SERVER_HISTORY",
                           std::to_string(config.server_history()), error) &&
+      SetEnvironmentValue("NIGHTCAP_OPEN_GAME_DIRECTLY",
+                          config.open_game_directly() ? "1" : "0", error) &&
       SetEnvironmentValue("MOCKTAIL_DESKTOP_PLAYABILITY",
                           config.desktop_playability() ? "1" : "0", error) &&
       SetEnvironmentValue("MOCKTAIL_FRAME_RATE_LIMIT",

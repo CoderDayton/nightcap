@@ -344,6 +344,7 @@ add_library(mocktail_runtime STATIC
   src/runtime/running_instance.cc
   src/runtime/server_info.cc
   src/runtime/server_history.cc
+  src/runtime/launcher.cc
   src/runtime/live_config.cc
   src/runtime/session_log.cc
   src/runtime/single_instance_lock.cc
@@ -489,6 +490,7 @@ configure_file("${CMAKE_BINARY_DIR}/generated/plugin_starter.cc.in"
 add_library(mocktail_settings_model STATIC
   src/ui/cursor_slots.cc
   src/ui/fflag_presets.cc
+  src/ui/launcher_model.cc
   src/ui/plugins_page_model.cc
   "${CMAKE_BINARY_DIR}/generated/plugin_starter.cc"
   src/ui/settings_model.cc
@@ -508,6 +510,7 @@ mocktail_apply_compile_options(mocktail_settings_model)
 
 add_executable(mocktail_settings
   src/ui/fflag_editor.cc
+  src/ui/launcher_pages.cc
   src/ui/mocktail_settings.cc
   src/ui/plugins_page.cc
 )

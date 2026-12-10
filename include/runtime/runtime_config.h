@@ -142,6 +142,8 @@ class RuntimeConfig {
   bool headless() const { return headless_; }
   // Servers kept in servers.json; 0 keeps none.
   int server_history() const { return server_history_; }
+  // Skips the launcher and starts the game.
+  bool open_game_directly() const { return open_game_directly_; }
   bool use_libsecret() const { return use_libsecret_; }
   const std::filesystem::path& roblox_library_path() const {
     return roblox_library_path_;
@@ -230,6 +232,7 @@ class RuntimeConfig {
  private:
   bool headless_ = false;
   int server_history_ = nightcap::session::kServerHistoryDefault;
+  bool open_game_directly_ = false;
   bool use_libsecret_ = false;
   std::filesystem::path roblox_library_path_ = "rbx_bin/libroblox.so";
   GraphicsBackend graphics_backend_ = GraphicsBackend::kVulkan;

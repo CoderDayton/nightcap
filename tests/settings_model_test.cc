@@ -1,5 +1,7 @@
 #include "ui/settings_model.h"
 
+#include "ui/launcher_model.h"
+
 #include <gtest/gtest.h>
 #include <stdlib.h>
 
@@ -172,6 +174,7 @@ TEST_F(SettingsModelTest, EveryConfigKeyHasARow) {
            "window.width", "window.height", "window.title", "window.high_dpi",
            "input.raw_mouse", "input.system_cursor", "input.hardware_cursor",
            "input.controller_deadzone", "launcher.server_history",
+           "launcher.open_game_directly",
            "overlay.location", "overlay.location_offset", "overlay.fps",
            "overlay.ping", "overlay.position",
            "network.use_system_proxy", "network.proxy_scheme",
@@ -204,6 +207,15 @@ TEST_F(SettingsModelTest, EveryConfigKeyHasARow) {
   }
   for (const auto& [key, row] : keys) {
     EXPECT_EQ(Find(row).key, row) << key;
+  }
+  // Exempt: the Home picker edits it, and a comma list makes a poor row.
+  EXPECT_EQ(kQuickSettingsKey, "launcher.quick_settings");
+  for (const SettingsPage& page : SettingsPages()) {
+    for (const SettingsGroup& group : page.groups) {
+      for (const Setting& setting : group.settings) {
+        EXPECT_NE(setting.key, kQuickSettingsKey);
+      }
+    }
   }
 }
 

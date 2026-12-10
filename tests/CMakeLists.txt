@@ -76,6 +76,13 @@ target_link_libraries(sound_slots_test PRIVATE
   GTest::gtest_main
 )
 
+add_executable(launcher_model_test launcher_model_test.cc)
+target_link_libraries(launcher_model_test PRIVATE
+  Mocktail::SettingsModel
+  GTest::gtest_main
+)
+gtest_discover_tests(launcher_model_test)
+
 add_executable(plugins_page_model_test plugins_page_model_test.cc)
 target_link_libraries(plugins_page_model_test PRIVATE
   Mocktail::SettingsModel
@@ -565,6 +572,14 @@ target_link_libraries(running_instance_test PRIVATE
   Mocktail::Runtime
   GTest::gtest_main
 )
+
+add_executable(launcher_test launcher_test.cc)
+target_link_libraries(launcher_test PRIVATE
+  Mocktail::Runtime
+  GTest::gtest_main
+)
+mocktail_apply_compile_options(launcher_test)
+gtest_discover_tests(launcher_test)
 
 add_executable(roblox_cache_test roblox_cache_test.cc)
 target_link_libraries(roblox_cache_test PRIVATE
