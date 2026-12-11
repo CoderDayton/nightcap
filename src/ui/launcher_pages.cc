@@ -51,6 +51,7 @@ struct Launcher {
   GtkWidget* status_dot = nullptr;
   // Home's banner, and its scene and picture layers.
   GtkWidget* banner = nullptr;
+  GtkWidget* backdrop = nullptr;
   GtkWidget* scene = nullptr;
   GtkWidget* picture = nullptr;
   // The picture shown or loading, so a refresh does not decode it again.
@@ -737,22 +738,61 @@ void DrawScene(GtkDrawingArea*, cairo_t* cr, int width, int height, gpointer) {
   }
 }
 
-// Off has no layer: the banner's CSS fill shows through.
+// The banner's background layers, faded out toward the bottom and drawn at
+// the window's opacity as one group. Fading to clear rather than to the page's
+// colour lets the banner meet a see-through page without a seam.
+struct NightcapBackdrop {
+  GtkWidget parent;
+  double opacity;
+};
+struct NightcapBackdropClass {
+  GtkWidgetClass parent_class;
+};
+G_DEFINE_TYPE(NightcapBackdrop, nightcap_backdrop, GTK_TYPE_WIDGET)
+
+void nightcap_backdrop_init(NightcapBackdrop* self) { self->opacity = 1; }
+
+void BackdropDispose(GObject* object) {
+  while (GtkWidget* child = gtk_widget_get_first_child(GTK_WIDGET(object))) {
+    gtk_widget_unparent(child);
+  }
+  G_OBJECT_CLASS(nightcap_backdrop_parent_class)->dispose(object);
+}
+
+void BackdropSnapshot(GtkWidget* widget, GtkSnapshot* snapshot) {
+  const float width = static_cast<float>(gtk_widget_get_width(widget));
+  const float height = static_cast<float>(gtk_widget_get_height(widget));
+  gtk_snapshot_push_opacity(snapshot,
+                            reinterpret_cast<NightcapBackdrop*>(widget)->opacity);
+  gtk_snapshot_push_mask(snapshot, GSK_MASK_MODE_ALPHA);
+  const graphene_rect_t bounds = GRAPHENE_RECT_INIT(0, 0, width, height);
+  const graphene_point_t top = GRAPHENE_POINT_INIT(0, 0);
+  const graphene_point_t bottom = GRAPHENE_POINT_INIT(0, height);
+  const GskColorStop fade[] = {{0, {1, 1, 1, 1}}, {0.45f, {1, 1, 1, 1}}, {1, {1, 1, 1, 0}}};
+  gtk_snapshot_append_linear_gradient(snapshot, &bounds, &top, &bottom, fade, 3);
+  gtk_snapshot_pop(snapshot);
+  for (GtkWidget* child = gtk_widget_get_first_child(widget); child != nullptr;
+       child = gtk_widget_get_next_sibling(child)) {
+    gtk_widget_snapshot_child(widget, child, snapshot);
+  }
+  gtk_snapshot_pop(snapshot);
+  gtk_snapshot_pop(snapshot);
+}
+
+void nightcap_backdrop_class_init(NightcapBackdropClass* klass) {
+  G_OBJECT_CLASS(klass)->dispose = BackdropDispose;
+  GTK_WIDGET_CLASS(klass)->snapshot = BackdropSnapshot;
+  gtk_widget_class_set_layout_manager_type(GTK_WIDGET_CLASS(klass), GTK_TYPE_BIN_LAYOUT);
+}
+
 void ShowBackground(GtkWidget* banner, HomeBackground kind) {
-  gtk_widget_set_visible(static_cast<GtkWidget*>(g_object_get_data(G_OBJECT(banner), "scene")),
-                         kind == HomeBackground::kNightcap);
-  gtk_widget_set_visible(
-      static_cast<GtkWidget*>(g_object_get_data(G_OBJECT(banner), "picture")),
-      kind == HomeBackground::kCustom);
-  const auto set_class = [banner](const char* css, bool on) {
-    if (on) {
-      gtk_widget_add_css_class(banner, css);
-    } else {
-      gtk_widget_remove_css_class(banner, css);
-    }
+  const auto layer = [banner](const char* name) {
+    return static_cast<GtkWidget*>(g_object_get_data(G_OBJECT(banner), name));
   };
-  set_class("off", kind == HomeBackground::kOff);
-  set_class("custom", kind == HomeBackground::kCustom);
+  gtk_widget_set_visible(layer("scene"), kind == HomeBackground::kNightcap);
+  gtk_widget_set_visible(layer("fill"), kind == HomeBackground::kOff);
+  gtk_widget_set_visible(layer("picture"), kind == HomeBackground::kCustom);
+  gtk_widget_set_visible(layer("shade"), kind == HomeBackground::kCustom);
 }
 
 std::string FileName(const char* path) {
@@ -833,6 +873,14 @@ void FillBackground(Launcher* launcher) {
     g_task_set_task_data(task, g_strdup(choice.image.c_str()), g_free);
     g_task_run_in_thread(task, LoadPicture);
     g_object_unref(task);
+  }
+  auto* backdrop = reinterpret_cast<NightcapBackdrop*>(launcher->backdrop);
+  const double opacity = WindowOpacityInUse(launcher->host.value(kWindowOpacityKey),
+                                            std::getenv(kWindowOpacityVariable)) /
+                         100.0;
+  if (backdrop->opacity != opacity) {
+    backdrop->opacity = opacity;
+    gtk_widget_queue_draw(launcher->backdrop);
   }
   const bool failed = g_object_get_data(G_OBJECT(banner), "picture-failed") != nullptr;
   ShowBackground(banner, choice.kind == HomeBackground::kCustom && failed
@@ -973,22 +1021,28 @@ GtkWidget* BuildBanner(Launcher* launcher) {
   launcher->banner = banner;
   gtk_widget_add_css_class(banner, "home-banner");
   gtk_widget_set_overflow(banner, GTK_OVERFLOW_HIDDEN);
-  gtk_overlay_set_child(GTK_OVERLAY(banner), gtk_box_new(GTK_ORIENTATION_VERTICAL, 0));
+  launcher->backdrop = GTK_WIDGET(g_object_new(nightcap_backdrop_get_type(), nullptr));
+  gtk_widget_set_can_target(launcher->backdrop, FALSE);
+  gtk_overlay_set_child(GTK_OVERLAY(banner), launcher->backdrop);
 
   launcher->scene = gtk_drawing_area_new();
   gtk_drawing_area_set_draw_func(GTK_DRAWING_AREA(launcher->scene), DrawScene, nullptr,
                                  nullptr);
+  GtkWidget* fill = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+  gtk_widget_add_css_class(fill, "home-banner-fill");
   launcher->picture = gtk_picture_new();
   gtk_picture_set_content_fit(GTK_PICTURE(launcher->picture), GTK_CONTENT_FIT_COVER);
   gtk_picture_set_can_shrink(GTK_PICTURE(launcher->picture), TRUE);
-  GtkWidget* scrim = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
-  gtk_widget_add_css_class(scrim, "home-banner-scrim");
-  for (GtkWidget* layer : {launcher->scene, launcher->picture, scrim}) {
-    gtk_widget_set_can_target(layer, FALSE);
-    gtk_overlay_add_overlay(GTK_OVERLAY(banner), layer);
+  // Darker on the left, where the words are, whatever the picture.
+  GtkWidget* shade = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+  gtk_widget_add_css_class(shade, "home-banner-shade");
+  for (GtkWidget* layer : {launcher->scene, fill, launcher->picture, shade}) {
+    gtk_widget_set_parent(layer, launcher->backdrop);
   }
   g_object_set_data(G_OBJECT(banner), "scene", launcher->scene);
+  g_object_set_data(G_OBJECT(banner), "fill", fill);
   g_object_set_data(G_OBJECT(banner), "picture", launcher->picture);
+  g_object_set_data(G_OBJECT(banner), "shade", shade);
   g_object_set_data(G_OBJECT(launcher->picture), "banner", banner);
 
   GtkWidget* content = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);

@@ -177,7 +177,7 @@ TEST_F(SettingsModelTest, EveryConfigKeyHasARow) {
            "input.raw_mouse", "input.system_cursor", "input.hardware_cursor",
            "input.controller_deadzone", "launcher.server_history",
            "launcher.open_game_directly", "launcher.home_background",
-           "launcher.home_background_image",
+           "launcher.home_background_image", "launcher.window_opacity",
            "overlay.location", "overlay.location_offset", "overlay.fps",
            "overlay.ping", "overlay.position",
            "network.use_system_proxy", "network.proxy_scheme",

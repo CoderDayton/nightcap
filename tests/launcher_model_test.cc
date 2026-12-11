@@ -111,6 +111,17 @@ TEST(LauncherModelTest, HomeBackgroundVariablesOverrideForOneRun) {
   EXPECT_EQ(custom.image, "/b.png");
 }
 
+TEST(LauncherModelTest, WindowOpacityIsAPercentFromFiftyToAHundred) {
+  EXPECT_EQ(std::string(kWindowOpacityVariable), "NIGHTCAP_WINDOW_OPACITY");
+  EXPECT_EQ(WindowOpacityInUse("", nullptr), 100);
+  EXPECT_EQ(WindowOpacityInUse("80", nullptr), 80);
+  EXPECT_EQ(WindowOpacityInUse("80", "60"), 60);
+  // Anything out of range or not a number keeps the window solid.
+  EXPECT_EQ(WindowOpacityInUse("20", nullptr), 100);
+  EXPECT_EQ(WindowOpacityInUse("101", nullptr), 100);
+  EXPECT_EQ(WindowOpacityInUse("80%", nullptr), 100);
+}
+
 TEST(LauncherModelTest, NothingValidFallsBackToTheDefaults) {
   EXPECT_EQ(ChosenQuickSettings("nope,window.width").size(), 4u);
 }

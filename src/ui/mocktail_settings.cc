@@ -16,6 +16,7 @@
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <iostream>
 #include <memory>
 #include <optional>
 #include <string>
@@ -41,6 +42,7 @@
 #include "accessible_rows.h"
 #include "fflag_editor.h"
 #include "launcher_pages.h"
+#include "ui/launcher_model.h"
 #include "plugins_page.h"
 #include "icon_names.h"
 #include "ui/cursor_slots.h"
@@ -117,7 +119,7 @@ list.boxed-list, .card, .shelf-empty {
 }
 .sidebar-logo { -gtk-icon-shadow: 0 1px 2px alpha(black, 0.35); }
 .notice-bar {
-  min-height: 54px; padding-right: 6px; background-color: @window_bg_color;
+  min-height: 54px; padding-right: 6px; background-color: var(--window-bg-color);
   box-shadow: inset 0 1px alpha(@window_fg_color, 0.1);
 }
 .status-badge {
@@ -142,20 +144,16 @@ list.boxed-list, .card, .shelf-empty {
 /* Launcher: one corner radius, 12px, for every card, tile, picture and
    button; only switches and the round Rejoin buttons differ. */
 headerbar.over-banner { background: none; box-shadow: none; }
-/* Home's banner. Every background fades into the page at the bottom. */
-.home-banner { min-height: 292px; background-color: #1f1f23; }
-.home-banner.off {
+/* Home's banner. Its backdrop widget fades every background out at the bottom. */
+.home-banner { min-height: 292px; }
+.home-banner-fill {
   background-color: #26252c;
   background-image: linear-gradient(to bottom, alpha(#5b4a9c, 0.1),
                                     alpha(#5b4a9c, 0) 55%);
 }
-.home-banner-scrim {
-  background-image: linear-gradient(to bottom, alpha(#1f1f23, 0) 55%, #1f1f23);
-}
-/* Darker on the left, where the words are, whatever the picture. */
-.home-banner.custom .home-banner-scrim {
-  background-image: linear-gradient(to bottom, alpha(#1f1f23, 0) 40%, #1f1f23),
-      linear-gradient(to right, alpha(#0e0e12, 0.72), alpha(#0e0e12, 0.15) 60%);
+.home-banner-shade {
+  background-image: linear-gradient(to right, alpha(#0e0e12, 0.72),
+                                    alpha(#0e0e12, 0.15) 60%);
 }
 .home-top { margin-top: 58px; }
 .home-wordmark {
@@ -208,7 +206,7 @@ headerbar.over-banner { background: none; box-shadow: none; }
 .join-card entry { background: none; box-shadow: none; }
 .launch-bar {
   min-height: 48px; padding: 14px 18px 14px 24px;
-  background-color: @window_bg_color;
+  background-color: var(--window-bg-color);
   box-shadow: inset 0 1px alpha(@window_fg_color, 0.1);
 }
 .launch-play {
@@ -352,6 +350,9 @@ struct SettingsWindow {
   std::filesystem::path place_cache;
   std::vector<GtkWidget*> tile_rows;
   GtkWidget* launch_bar = nullptr;
+  // Translucent fills for launcher.window_opacity; empty while it is 100.
+  GtkCssProvider* opacity_style = nullptr;
+  int opacity_shown = 100;
   // Home's banner runs under this header bar.
   AdwToolbarView* content_toolbar = nullptr;
   AdwHeaderBar* content_header = nullptr;
@@ -1064,6 +1065,38 @@ gboolean OnFleasionTimer(gpointer user_data) {
   return G_SOURCE_CONTINUE;
 }
 
+// Only the window's own fills turn translucent; text, controls, popovers and
+// dialogs stay solid.
+void ApplyWindowOpacity(SettingsWindow* window) {
+  const int percent = nightcap::ui::WindowOpacityInUse(
+      window->document.Value(nightcap::ui::kWindowOpacityKey),
+      std::getenv(nightcap::ui::kWindowOpacityVariable));
+  if (window->opacity_style == nullptr) {
+    if (percent == 100) return;
+    window->opacity_style = gtk_css_provider_new();
+    gtk_style_context_add_provider_for_display(
+        gdk_display_get_default(), GTK_STYLE_PROVIDER(window->opacity_style),
+        GTK_STYLE_PROVIDER_PRIORITY_APPLICATION + 1);
+  } else if (percent == window->opacity_shown) {
+    return;
+  }
+  window->opacity_shown = percent;
+  std::string css;
+  if (percent < 100) {
+    char alpha[8];
+    std::snprintf(alpha, sizeof(alpha), "%.2f", percent / 100.0);
+    const std::string window_fill = std::string("rgba(31, 31, 35, ") + alpha + ")";
+    const std::string sidebar_fill = std::string("rgba(36, 36, 41, ") + alpha + ")";
+    css = ":root { --window-bg-color: " + window_fill + "; --view-bg-color: " +
+          window_fill + "; --headerbar-bg-color: " + window_fill +
+          "; --headerbar-backdrop-color: " + window_fill + "; --sidebar-bg-color: " +
+          sidebar_fill + "; --sidebar-backdrop-color: " + sidebar_fill +
+          "; --card-bg-color: rgba(42, 42, 46, " + alpha + "); }\n";
+  }
+  gtk_css_provider_load_from_string(window->opacity_style, css.c_str());
+  std::cerr << "  [launcher] window opacity " << percent << "%\n";
+}
+
 // Shows every row as the file has it. Text typed into a row and not saved
 // yet stays, except in `saved_row`, whose text was just saved.
 void RefreshRows(SettingsWindow* window, const Row* saved_row = nullptr) {
@@ -1074,6 +1107,7 @@ void RefreshRows(SettingsWindow* window, const Row* saved_row = nullptr) {
   window->refreshing = false;
   ShowChanged(window);
   RefreshFleasionStatus(window);
+  ApplyWindowOpacity(window);
   if (window->launcher_refresh) window->launcher_refresh();
 }
 
@@ -3567,6 +3601,7 @@ void AddLauncherPages(SettingsWindow* window, GtkWidget* stack) {
   gtk_stack_add_named(GTK_STACK(stack), pages.home, "home");
   gtk_stack_add_named(GTK_STACK(stack), pages.servers, "servers");
   window->launch_bar = pages.bar;
+  ApplyWindowOpacity(window);
   if (pages.version_slot != nullptr) {
     gtk_box_append(GTK_BOX(pages.version_slot), BuildVersionPill(window));
   }

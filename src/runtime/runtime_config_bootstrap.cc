@@ -62,6 +62,8 @@ launcher:
   # String (default: nightcap): Home's banner. nightcap, off, or custom.
   home_background: nightcap
   # home_background_image: /home/you/Pictures/dusk.jpg
+  # Integer 50-100 (default: 100): the launcher window's opacity in percent.
+  window_opacity: 100
 
 auth:
   use_libsecret: false

@@ -442,13 +442,27 @@ TEST(RuntimeConfigFileTest, LauncherShowsByDefaultAndTakesQuickSettings) {
             std::string::npos);
 }
 
+TEST(RuntimeConfigFileTest, LoadsTheWindowOpacity) {
+  TemporaryDirectory directory;
+  const RuntimeConfigLoadResult loaded = LoadRuntimeConfig(
+      MapEnvironment(),
+      directory.Write("version: 1\nlauncher:\n  window_opacity: 85\n"));
+  EXPECT_TRUE(Clean(loaded)) << Why(loaded);
+  TemporaryDirectory too_low;
+  EXPECT_NE(Why(LoadRuntimeConfig(MapEnvironment(),
+                                  too_low.Write("version: 1\nlauncher:\n"
+                                                "  window_opacity: 30\n")))
+                .find("launcher.window_opacity must be"),
+            std::string::npos);
+}
+
 TEST(RuntimeConfigFileTest, LoadsTheHomeBackground) {
   TemporaryDirectory directory;
   const RuntimeConfigLoadResult loaded = LoadRuntimeConfig(
       MapEnvironment(),
       directory.Write("version: 1\nlauncher:\n  home_background: custom\n"
                       "  home_background_image: /home/a/dusk.jpg\n"));
-  ASSERT_TRUE(loaded) << loaded.error;
+  EXPECT_TRUE(Clean(loaded)) << Why(loaded);
 
   TemporaryDirectory bad_choice;
   EXPECT_NE(Why(LoadRuntimeConfig(MapEnvironment(),

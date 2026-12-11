@@ -29,6 +29,14 @@ inline constexpr std::string_view kHomeBackgroundImageKey =
 inline constexpr char kHomeBackgroundImageVariable[] =
     "NIGHTCAP_HOME_BACKGROUND_IMAGE";
 
+inline constexpr std::string_view kWindowOpacityKey = "launcher.window_opacity";
+inline constexpr char kWindowOpacityVariable[] = "NIGHTCAP_WINDOW_OPACITY";
+inline constexpr int kWindowOpacityMinimum = 50;
+
+// The launcher window's opacity in percent, the variable winning for one run.
+// 100, a solid window, for anything outside kWindowOpacityMinimum to 100.
+int WindowOpacityInUse(std::string_view saved, const char* variable);
+
 // What fills the banner at the top of Home.
 enum class HomeBackground { kNightcap, kOff, kCustom };
 

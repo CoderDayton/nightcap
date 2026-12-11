@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <array>
+#include <charconv>
 #include <set>
 
 namespace nightcap::ui {
@@ -128,6 +129,17 @@ std::string_view QuickSettingContext(std::string_view key) {
 
 std::string_view QuickSettingsInUse(std::string_view saved, const char* variable) {
   return variable != nullptr ? std::string_view(variable) : saved;
+}
+
+int WindowOpacityInUse(std::string_view saved, const char* variable) {
+  const std::string_view text = variable != nullptr ? std::string_view(variable) : saved;
+  int percent = 0;
+  const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), percent);
+  if (text.empty() || error != std::errc() || end != text.data() + text.size() ||
+      percent < kWindowOpacityMinimum || percent > 100) {
+    return 100;
+  }
+  return percent;
 }
 
 HomeBackgroundChoice HomeBackgroundInUse(std::string_view saved, const char* variable,

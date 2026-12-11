@@ -175,6 +175,7 @@ bool ValidateAndMap(const ValueMap& yaml, ValueMap* environment,
       "launcher.quick_settings",
       "launcher.home_background",
       "launcher.home_background_image",
+      "launcher.window_opacity",
       "appearance.theme",
       "graphics.backend",
       "graphics.frame_rate_limit",
@@ -619,6 +620,17 @@ bool ValidateAndMap(const ValueMap& yaml, ValueMap* environment,
       return false;
     }
     (*environment)["NIGHTCAP_HOME_BACKGROUND_IMAGE"] = *image;
+  }
+  if (const auto opacity = value("launcher.window_opacity"); opacity.has_value()) {
+    int percent = 0;
+    const char* end = opacity->data() + opacity->size();
+    const auto parsed = std::from_chars(opacity->data(), end, percent);
+    if (opacity->empty() || parsed.ec != std::errc() || parsed.ptr != end ||
+        percent < 50 || percent > 100) {
+      *error = "launcher.window_opacity must be a whole number from 50 to 100";
+      return false;
+    }
+    (*environment)["NIGHTCAP_WINDOW_OPACITY"] = *opacity;
   }
   if (const auto desktop_playability =
           value("compatibility.desktop_playability");
