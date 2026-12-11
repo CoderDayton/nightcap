@@ -263,6 +263,9 @@ struct SettingsWindow {
   Row* stepped = nullptr;
   guint stepped_timer = 0;
   guint fleasion_timer = 0;
+  // Hides the saved notice when nothing is left to do about it.
+  guint notice_timer = 0;
+  bool notice_hovered = false;
   // Set while a probe of Fleasion's proxy is running.
   bool fleasion_probing = false;
   std::filesystem::path android_data_root;
@@ -1046,6 +1049,31 @@ constexpr char kSavedText[] =
 constexpr char kRestartToApplyText[] =
     "Saved. Restart Nightcap to apply the changes.";
 constexpr char kAppliedText[] = "Saved and applied.";
+constexpr guint kNoticeSeconds = 5;
+
+void StopNoticeTimer(SettingsWindow* window) {
+  if (window->notice_timer != 0) {
+    g_source_remove(window->notice_timer);
+    window->notice_timer = 0;
+  }
+}
+
+gboolean OnNoticeTimeout(gpointer user_data) {
+  auto* window = static_cast<SettingsWindow*>(user_data);
+  // Waits while the pointer is on it, so Undo can still be reached.
+  if (window->notice_hovered) return G_SOURCE_CONTINUE;
+  window->notice_timer = 0;
+  gtk_revealer_set_reveal_child(window->notice, FALSE);
+  return G_SOURCE_REMOVE;
+}
+
+// A notice that needs nothing more goes away a few seconds after the last
+// save. One asking for a restart stays.
+void HideNoticeLater(SettingsWindow* window) {
+  StopNoticeTimer(window);
+  window->notice_timer =
+      g_timeout_add_seconds(kNoticeSeconds, OnNoticeTimeout, window);
+}
 
 struct RestartJob {
   std::filesystem::path instance_lock;
@@ -1079,6 +1107,7 @@ void OnRestartDone(GObject*, GAsyncResult* result, gpointer user_data) {
     window->needs_restart = false;
     gtk_label_set_text(window->notice_label, "Saved. Nightcap restarted.");
     gtk_widget_set_visible(window->restart, FALSE);
+    HideNoticeLater(window);
     return;
   }
   gtk_label_set_text(window->notice_label, kRestartToApplyText);
@@ -1098,6 +1127,7 @@ void StartRestart(SettingsWindow* window) {
   window->restarting = true;
   window->saved_while_restarting = false;
   gtk_widget_set_sensitive(window->restart, FALSE);
+  StopNoticeTimer(window);
   gtk_label_set_text(window->notice_label, "Restarting Nightcap…");
   g_application_hold(g_application_get_default());
   auto* job = new RestartJob{window->instance_lock, window->restart_program,
@@ -1141,6 +1171,7 @@ void AskRestart(SettingsWindow* window) {
 // Shows the saved card, and while Nightcap runs, offers to restart it.
 void OnChangeSaved(SettingsWindow* window, bool live) {
   gtk_revealer_set_reveal_child(window->notice, TRUE);
+  StopNoticeTimer(window);
   if (window->restarting) {
     window->saved_while_restarting = true;
     return;
@@ -1151,6 +1182,7 @@ void OnChangeSaved(SettingsWindow* window, bool live) {
   if (live && instance.running && !window->needs_restart) {
     gtk_label_set_text(window->notice_label, kAppliedText);
     gtk_widget_set_visible(window->restart, FALSE);
+    HideNoticeLater(window);
     return;
   }
   window->needs_restart = window->needs_restart || instance.running;
@@ -1160,6 +1192,7 @@ void OnChangeSaved(SettingsWindow* window, bool live) {
                      instance.running ? kRestartToApplyText : kSavedText);
   gtk_widget_set_visible(window->restart, can_restart);
   gtk_widget_set_sensitive(window->restart, TRUE);
+  if (!window->needs_restart) HideNoticeLater(window);
   if (can_restart && !window->asked_restart) {
     window->asked_restart = true;
     AskRestart(window);
@@ -3173,6 +3206,20 @@ GtkWidget* BuildNotice(SettingsWindow* window) {
   gtk_box_append(GTK_BOX(bar), window->undo);
   gtk_box_append(GTK_BOX(bar), window->restart);
 
+  GtkEventController* motion = gtk_event_controller_motion_new();
+  g_signal_connect(motion, "enter",
+                   G_CALLBACK(+[](GtkEventControllerMotion*, double, double,
+                                  gpointer data) {
+                     static_cast<SettingsWindow*>(data)->notice_hovered = true;
+                   }),
+                   window);
+  g_signal_connect(motion, "leave",
+                   G_CALLBACK(+[](GtkEventControllerMotion*, gpointer data) {
+                     static_cast<SettingsWindow*>(data)->notice_hovered = false;
+                   }),
+                   window);
+  gtk_widget_add_controller(bar, motion);
+
   GtkWidget* revealer = gtk_revealer_new();
   window->notice = GTK_REVEALER(revealer);
   gtk_revealer_set_transition_type(window->notice,
@@ -3618,6 +3665,7 @@ void OnWindowDestroy(GtkWidget*, gpointer user_data) {
     g_source_remove(window->fleasion_timer);
     window->fleasion_timer = 0;
   }
+  StopNoticeTimer(window);
   if (window->stepped_timer != 0) {
     g_source_remove(window->stepped_timer);
     window->stepped_timer = 0;
