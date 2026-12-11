@@ -12,6 +12,7 @@
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
+#include <functional>
 #include <iostream>
 #include <memory>
 #include <mutex>
@@ -142,10 +143,14 @@ class OtaPatchRestartWatch final {
  public:
   ~OtaPatchRestartWatch() { Stop(); }
 
+  // `no_restart` runs on the watch's thread when it ends without asking for
+  // the restart.
   void Start(std::filesystem::path app_storage_file,
-             std::vector<mocktail::runtime::OtaPatchSeed> patches) {
+             std::vector<mocktail::runtime::OtaPatchSeed> patches,
+             std::function<void()> no_restart) {
     thread_ = std::thread([this, app_storage_file = std::move(app_storage_file),
-                           patches = std::move(patches)] {
+                           patches = std::move(patches),
+                           no_restart = std::move(no_restart)] {
       const std::filesystem::path backups =
           OtaPatchBackupDirectory(app_storage_file);
       const auto deadline =
@@ -162,7 +167,7 @@ class OtaPatchRestartWatch final {
           std::this_thread::sleep_for(std::chrono::milliseconds(100));
         }
         if (stop_) {
-          return;
+          break;
         }
         restart_requested_ = true;
         std::cout << "  [runtime] restarting once to load the Roblox UI "
@@ -171,6 +176,7 @@ class OtaPatchRestartWatch final {
         kill(getpid(), SIGTERM);
         return;
       }
+      no_restart();
     });
   }
 
@@ -260,6 +266,13 @@ std::string g_launcher_link;
 
 void AddLauncherLink(mocktail::runtime::LaunchCommand* command) {
   if (!g_launcher_link.empty()) command->arguments.push_back(g_launcher_link);
+}
+
+// A private server's link holds its code, so it is kept only while a restart
+// could still need it.
+void ForgetLauncherLink() {
+  SecureErase(g_launcher_link.data(), g_launcher_link.size());
+  g_launcher_link.clear();
 }
 
 void RestartNightcap(bool after_ota_patches) {
@@ -1857,7 +1870,9 @@ int main(int argc, char* argv[]) {
       mocktail::runtime::CountUnrecordedOtaPatches(
           app_storage_file, OtaPatchBackupDirectory(app_storage_file),
           ota_patches) == 0) {
-    ota_restart_watch.Start(app_storage_file, ota_patches);
+    ota_restart_watch.Start(app_storage_file, ota_patches, ForgetLauncherLink);
+  } else {
+    ForgetLauncherLink();
   }
   dependencies.set_overlay_baseline(overlay_baseline);
   if (command_line.options.mode == mocktail::runtime::CommandMode::kRun) {
