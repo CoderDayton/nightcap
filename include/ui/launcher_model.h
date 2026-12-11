@@ -19,6 +19,8 @@ using mocktail::ui::Setting;
 inline constexpr std::string_view kQuickSettingsKey = "launcher.quick_settings";
 inline constexpr char kQuickSettingsVariable[] = "NIGHTCAP_QUICK_SETTINGS";
 inline constexpr std::size_t kQuickSettingsMax = 4;
+// The Play bar's "Skip launcher" switch.
+inline constexpr std::string_view kOpenGameDirectlyKey = "launcher.open_game_directly";
 
 struct QuickSettingCandidate {
   const Setting* setting = nullptr;
@@ -55,6 +57,6 @@ std::string ServerName(const nightcap::session::PastServer& server);
 std::string ServerKind(const nightcap::session::PastServer& server);
 std::string PlayedAgo(std::int64_t played, std::time_t now);
 
-}
+}  // namespace nightcap::ui
 
-#endif
+#endif  // NIGHTCAP_UI_LAUNCHER_MODEL_H_

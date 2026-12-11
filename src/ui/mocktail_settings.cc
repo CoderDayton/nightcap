@@ -321,6 +321,7 @@ struct SettingsWindow {
   std::optional<nightcap::launcher::PlayCommand> pending_game;
   // Opened by `mocktail --settings`: starts on the first settings page.
   bool start_on_settings = false;
+  // The options `mocktail` was started with, passed on to Play and joins.
   std::vector<std::string> game_options;
   std::filesystem::path servers_file;
   std::filesystem::path place_cache;
@@ -3098,8 +3099,7 @@ GtkWidget* BuildSidebarTitle() {
 
 void OnVersionPillClicked(GtkButton*, gpointer user_data) {
   auto* window = static_cast<SettingsWindow*>(user_data);
-  const int last =
-      static_cast<int>(SidebarEntries().size()) - 1;
+  const int last = static_cast<int>(SidebarEntries().size()) - 1;
   gtk_list_box_select_row(window->sidebar,
                           gtk_list_box_get_row_at_index(window->sidebar, last));
   adw_navigation_split_view_set_show_content(window->split, TRUE);
@@ -3740,8 +3740,7 @@ void OnActivate(GtkApplication* application, gpointer user_data) {
 
   GtkWidget* window_widget = adw_application_window_new(application);
   window->widget = window_widget;
-  gtk_window_set_title(GTK_WINDOW(window_widget),
-                       "Nightcap");
+  gtk_window_set_title(GTK_WINDOW(window_widget), "Nightcap");
   // Taller than a 1366x768 screen; window managers shrink it to fit there.
   gtk_window_set_default_size(GTK_WINDOW(window_widget), 1040, 800);
   gtk_widget_set_size_request(window_widget, 360, 420);

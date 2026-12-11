@@ -1,3 +1,4 @@
+// Adds each server the game joins to the server history, on a worker thread.
 // A join without its own request is a teleport and keeps no codes.
 
 #ifndef NIGHTCAP_RUNTIME_SERVER_HISTORY_RECORDER_H_
@@ -75,6 +76,6 @@ class ServerHistoryRecorder final {
   std::thread worker_;
 };
 
-}
+}  // namespace nightcap::session
 
 #endif  // NIGHTCAP_RUNTIME_SERVER_HISTORY_RECORDER_H_

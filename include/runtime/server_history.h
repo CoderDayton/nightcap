@@ -67,6 +67,6 @@ struct GameJoinLine {
 };
 std::optional<GameJoinLine> ParseGameJoinLog(std::string_view message);
 
-}
+}  // namespace nightcap::session
 
 #endif  // NIGHTCAP_RUNTIME_SERVER_HISTORY_H_

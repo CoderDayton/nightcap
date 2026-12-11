@@ -16,7 +16,7 @@ using nightcap::session::PastServer;
 // Headless hides the game and skips the launcher, so Home could not undo it;
 // the Play bar has its own skip switch.
 constexpr std::array<std::string_view, 2> kNotQuickSettings = {
-    "runtime.headless", "launcher.open_game_directly"};
+    "runtime.headless", kOpenGameDirectlyKey};
 
 constexpr std::array<std::string_view, kQuickSettingsMax> kDefaultQuickSettings =
     {"graphics.frame_rate_limit", "overlay.fps",
@@ -45,7 +45,7 @@ std::vector<const Setting*> Pick(const std::vector<std::string_view>& keys) {
 
 // Days from the local date of `then` to that of `now`.
 int DaysBefore(std::time_t then, std::time_t now) {
-  const auto midnight = [](std::time_t time) {
+  const auto noon = [](std::time_t time) {
     std::tm local{};
     localtime_r(&time, &local);
     local.tm_hour = 12;  // Noon, so a DST change cannot move the date.
@@ -54,7 +54,7 @@ int DaysBefore(std::time_t then, std::time_t now) {
     local.tm_isdst = -1;
     return std::mktime(&local);
   };
-  const double seconds = std::difftime(midnight(now), midnight(then));
+  const double seconds = std::difftime(noon(now), noon(then));
   return static_cast<int>((seconds + 43200) / 86400);
 }
 
@@ -201,4 +201,4 @@ std::string PlayedAgo(std::int64_t played, std::time_t now) {
   return DayLabel(then, now);
 }
 
-}
+}  // namespace nightcap::ui

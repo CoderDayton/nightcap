@@ -33,4 +33,4 @@ bool StoreCachedPlace(const std::filesystem::path& dir, std::int64_t place_id,
 
 }  // namespace nightcap::places
 
-#endif
+#endif  // NIGHTCAP_RUNTIME_PLACE_CACHE_H_

@@ -1,5 +1,3 @@
-#include "runtime/json_file.h"
-
 #include "runtime/server_history.h"
 
 #include <errno.h>
@@ -14,6 +12,8 @@
 #include <iterator>
 #include <system_error>
 #include <utility>
+
+#include "runtime/json_file.h"
 
 namespace nightcap::session {
 namespace {

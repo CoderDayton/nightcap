@@ -26,4 +26,4 @@ PlaceMetadata ResolvePlaceMetadata(std::int64_t place_id,
 
 }  // namespace nightcap::places
 
-#endif
+#endif  // NIGHTCAP_RUNTIME_PLACE_METADATA_H_

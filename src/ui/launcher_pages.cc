@@ -35,8 +35,8 @@ namespace {
 
 using nightcap::session::PastServer;
 
-constexpr std::string_view kSkipKey = "launcher.open_game_directly";
 constexpr std::size_t kShelfSize = 4;
+constexpr int kShelfArtHeight = 116;
 // Places looked up per start; the rest wait for the next one.
 constexpr std::size_t kPlaceLookupsPerStart = 30;
 constexpr std::size_t kIconBytesMaximum = 1024 * 1024;
@@ -182,8 +182,9 @@ std::string Initials(const PastServer& server) {
 }
 
 // The game's icon, or a coloured square with its initials until the icon is
-// cached.
+// cached. Large art is a shelf card's; small art a list row's.
 GtkWidget* ServerArt(Launcher* launcher, const PastServer& server, bool large) {
+  GtkWidget* art = nullptr;
   if (GdkTexture* icon = PlaceIcon(launcher, server.place_id)) {
     GtkWidget* picture = gtk_picture_new_for_paintable(GDK_PAINTABLE(icon));
     gtk_picture_set_content_fit(GTK_PICTURE(picture), GTK_CONTENT_FIT_COVER);
@@ -207,20 +208,24 @@ GtkWidget* ServerArt(Launcher* launcher, const PastServer& server, bool large) {
       gtk_widget_set_size_request(frame, 36, 36);
       gtk_widget_set_halign(frame, GTK_ALIGN_START);
     }
-    return frame;
+    art = frame;
+  } else {
+    const std::string initials = Initials(server);
+    art = initials.empty() ? gtk_image_new_from_icon_name("applications-games-symbolic")
+                           : gtk_label_new(initials.c_str());
+    if (initials.empty()) {
+      gtk_image_set_pixel_size(GTK_IMAGE(art), large ? 40 : 18);
+    }
+    gtk_widget_add_css_class(art, large ? "server-art" : "server-art-small");
+    const std::string tint =
+        "tint-" + std::to_string(static_cast<unsigned long long>(server.place_id) % 6);
+    gtk_widget_add_css_class(art, tint.c_str());
   }
-  const std::string initials = Initials(server);
-  GtkWidget* art = initials.empty()
-                       ? gtk_image_new_from_icon_name(
-                             "applications-games-symbolic")
-                       : gtk_label_new(initials.c_str());
-  if (initials.empty()) {
-    gtk_image_set_pixel_size(GTK_IMAGE(art), large ? 40 : 18);
+  if (large) {
+    gtk_widget_set_size_request(art, -1, kShelfArtHeight);
+  } else {
+    gtk_widget_set_valign(art, GTK_ALIGN_CENTER);
   }
-  gtk_widget_add_css_class(art, large ? "server-art" : "server-art-small");
-  const std::string tint =
-      "tint-" + std::to_string(static_cast<unsigned long long>(server.place_id) % 6);
-  gtk_widget_add_css_class(art, tint.c_str());
   return art;
 }
 
@@ -583,7 +588,8 @@ void OnEditClicked(GtkButton* button, gpointer user_data) {
   gtk_widget_set_margin_start(body, 18);
   gtk_widget_set_margin_end(body, 18);
   GtkWidget* intro = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
-  GtkWidget* hint = Label("Pick up to 4 to show on Home.");
+  GtkWidget* hint =
+      Label("Pick up to " + std::to_string(kQuickSettingsMax) + " to show on Home.");
   gtk_widget_add_css_class(hint, "dim-label");
   gtk_widget_set_hexpand(hint, TRUE);
   picker->count = Label("", "caption-heading");
@@ -684,7 +690,6 @@ void FillShelf(Launcher* launcher) {
     AddTile(launcher->shelf, card);
     GtkWidget* overlay = gtk_overlay_new();
     GtkWidget* art = ServerArt(launcher, server, true);
-    gtk_widget_set_size_request(art, -1, 116);
     gtk_overlay_set_child(GTK_OVERLAY(overlay), art);
     GtkWidget* badge = Label(ServerKind(server), "server-badge");
     gtk_widget_set_halign(badge, GTK_ALIGN_START);
@@ -704,19 +709,19 @@ void FillShelf(Launcher* launcher) {
     GtkWidget* when = Label(PlayedAgo(server.last_played, now), "caption");
     gtk_widget_add_css_class(when, "dim-label");
     gtk_box_append(GTK_BOX(text), name);
-    launcher->shelf_views.push_back({listed, art, overlay, name, true,
-                                     launcher->icons[server.place_id] != nullptr,
-                                     ServerName(server)});
     gtk_box_append(GTK_BOX(text), when);
     gtk_box_append(GTK_BOX(row), text);
     gtk_box_append(GTK_BOX(row), RejoinButton(launcher, server, true));
     gtk_box_append(GTK_BOX(card), row);
+    launcher->shelf_views.push_back({listed, art, overlay, name, true,
+                                     launcher->icons[server.place_id] != nullptr,
+                                     ServerName(server)});
   }
 }
 
 void FillSkip(Launcher* launcher) {
   gtk_switch_set_active(GTK_SWITCH(launcher->skip),
-                        launcher->host.value(kSkipKey) == "true");
+                        launcher->host.value(kOpenGameDirectlyKey) == "true");
 }
 
 void FillHome(Launcher* launcher) {
@@ -896,7 +901,6 @@ void FillServers(Launcher* launcher) {
           ServerKind(server) + " · " + PlayedTime(server.last_played);
       adw_action_row_set_subtitle(ADW_ACTION_ROW(row), subtitle.c_str());
       GtkWidget* art = ServerArt(launcher, server, false);
-      gtk_widget_set_valign(art, GTK_ALIGN_CENTER);
       adw_action_row_add_prefix(ADW_ACTION_ROW(row), art);
       launcher->server_views.push_back({listed, art, row, nullptr, false,
                                         launcher->icons[server.place_id] != nullptr,
@@ -930,10 +934,8 @@ void UpdatePlaceViews(Launcher* launcher, std::vector<Launcher::PlaceView>* view
     view.has_icon = has_icon;
     GtkWidget* art = ServerArt(launcher, server, view.large);
     if (view.large) {
-      gtk_widget_set_size_request(art, -1, 116);
       gtk_overlay_set_child(GTK_OVERLAY(view.holder), art);
     } else {
-      gtk_widget_set_valign(art, GTK_ALIGN_CENTER);
       adw_action_row_remove(ADW_ACTION_ROW(view.holder), view.art);
       adw_action_row_add_prefix(ADW_ACTION_ROW(view.holder), art);
     }
@@ -1059,7 +1061,7 @@ GtkWidget* BuildServers(Launcher* launcher) {
   gtk_label_set_wrap(GTK_LABEL(about), TRUE);
   gtk_widget_add_css_class(about, "dim-label");
   gtk_widget_set_hexpand(about, TRUE);
-  GtkWidget* clear = gtk_button_new_with_label("Clear History");
+  GtkWidget* clear = gtk_button_new_with_label("Clear history");
   gtk_widget_add_css_class(clear, "flat");
   g_signal_connect(clear, "clicked", G_CALLBACK(OnClearClicked), launcher);
   gtk_box_append(GTK_BOX(header), about);
@@ -1077,7 +1079,7 @@ GtkWidget* BuildServers(Launcher* launcher) {
 void OnSkipChanged(GObject* object, GParamSpec*, gpointer user_data) {
   auto* launcher = static_cast<Launcher*>(user_data);
   if (launcher->filling) return;
-  launcher->host.set(kSkipKey,
+  launcher->host.set(kOpenGameDirectlyKey,
                      gtk_switch_get_active(GTK_SWITCH(object)) ? "true" : "false");
 }
 
@@ -1172,4 +1174,4 @@ LauncherPages BuildLauncherPages(LauncherHost host) {
   return pages;
 }
 
-}
+}  // namespace nightcap::ui

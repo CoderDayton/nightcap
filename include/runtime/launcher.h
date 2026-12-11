@@ -53,6 +53,6 @@ PlayCommand BuildPlayCommand(const std::string& program,
                              const std::vector<std::string>& options,
                              const std::string& link, char* const* inherited);
 
-}
+}  // namespace nightcap::launcher
 
-#endif
+#endif  // NIGHTCAP_RUNTIME_LAUNCHER_H_

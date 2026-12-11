@@ -168,6 +168,23 @@ bool ShouldShowLauncher(const LauncherGate& gate) {
          !gate.skip_requested && !gate.open_game_directly;
 }
 
+void AddSkipLauncher(std::vector<std::string>* environment,
+                     char* const* inherited) {
+  const std::string prefix = std::string(kSkipLauncherVariable) + "=";
+  if (environment->empty() && inherited != nullptr) {
+    for (char* const* entry = inherited; *entry != nullptr; ++entry) {
+      environment->emplace_back(*entry);
+    }
+  }
+  environment->erase(
+      std::remove_if(environment->begin(), environment->end(),
+                     [&](const std::string& entry) {
+                       return StartsWith(entry, prefix);
+                     }),
+      environment->end());
+  environment->push_back(prefix + "1");
+}
+
 PlayCommand BuildPlayCommand(const std::string& program,
                              const std::vector<std::string>& options,
                              const std::string& link, char* const* inherited) {
@@ -193,21 +210,4 @@ PlayCommand BuildPlayCommand(const std::string& program,
   return command;
 }
 
-void AddSkipLauncher(std::vector<std::string>* environment,
-                     char* const* inherited) {
-  const std::string prefix = std::string(kSkipLauncherVariable) + "=";
-  if (environment->empty() && inherited != nullptr) {
-    for (char* const* entry = inherited; *entry != nullptr; ++entry) {
-      environment->emplace_back(*entry);
-    }
-  }
-  environment->erase(
-      std::remove_if(environment->begin(), environment->end(),
-                     [&](const std::string& entry) {
-                       return StartsWith(entry, prefix);
-                     }),
-      environment->end());
-  environment->push_back(prefix + "1");
-}
-
-}
+}  // namespace nightcap::launcher

@@ -43,6 +43,6 @@ struct LauncherPages {
 
 LauncherPages BuildLauncherPages(LauncherHost host);
 
-}
+}  // namespace nightcap::ui
 
-#endif
+#endif  // NIGHTCAP_UI_LAUNCHER_PAGES_H_
