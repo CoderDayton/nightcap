@@ -4,12 +4,11 @@
 #include <cctype>
 
 #include "runtime/roblox_launch_uri.h"
+#include "runtime/running_instance.h"
 
 namespace nightcap::launcher {
 namespace {
 
-constexpr std::string_view kPlayReply = "play\n";
-constexpr std::string_view kJoinPrefix = "join ";
 constexpr std::string_view kExperiencePrefix =
     "roblox://experiences/start?placeId=";
 constexpr char kPasteHint[] = "Paste a place ID or a roblox.com game link.";
@@ -79,32 +78,6 @@ bool LinkCodeSafe(std::string_view code) {
 }
 
 }  // namespace
-
-std::string FormatLauncherReply(const LauncherChoice& choice) {
-  switch (choice.action) {
-    case LauncherAction::kPlay:
-      return std::string(kPlayReply);
-    case LauncherAction::kJoin:
-      return std::string(kJoinPrefix) + choice.link + "\n";
-    case LauncherAction::kQuit:
-      break;
-  }
-  return {};
-}
-
-std::optional<LauncherChoice> ParseLauncherReply(std::string_view reply) {
-  if (reply.empty()) return LauncherChoice{};
-  if (reply == kPlayReply) return LauncherChoice{LauncherAction::kPlay, {}};
-  if (!StartsWith(reply, kJoinPrefix) || reply.back() != '\n') {
-    return std::nullopt;
-  }
-  const std::string_view link =
-      reply.substr(kJoinPrefix.size(), reply.size() - kJoinPrefix.size() - 1);
-  if (link.find('\n') != std::string_view::npos || !Launchable(link)) {
-    return std::nullopt;
-  }
-  return LauncherChoice{LauncherAction::kJoin, std::string(link)};
-}
 
 std::optional<std::string> JoinLinkFromInput(std::string_view input,
                                              std::string* error) {
@@ -190,9 +163,34 @@ std::optional<std::string> JoinLinkFromInput(std::string_view input,
 }
 
 bool ShouldShowLauncher(const LauncherGate& gate) {
-  return gate.run_mode && !gate.has_link && !gate.headless &&
+  return gate.run_mode && !gate.play && !gate.has_link && !gate.headless &&
          !gate.force_run_latest && !gate.isolated_canary &&
          !gate.skip_requested && !gate.open_game_directly;
+}
+
+PlayCommand BuildPlayCommand(const std::string& program,
+                             const std::vector<std::string>& options,
+                             const std::string& link, char* const* inherited) {
+  PlayCommand command;
+  command.arguments.push_back(program);
+  command.arguments.insert(command.arguments.end(), options.begin(), options.end());
+  // Without --play a plain start would open the launcher again. A link is
+  // zeroed in argv once read, so the marker below lets restarts add it back.
+  command.arguments.push_back(link.empty() ? std::string("--play") : link);
+  const std::string window_only[] = {
+      std::string(kPlayProgramVariable) + "=",
+      std::string(mocktail::runtime::kRestartProgramVariable) + "=",
+      std::string(mocktail::runtime::kInstanceLockVariable) + "=",
+      std::string(kFromLauncherVariable) + "="};
+  for (char* const* entry = inherited; entry != nullptr && *entry != nullptr; ++entry) {
+    const std::string_view variable(*entry);
+    if (std::none_of(std::begin(window_only), std::end(window_only),
+                     [&](const std::string& prefix) { return StartsWith(variable, prefix); })) {
+      command.environment.emplace_back(variable);
+    }
+  }
+  command.environment.push_back(std::string(kFromLauncherVariable) + "=1");
+  return command;
 }
 
 void AddSkipLauncher(std::vector<std::string>* environment,

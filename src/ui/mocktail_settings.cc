@@ -1,7 +1,5 @@
 #include <SDL3/SDL.h>
 #include <adwaita.h>
-#include <fcntl.h>
-#include <signal.h>
 #include <unistd.h>
 #include <fontconfig/fontconfig.h>
 // After fontconfig.h, which defines its types.
@@ -9,8 +7,11 @@
 
 #include <array>
 #include <atomic>
+#include <cerrno>
 #include <chrono>
+#include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <deque>
 #include <filesystem>
 #include <fstream>
@@ -31,6 +32,7 @@
 #include "runtime/environment.h"
 #include "runtime/payload_update_preflight.h"
 #include "runtime/fleasion.h"
+#include "runtime/roblox_launch_uri.h"
 #include "runtime/session_log.h"
 #include "runtime/roblox_cache.h"
 #include "runtime/running_instance.h"
@@ -313,15 +315,20 @@ struct SettingsWindow {
   mocktail::ui::CursorSlot cursor_slot = mocktail::ui::CursorSlot::kArrow;
   bool cursor_shown = false;
   GtkMediaStream* sound_player = nullptr;
-  // Opened by `mocktail` before the game, with Home first and a Play bar.
-  bool launcher = false;
-  // Where Play and Rejoin tell `mocktail` what to do; -1 when nothing waits.
-  int reply_fd = -1;
+  // What Play and Rejoin start; empty when `mocktail` did not open the window.
+  std::filesystem::path play_program;
+  // What Play chose, run in place of this process after the window closes.
+  std::optional<nightcap::launcher::PlayCommand> pending_game;
+  // Opened by `mocktail --settings`: starts on the first settings page.
+  bool start_on_settings = false;
+  std::vector<std::string> game_options;
   std::filesystem::path servers_file;
   std::filesystem::path place_cache;
   std::vector<GtkWidget*> tile_rows;
   GtkWidget* launch_bar = nullptr;
   std::function<void()> launcher_refresh;
+  std::function<void(bool running)> launcher_game_running;
+  guint game_timer = 0;
 };
 
 std::string Text(std::string_view text) { return std::string(text); }
@@ -2968,8 +2975,8 @@ struct SidebarEntry {
   std::string_view section;
 };
 
-// The launcher's own pages come first; the settings pages follow in both.
-const std::vector<SidebarEntry>& SidebarEntries(bool launcher) {
+// The launcher's own pages come first; the settings pages follow.
+const std::vector<SidebarEntry>& SidebarEntries() {
   static const std::vector<SidebarEntry> settings = [] {
     std::vector<SidebarEntry> entries;
     for (const SettingsPage& page : mocktail::ui::SettingsPages()) {
@@ -2984,11 +2991,11 @@ const std::vector<SidebarEntry>& SidebarEntries(bool launcher) {
     entries.insert(entries.end(), settings.begin(), settings.end());
     return entries;
   }();
-  return launcher ? with_launcher : settings;
+  return with_launcher;
 }
 
 const SidebarEntry& PageOf(const SettingsWindow& window, GtkListBoxRow* row) {
-  return SidebarEntries(window.launcher)[static_cast<std::size_t>(
+  return SidebarEntries()[static_cast<std::size_t>(
       gtk_list_box_row_get_index(row))];
 }
 
@@ -3092,7 +3099,7 @@ GtkWidget* BuildSidebarTitle() {
 void OnVersionPillClicked(GtkButton*, gpointer user_data) {
   auto* window = static_cast<SettingsWindow*>(user_data);
   const int last =
-      static_cast<int>(SidebarEntries(window->launcher).size()) - 1;
+      static_cast<int>(SidebarEntries().size()) - 1;
   gtk_list_box_select_row(window->sidebar,
                           gtk_list_box_get_row_at_index(window->sidebar, last));
   adw_navigation_split_view_set_show_content(window->split, TRUE);
@@ -3128,7 +3135,7 @@ GtkWidget* BuildSidebar(SettingsWindow* window) {
   gtk_list_box_set_selection_mode(GTK_LIST_BOX(list), GTK_SELECTION_BROWSE);
   gtk_list_box_set_header_func(GTK_LIST_BOX(list), SetSidebarHeader, window,
                                nullptr);
-  for (const SidebarEntry& page : SidebarEntries(window->launcher)) {
+  for (const SidebarEntry& page : SidebarEntries()) {
     GtkWidget* box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 12);
     gtk_box_append(GTK_BOX(box),
                    gtk_image_new_from_icon_name(
@@ -3167,9 +3174,11 @@ GtkWidget* BuildSidebar(SettingsWindow* window) {
   GtkWidget* toolbar = adw_toolbar_view_new();
   adw_toolbar_view_add_top_bar(ADW_TOOLBAR_VIEW(toolbar), header);
   adw_toolbar_view_set_content(ADW_TOOLBAR_VIEW(toolbar), scrolled);
+  // Home and Servers come first; Settings opens on the page after them.
   gtk_list_box_select_row(
       GTK_LIST_BOX(list),
-      gtk_list_box_get_row_at_index(GTK_LIST_BOX(list), 0));
+      gtk_list_box_get_row_at_index(GTK_LIST_BOX(list),
+                                    window->start_on_settings ? 2 : 0));
   return toolbar;
 }
 
@@ -3362,7 +3371,7 @@ GtkWidget* BuildAboutGroup(SettingsWindow* window) {
 }
 
 void OpenPage(SettingsWindow* window, std::string_view name) {
-  const std::vector<SidebarEntry>& entries = SidebarEntries(window->launcher);
+  const std::vector<SidebarEntry>& entries = SidebarEntries();
   for (std::size_t index = 0; index < entries.size(); ++index) {
     if (entries[index].name == name) {
       gtk_list_box_select_row(
@@ -3374,32 +3383,65 @@ void OpenPage(SettingsWindow* window, std::string_view name) {
   }
 }
 
-// Tells `mocktail` to start the game, joining `link` when there is one, and
-// closes the window.
+// Grays the launcher's Play while the game is open, and returns whether it is.
+bool UpdateGameRunning(SettingsWindow* window) {
+  // An empty lock path finds nothing running. A restart from here is closing
+  // or starting the game.
+  const bool running =
+      window->restarting ||
+      mocktail::runtime::FindRunningInstance(window->instance_lock).running;
+  if (window->launcher_game_running) window->launcher_game_running(running);
+  return running;
+}
+
+gboolean OnGameTimer(gpointer user_data) {
+  UpdateGameRunning(static_cast<SettingsWindow*>(user_data));
+  return G_SOURCE_CONTINUE;
+}
+
+// Readies the game for Play or a join. `main` execs it once the window is
+// gone, so it takes this process's place: inside Flatpak a detached child
+// would die with the sandbox when the window exits.
+bool StartNightcap(SettingsWindow* window, const std::string& link) {
+  if (window->play_program.empty()) {
+    ShowError(window, "Start Nightcap from its menu entry to play.");
+    return false;
+  }
+  if (access(window->play_program.c_str(), X_OK) != 0) {
+    ShowError(window, "Cannot start Nightcap: " + window->play_program.string() + ": " +
+                          std::strerror(errno));
+    return false;
+  }
+  // The window is gone once the game starts, so a link it would refuse is
+  // reported here.
+  mocktail::runtime::RobloxExperienceLaunchRequest request;
+  if (!link.empty() && !mocktail::runtime::ParseRobloxLaunchUri(link, &request).ok()) {
+    ShowError(window, "Cannot join that server: its link is not valid.");
+    return false;
+  }
+  window->pending_game =
+      nightcap::launcher::BuildPlayCommand(window->play_program.string(),
+                                           window->game_options, link, environ);
+  return true;
+}
+
+// Starts the game, joining `link` when there is one, and closes the window.
 void LaunchGame(SettingsWindow* window, const std::string& link) {
+  // The game may have opened since the last check. A join while it runs is
+  // sent to it by the `mocktail` started below.
+  if (UpdateGameRunning(window) && link.empty()) return;
+  // Mid-restart there is no game holding the lock to send a join to yet.
+  if (window->restarting) {
+    Toast(window, "Nightcap is restarting. Join once it is back.");
+    return;
+  }
   SaveStepped(window);
   // Play counts as applying text typed into a field. A refused text shows its
   // error and keeps the window open to fix it.
   for (Row& row : window->rows) {
     if (TextEdited(row) && !ApplyText(&row)) return;
   }
-  if (window->reply_fd >= 0) {
-    nightcap::launcher::LauncherChoice choice;
-    choice.action = link.empty() ? nightcap::launcher::LauncherAction::kPlay
-                                 : nightcap::launcher::LauncherAction::kJoin;
-    choice.link = link;
-    const std::string reply = nightcap::launcher::FormatLauncherReply(choice);
-    std::size_t written = 0;
-    while (written < reply.size()) {
-      const ssize_t length =
-          write(window->reply_fd, reply.data() + written, reply.size() - written);
-      if (length < 0 && errno == EINTR) continue;
-      if (length <= 0) break;
-      written += static_cast<std::size_t>(length);
-    }
-    close(window->reply_fd);
-    window->reply_fd = -1;
-  }
+  if (!StartNightcap(window, link)) return;
   gtk_window_destroy(GTK_WINDOW(window->widget));
 }
 
@@ -3442,14 +3484,17 @@ void AddLauncherPages(SettingsWindow* window, GtkWidget* stack) {
   window->launch_bar = pages.bar;
   window->tile_rows = pages.tile_rows;
   window->launcher_refresh = std::move(pages.refresh);
+  window->launcher_game_running = std::move(pages.set_game_running);
+  UpdateGameRunning(window);
+  if (!window->instance_lock.empty()) {
+    window->game_timer = g_timeout_add_seconds(1, OnGameTimer, window);
+  }
 }
 
 GtkWidget* BuildPages(SettingsWindow* window) {
   GtkWidget* stack = gtk_stack_new();
   window->stack = GTK_STACK(stack);
-  if (window->launcher) {
-    AddLauncherPages(window, stack);
-  }
+  AddLauncherPages(window, stack);
   for (const SettingsPage& page : mocktail::ui::SettingsPages()) {
     if (page.name == "plugins") {
       mocktail::ui::PluginsPageHost host;
@@ -3666,6 +3711,10 @@ void OnWindowDestroy(GtkWidget*, gpointer user_data) {
     window->fleasion_timer = 0;
   }
   StopNoticeTimer(window);
+  if (window->game_timer != 0) {
+    g_source_remove(window->game_timer);
+    window->game_timer = 0;
+  }
   if (window->stepped_timer != 0) {
     g_source_remove(window->stepped_timer);
     window->stepped_timer = 0;
@@ -3692,7 +3741,7 @@ void OnActivate(GtkApplication* application, gpointer user_data) {
   GtkWidget* window_widget = adw_application_window_new(application);
   window->widget = window_widget;
   gtk_window_set_title(GTK_WINDOW(window_widget),
-                       window->launcher ? "Nightcap" : "Nightcap Settings");
+                       "Nightcap");
   // Taller than a 1366x768 screen; window managers shrink it to fit there.
   gtk_window_set_default_size(GTK_WINDOW(window_widget), 1040, 800);
   gtk_widget_set_size_request(window_widget, 360, 420);
@@ -3725,11 +3774,7 @@ void OnActivate(GtkApplication* application, gpointer user_data) {
 }  // namespace
 
 int main(int argc, char* argv[]) {
-  // `mocktail` opens the launcher with this one argument; GApplication must
-  // not see it.
-  const bool launcher =
-      argc == 2 && std::string_view(argv[1]) == nightcap::launcher::kLauncherArgument;
-  g_set_application_name(launcher ? "Nightcap" : "Nightcap Settings");
+  g_set_application_name("Nightcap");
   const mocktail::runtime::RuntimePaths paths =
       mocktail::runtime::RuntimePaths::FromEnvironment(
           mocktail::runtime::ProcessEnvironment());
@@ -3758,19 +3803,16 @@ int main(int argc, char* argv[]) {
   window.servers_file =
       nightcap::session::ServerHistoryFile(paths.state_root());
   window.place_cache = nightcap::places::PlaceCacheDir(paths.cache_root());
-  window.launcher = launcher;
-  constexpr int reply_fd = nightcap::launcher::kLauncherReplyFd;
-  const char* handed = std::getenv(nightcap::launcher::kLauncherReplyVariable);
-  const bool reply_handed =
-      handed != nullptr && std::string_view(handed) == std::to_string(reply_fd);
-  // Children of this window must not see the marker.
-  unsetenv(nightcap::launcher::kLauncherReplyVariable);
-  if (launcher && reply_handed && fcntl(reply_fd, F_GETFD) >= 0) {
-    // A browser opened from here must not hold the pipe `mocktail` waits on.
-    fcntl(reply_fd, F_SETFD, FD_CLOEXEC);
-    window.reply_fd = reply_fd;
-    // With `mocktail` gone, the reply's write fails instead of killing us.
-    signal(SIGPIPE, SIG_IGN);
+  window.play_program = absolute_path(nightcap::launcher::kPlayProgramVariable);
+  // `mocktail` passes these; GApplication must not see them.
+  int options = 1;
+  if (argc >= 3 && std::string_view(argv[1]) == "--page" &&
+      std::string_view(argv[2]) == "settings") {
+    window.start_on_settings = true;
+    options = 3;
+  }
+  if (options < argc && std::string_view(argv[options]) == "--") {
+    window.game_options.assign(argv + options + 1, argv + argc);
   }
 
   // The application ID matches the desktop entry so the window gets
@@ -3779,8 +3821,21 @@ int main(int argc, char* argv[]) {
   AdwApplication* application =
       adw_application_new(kApplicationId, G_APPLICATION_NON_UNIQUE);
   g_signal_connect(application, "activate", G_CALLBACK(OnActivate), &window);
-  const int status = g_application_run(G_APPLICATION(application),
-                                       launcher ? 1 : argc, argv);
+  const int status = g_application_run(G_APPLICATION(application), 1, argv);
   g_object_unref(application);
-  return status;
+  if (!window.pending_game) return status;
+  std::vector<char*> arguments;
+  for (std::string& argument : window.pending_game->arguments) {
+    arguments.push_back(argument.data());
+  }
+  arguments.push_back(nullptr);
+  std::vector<char*> environment;
+  for (std::string& variable : window.pending_game->environment) {
+    environment.push_back(variable.data());
+  }
+  environment.push_back(nullptr);
+  std::fflush(nullptr);
+  execve(arguments.front(), arguments.data(), environment.data());
+  std::fprintf(stderr, "cannot start Nightcap: %s\n", std::strerror(errno));
+  return EXIT_FAILURE;
 }

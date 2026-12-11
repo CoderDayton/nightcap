@@ -1,5 +1,6 @@
 // The launcher is the settings window opened on Home before the game. It runs
-// as its own program and tells Nightcap what to do through a pipe.
+// as its own program, which Nightcap is replaced with, and its Play and joins
+// start Nightcap again.
 #ifndef NIGHTCAP_RUNTIME_LAUNCHER_H_
 #define NIGHTCAP_RUNTIME_LAUNCHER_H_
 
@@ -12,25 +13,11 @@ namespace nightcap::launcher {
 
 // Set on a restart so the game comes back without the launcher.
 inline constexpr char kSkipLauncherVariable[] = "NIGHTCAP_SKIP_LAUNCHER";
-inline constexpr char kLauncherArgument[] = "--launcher";
-// The window writes its reply to this descriptor, not stdout, so a library's
-// stray output cannot change it.
-inline constexpr int kLauncherReplyFd = 3;
-// Set only by mocktail, so the launcher trusts fd 3 only when it was handed one.
-inline constexpr char kLauncherReplyVariable[] = "NIGHTCAP_LAUNCHER_REPLY_FD";
-
-enum class LauncherAction { kQuit, kPlay, kJoin };
-
-struct LauncherChoice {
-  LauncherAction action = LauncherAction::kQuit;
-  std::string link;
-};
-
-// "play\n", "join <link>\n", or nothing for kQuit.
-std::string FormatLauncherReply(const LauncherChoice& choice);
-// Nothing at all means the window was closed. Anything it does not know,
-// including a join link that does not parse, is nullopt.
-std::optional<LauncherChoice> ParseLauncherReply(std::string_view reply);
+// The program the launcher's Play and joins start.
+inline constexpr char kPlayProgramVariable[] = "NIGHTCAP_PLAY_PROGRAM";
+// Marks a game the launcher started. Nightcap zeroes a link in argv after
+// reading it, so restarts only get it back from what this marker saves.
+inline constexpr char kFromLauncherVariable[] = "NIGHTCAP_FROM_LAUNCHER";
 
 // A place ID, a roblox.com game page (a private server's link code kept), or
 // a roblox:// link, as a link Nightcap can launch. Otherwise nullopt, with
@@ -46,6 +33,7 @@ struct LauncherGate {
   bool isolated_canary = false;
   bool skip_requested = false;
   bool open_game_directly = false;
+  bool play = false;
 };
 bool ShouldShowLauncher(const LauncherGate& gate);
 
@@ -53,6 +41,17 @@ bool ShouldShowLauncher(const LauncherGate& gate);
 // means the restart inherits `inherited`, so that is copied in first.
 void AddSkipLauncher(std::vector<std::string>* environment,
                      char* const* inherited);
+
+// What the launcher's Play or a join runs: `program <options> --play` or
+// `program <options> <link>`, with `inherited` minus the window's own
+// variables. `options` are those Nightcap was started with.
+struct PlayCommand {
+  std::vector<std::string> arguments;
+  std::vector<std::string> environment;
+};
+PlayCommand BuildPlayCommand(const std::string& program,
+                             const std::vector<std::string>& options,
+                             const std::string& link, char* const* inherited);
 
 }
 

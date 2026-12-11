@@ -14,6 +14,7 @@
 #include <string_view>
 #include <unordered_map>
 #include <utility>
+#include <vector>
 
 namespace mocktail {
 namespace runtime {
@@ -104,25 +105,40 @@ TEST_F(SettingsLauncherTest, ExecReplacesTheProcessWithTheProgram) {
   const std::filesystem::path helper = WriteHelper(directory_ / "settings");
   const MapEnvironment environment(
       {{"MOCKTAIL_SETTINGS_HELPER", helper.string()}});
-  const pid_t child = fork();
-  ASSERT_GE(child, 0);
-  if (child == 0) {
-    std::string error;
-    ExecSettingsWindow(environment, &error);
-    _exit(97);
+  struct Case {
+    bool settings_page;
+    std::vector<std::string> game_arguments;
+    std::string ran;
+  };
+  // Home is the window's own start; Settings names its page. The game's
+  // options follow "--".
+  const Case cases[] = {
+      {false, {}, "ran \n"},
+      {true, {}, "ran --page settings\n"},
+      {false, {"--windowed", "--graphics", "opengl"},
+       "ran -- --windowed --graphics opengl\n"}};
+  for (const Case& test : cases) {
+    const pid_t child = fork();
+    ASSERT_GE(child, 0);
+    if (child == 0) {
+      std::string error;
+      ExecSettingsWindow(environment, test.settings_page, test.game_arguments,
+                         &error);
+      _exit(97);
+    }
+    int status = 0;
+    ASSERT_EQ(waitpid(child, &status, 0), child);
+    ASSERT_TRUE(WIFEXITED(status));
+    EXPECT_EQ(WEXITSTATUS(status), 0);
+    EXPECT_EQ(Ran(), test.ran);
   }
-  int status = 0;
-  ASSERT_EQ(waitpid(child, &status, 0), child);
-  ASSERT_TRUE(WIFEXITED(status));
-  EXPECT_EQ(WEXITSTATUS(status), 0);
-  EXPECT_EQ(Ran(), "ran \n");
 }
 
 TEST_F(SettingsLauncherTest, ExecReportsAProgramThatIsNotInstalled) {
   const MapEnvironment environment(
       {{"MOCKTAIL_SETTINGS_HELPER", (directory_ / "missing").string()}});
   std::string error;
-  EXPECT_FALSE(ExecSettingsWindow(environment, &error));
+  EXPECT_FALSE(ExecSettingsWindow(environment, false, {}, &error));
   EXPECT_NE(error.find("settings"), std::string::npos) << error;
 }
 

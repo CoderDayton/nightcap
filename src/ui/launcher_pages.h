@@ -37,6 +37,8 @@ struct LauncherPages {
   // Flow boxes a narrow-window breakpoint sets to two tiles a line.
   std::vector<GtkWidget*> tile_rows;
   std::function<void()> refresh;
+  // Grays Play while the game is open.
+  std::function<void(bool running)> set_game_running;
 };
 
 LauncherPages BuildLauncherPages(LauncherHost host);

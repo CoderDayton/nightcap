@@ -23,31 +23,6 @@ std::string JoinError(std::string_view input) {
   return error;
 }
 
-TEST(LauncherTest, ReplyRoundTrips) {
-  EXPECT_EQ(FormatLauncherReply({LauncherAction::kPlay, ""}), "play\n");
-  const std::string join = FormatLauncherReply(
-      {LauncherAction::kJoin, "roblox://experiences/start?placeId=1"});
-  EXPECT_EQ(join, "join roblox://experiences/start?placeId=1\n");
-  const auto parsed = ParseLauncherReply(join);
-  ASSERT_TRUE(parsed.has_value());
-  EXPECT_EQ(parsed->action, LauncherAction::kJoin);
-  EXPECT_EQ(parsed->link, "roblox://experiences/start?placeId=1");
-  EXPECT_EQ(ParseLauncherReply("play\n")->action, LauncherAction::kPlay);
-}
-
-TEST(LauncherTest, ClosingTheWindowQuits) {
-  const auto parsed = ParseLauncherReply("");
-  ASSERT_TRUE(parsed.has_value());
-  EXPECT_EQ(parsed->action, LauncherAction::kQuit);
-}
-
-TEST(LauncherTest, RejectsAReplyItDoesNotKnow) {
-  EXPECT_FALSE(ParseLauncherReply("launch\n").has_value());
-  EXPECT_FALSE(ParseLauncherReply("join \n").has_value());
-  EXPECT_FALSE(ParseLauncherReply("join https://example.com\n").has_value());
-  EXPECT_FALSE(ParseLauncherReply("play\nplay\n").has_value());
-}
-
 TEST(LauncherTest, PlaceIdBecomesALink) {
   EXPECT_EQ(Join(" 920587237 "),
             "roblox://experiences/start?placeId=920587237");
@@ -129,7 +104,8 @@ TEST(LauncherTest, ShowsOnlyForAPlainStart) {
   for (bool LauncherGate::*flag :
        {&LauncherGate::has_link, &LauncherGate::headless,
         &LauncherGate::force_run_latest, &LauncherGate::isolated_canary,
-        &LauncherGate::skip_requested, &LauncherGate::open_game_directly}) {
+        &LauncherGate::skip_requested, &LauncherGate::open_game_directly,
+        &LauncherGate::play}) {
     LauncherGate gate;
     gate.*flag = true;
     EXPECT_FALSE(ShouldShowLauncher(gate));
@@ -155,6 +131,42 @@ TEST(LauncherTest, RestartCopiesTheInheritedEnvironmentFirst) {
   AddSkipLauncher(&environment, inherited);
   EXPECT_EQ(environment, (std::vector<std::string>{
                              "HOME=/home/b", "NIGHTCAP_SKIP_LAUNCHER=1"}));
+}
+
+TEST(LauncherTest, PlayStartsNightcapWithoutTheLauncher) {
+  char home[] = "HOME=/home/c";
+  char play[] = "NIGHTCAP_PLAY_PROGRAM=/usr/bin/mocktail";
+  char restart[] = "MOCKTAIL_RESTART_PROGRAM=/usr/bin/mocktail";
+  char lock[] = "MOCKTAIL_INSTANCE_LOCK=/run/user/1/mocktail.lock";
+  char skip[] = "NIGHTCAP_SKIP_LAUNCHER=0";
+  char* inherited[] = {home, play, restart, lock, skip, nullptr};
+  const PlayCommand plain =
+      BuildPlayCommand("/usr/bin/mocktail", {}, "", inherited);
+  EXPECT_EQ(plain.arguments,
+            (std::vector<std::string>{"/usr/bin/mocktail", "--play"}));
+  // The window's own variables stay with it; the rest goes to the game.
+  EXPECT_EQ(plain.environment,
+            (std::vector<std::string>{"HOME=/home/c", "NIGHTCAP_SKIP_LAUNCHER=0",
+                                      "NIGHTCAP_FROM_LAUNCHER=1"}));
+  const PlayCommand join = BuildPlayCommand(
+      "/usr/bin/mocktail", {}, "roblox://experiences/start?placeId=1818", inherited);
+  EXPECT_EQ(join.arguments,
+            (std::vector<std::string>{"/usr/bin/mocktail",
+                                      "roblox://experiences/start?placeId=1818"}));
+}
+
+TEST(LauncherTest, PlayKeepsTheOptionsNightcapWasStartedWith) {
+  char* inherited[] = {nullptr};
+  const std::vector<std::string> options = {"--windowed", "--graphics", "opengl"};
+  EXPECT_EQ(BuildPlayCommand("/usr/bin/mocktail", options, "", inherited).arguments,
+            (std::vector<std::string>{"/usr/bin/mocktail", "--windowed", "--graphics",
+                                      "opengl", "--play"}));
+  EXPECT_EQ(BuildPlayCommand("/usr/bin/mocktail", options,
+                             "roblox://experiences/start?placeId=1818", inherited)
+                .arguments,
+            (std::vector<std::string>{"/usr/bin/mocktail", "--windowed", "--graphics",
+                                      "opengl",
+                                      "roblox://experiences/start?placeId=1818"}));
 }
 
 }  // namespace

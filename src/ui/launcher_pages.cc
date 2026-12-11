@@ -52,6 +52,8 @@ struct Launcher {
   GtkWidget* shelf_empty = nullptr;
   GtkWidget* servers = nullptr;
   GtkWidget* skip = nullptr;
+  GtkWidget* play = nullptr;
+  bool game_running = false;
   bool hovered = false;
   bool filling = false;
   guint refresh_source = 0;
@@ -237,6 +239,8 @@ std::string PlayedTime(std::int64_t played) {
 }
 
 void Launch(Launcher* launcher, const std::string& link) {
+  // A join while the game is open goes to it; only Play has nothing to send.
+  if (launcher->game_running && link.empty()) return;
   launcher->host.launch(link);
 }
 
@@ -634,7 +638,9 @@ void OnEditClicked(GtkButton* button, gpointer user_data) {
 void FillStatus(Launcher* launcher) {
   const bool ready = !launcher->host.roblox_version.empty();
   gtk_label_set_text(GTK_LABEL(launcher->status_title),
-                     ready ? "Ready to play" : "Roblox downloads when you play");
+                     launcher->game_running ? "Nightcap is running"
+                     : ready                ? "Ready to play"
+                                            : "Roblox downloads when you play");
   const std::string detail =
       (ready ? "Roblox " + launcher->host.roblox_version + " · " : std::string()) +
       "Nightcap " + launcher->host.nightcap_version;
@@ -1104,6 +1110,7 @@ GtkWidget* BuildBar(Launcher* launcher) {
   gtk_widget_add_css_class(play, "launch-play");
   gtk_widget_set_valign(play, GTK_ALIGN_CENTER);
   g_signal_connect(play, "clicked", G_CALLBACK(OnPlay), launcher);
+  launcher->play = play;
   gtk_box_append(GTK_BOX(bar), launcher->skip);
   gtk_box_append(GTK_BOX(bar), text);
   gtk_box_append(GTK_BOX(bar), play);
@@ -1153,6 +1160,14 @@ LauncherPages BuildLauncherPages(LauncherHost host) {
     if (launcher->refresh_source == 0) {
       launcher->refresh_source = g_idle_add(OnRefreshIdle, launcher);
     }
+  };
+  pages.set_game_running = [launcher](bool running) {
+    if (launcher->game_running == running) return;
+    launcher->game_running = running;
+    FillStatus(launcher);
+    gtk_widget_set_sensitive(launcher->play, !running);
+    gtk_widget_set_tooltip_text(launcher->play,
+                                running ? "Nightcap is already running" : nullptr);
   };
   return pages;
 }

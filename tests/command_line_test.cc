@@ -311,6 +311,16 @@ TEST(CommandLineTest, SettingsIsATypedAuxiliaryMode) {
   EXPECT_EQ(result.options.mode, CommandMode::kSettings);
 }
 
+TEST(CommandLineTest, PlayStartsTheGameWithoutTheLauncher) {
+  const std::array<const char*, 2> play = {"mocktail", "--play"};
+  const CommandLineParseResult result = ParseCommandLine(play.size(), play.data());
+  ASSERT_TRUE(result) << result.error;
+  EXPECT_EQ(result.options.mode, CommandMode::kRun);
+  EXPECT_TRUE(result.options.play);
+  const std::array<const char*, 3> both = {"mocktail", "--settings", "--play"};
+  EXPECT_FALSE(ParseCommandLine(both.size(), both.data()));
+}
+
 TEST(CommandLineTest, SettingsMustBeUsedOnItsOwn) {
   for (const std::array<const char*, 3>& arguments :
        {std::array<const char*, 3>{"mocktail", "--settings", "--headless"},
@@ -330,7 +340,7 @@ TEST(CommandLineTest, UsageContainsEverySupportedOption) {
   for (const char* option :
        {"--roblox-lib", "--headless", "--windowed", "--graphics",
         "--allow-unverified-build", "--force-run-latest", "--launch-uri",
-        "--profile", "--settings", "--help"}) {
+        "--profile", "--settings", "--play", "--help"}) {
     EXPECT_NE(usage.find(option), std::string::npos) << option;
   }
   EXPECT_EQ(usage.find("--login"), std::string::npos);

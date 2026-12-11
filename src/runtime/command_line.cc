@@ -86,6 +86,8 @@ CommandLineParseResult ParseCommandLine(int argc, const char* const argv[]) {
       }
     } else if (argument == "--settings") {
       result.options.mode = CommandMode::kSettings;
+    } else if (argument == "--play") {
+      result.options.play = true;
     } else if (argument == "--headless") {
       result.options.window_mode = WindowMode::kHeadless;
     } else if (argument == "--windowed") {
@@ -256,7 +258,8 @@ std::string CommandLineUsage(const std::string& program_name) {
          "website link\n"
       << "  --profile <file>         Write a Chrome trace of Vulkan adapter "
          "work for ui.perfetto.dev\n"
-      << "  --settings               Open the settings window\n"
+      << "  --settings               Open the launcher on its settings\n"
+      << "  --play                   Start the game without the launcher\n"
       << "  --version                Show the version and exit\n"
       << "  --help, -h               Show this help\n\n"
       << "Auth:\n"
