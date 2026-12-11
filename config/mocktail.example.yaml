@@ -40,6 +40,9 @@ launcher:
   open_game_directly: false
   # Up to 4 setting keys, comma-separated: the quick settings on the launcher's Home.
   # quick_settings: graphics.frame_rate_limit,overlay.fps
+  # String (default: nightcap): Home's banner. nightcap, off, or custom.
+  home_background: nightcap
+  # home_background_image: /home/you/Pictures/dusk.jpg
 
 auth:
   use_libsecret: false

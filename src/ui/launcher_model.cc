@@ -130,6 +130,26 @@ std::string_view QuickSettingsInUse(std::string_view saved, const char* variable
   return variable != nullptr ? std::string_view(variable) : saved;
 }
 
+HomeBackgroundChoice HomeBackgroundInUse(std::string_view saved, const char* variable,
+                                         std::string_view saved_image,
+                                         const char* image_variable) {
+  const std::string_view kind = variable != nullptr ? std::string_view(variable) : saved;
+  const std::string_view image =
+      image_variable != nullptr ? std::string_view(image_variable) : saved_image;
+  HomeBackgroundChoice choice;
+  if (kind == "off") {
+    choice.kind = HomeBackground::kOff;
+  } else if (kind == "custom") {
+    if (image.empty() || image.front() != '/') {
+      choice.kind = HomeBackground::kOff;
+    } else {
+      choice.kind = HomeBackground::kCustom;
+      choice.image = std::string(image);
+    }
+  }
+  return choice;
+}
+
 std::vector<const Setting*> ChosenQuickSettings(std::string_view saved) {
   std::vector<std::string_view> keys;
   while (!saved.empty()) {

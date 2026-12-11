@@ -12,6 +12,11 @@
 
 namespace nightcap::ui {
 
+// Shared by the launcher and settings pages, so content stays put between them.
+inline constexpr int kPageMaxWidth = 900;
+inline constexpr int kPageMargin = 14;
+inline constexpr int kPageMarginTop = 24;
+
 struct LauncherHost {
   std::filesystem::path servers_file;
   // Names and icons fetched for the places in the history.
@@ -28,6 +33,8 @@ struct LauncherHost {
   // An empty link plays without joining.
   std::function<void(const std::string& link)> launch;
   std::function<void(const std::string& text)> toast;
+  // The Nightcap artwork at `size` pixels, or null.
+  std::function<GtkWidget*(int size)> logo;
 };
 
 struct LauncherPages {

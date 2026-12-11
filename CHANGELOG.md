@@ -7,9 +7,10 @@ Release notes on GitHub are taken from the matching section here.
 
 ### Added
 
-- A launcher opens before Roblox. Home has four quick settings (Edit picks which) and your recent servers
-  to rejoin, with each game's name and icon. Servers lists your history by day and joins a place ID,
-  a roblox.com game page or a server link from a game's server list.
+- A launcher opens before Roblox. Home has a Nightcap banner with four quick settings (Edit picks which)
+  and your three latest servers to rejoin, with each game's name and icon. Settings > Appearance sets
+  the banner's background: Nightcap's night scene, Off, or a picture of your own. Servers lists your
+  history by day and joins a place ID, a roblox.com game page or a server link from a game's server list.
   "Skip launcher" in the launcher or Settings > Advanced starts Roblox directly. Restarts and links skip it.
   "Open Roblox links" in Settings > Advanced makes Play and server links on roblox.com open Nightcap.
   The launcher asks once, the first time it opens, if another app opens them.

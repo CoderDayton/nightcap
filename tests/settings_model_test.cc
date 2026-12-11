@@ -52,6 +52,7 @@ std::string TextSample(std::string_view key) {
   if (key == "runtime.roblox_library") return "/opt/roblox/libroblox.so";
   if (key == "network.ca_bundle") return "/etc/ssl/custom.pem";
   if (key == "integrations.fleasion.ca_certificate") return "/etc/ssl/ca.crt";
+  if (key == "launcher.home_background_image") return "/home/a/dusk.jpg";
   if (key == "integrations.discord_rpc.application_id") {
     return "123456789012345678";
   }
@@ -175,7 +176,8 @@ TEST_F(SettingsModelTest, EveryConfigKeyHasARow) {
            "window.width", "window.height", "window.title", "window.high_dpi",
            "input.raw_mouse", "input.system_cursor", "input.hardware_cursor",
            "input.controller_deadzone", "launcher.server_history",
-           "launcher.open_game_directly",
+           "launcher.open_game_directly", "launcher.home_background",
+           "launcher.home_background_image",
            "overlay.location", "overlay.location_offset", "overlay.fps",
            "overlay.ping", "overlay.position",
            "network.use_system_proxy", "network.proxy_scheme",

@@ -813,6 +813,27 @@ const std::vector<SettingsPage>& SettingsPages() {
             false,
             "The sky in games. A new pick shows the next time Nightcap "
             "starts. Right-click a sky to remove it."},
+           {"Launcher",
+            {
+                {"launcher.home_background",
+                 "Home background",
+                 "The banner at the top of Home.",
+                 SettingKind::kChoice,
+                 {
+                     {"nightcap", "Nightcap"},
+                     {"off", "Off"},
+                     {"custom", "Custom"},
+                 },
+                 "nightcap",
+                 {}},
+                {"launcher.home_background_image", "Custom picture", "",
+                 SettingKind::kFile, {}, "", {}},
+            },
+            {},
+            {},
+            false,
+            "Custom shows your picture, darkened on the left so the text "
+            "stays readable. Without a picture it is Off."},
        }},
       {"sounds",
        "Sounds",

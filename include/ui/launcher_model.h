@@ -22,6 +22,29 @@ inline constexpr std::size_t kQuickSettingsMax = 4;
 // The Play bar's "Skip launcher" switch.
 inline constexpr std::string_view kOpenGameDirectlyKey = "launcher.open_game_directly";
 
+inline constexpr std::string_view kHomeBackgroundKey = "launcher.home_background";
+inline constexpr char kHomeBackgroundVariable[] = "NIGHTCAP_HOME_BACKGROUND";
+inline constexpr std::string_view kHomeBackgroundImageKey =
+    "launcher.home_background_image";
+inline constexpr char kHomeBackgroundImageVariable[] =
+    "NIGHTCAP_HOME_BACKGROUND_IMAGE";
+
+// What fills the banner at the top of Home.
+enum class HomeBackground { kNightcap, kOff, kCustom };
+
+struct HomeBackgroundChoice {
+  HomeBackground kind = HomeBackground::kNightcap;
+  // The picture; set only for kCustom.
+  std::string image;
+};
+
+// The saved choice and picture, each overridden for one run by its variable
+// (null when unset). Custom without an absolute picture is Off, and an
+// unknown choice is the Nightcap scene.
+HomeBackgroundChoice HomeBackgroundInUse(std::string_view saved, const char* variable,
+                                         std::string_view saved_image,
+                                         const char* image_variable);
+
 struct QuickSettingCandidate {
   const Setting* setting = nullptr;
   std::string_view page_title;

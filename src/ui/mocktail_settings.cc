@@ -81,16 +81,20 @@ constexpr char kWindowStyle[] = R"(
   --headerbar-fg-color: #e6e6ea;
   --sidebar-bg-color: #242429; --sidebar-backdrop-color: #242429;
   --sidebar-fg-color: #e6e6ea;
-  --card-bg-color: #26262b; --card-fg-color: #e6e6ea;
-  --popover-bg-color: #2a2a30; --popover-fg-color: #e6e6ea;
-  --dialog-bg-color: #26262b; --dialog-fg-color: #e6e6ea;
+  --card-bg-color: #2a2a2e; --card-fg-color: #e6e6ea;
+  --popover-bg-color: #313137; --popover-fg-color: #e6e6ea;
+  --dialog-bg-color: #2a2a2e; --dialog-fg-color: #e6e6ea;
 }
 .navigation-sidebar > row { min-height: 44px; margin: 1px 6px; padding: 0 14px; }
 .navigation-sidebar > row:selected {
   background-color: var(--accent-bg-color); color: #ffffff;
 }
-list.boxed-list, .card {
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.07);
+/* Every card: one fill, one edge, one radius. */
+list.boxed-list, .card, .shelf-empty {
+  box-shadow: inset 0 0 0 1px alpha(@window_fg_color, 0.07);
+}
+.shelf-empty {
+  border-radius: 12px; background-color: var(--card-bg-color);
 }
 .version-pill {
   border-radius: 99px; padding: 2px 10px; min-height: 0;
@@ -137,19 +141,42 @@ list.boxed-list, .card {
 }
 /* Launcher: one corner radius, 12px, for every card, tile, picture and
    button; only switches and the round Rejoin buttons differ. */
-.launcher-hero {
-  padding: 20px 22px; border-radius: 12px; background-color: @card_bg_color;
-  box-shadow: inset 0 0 0 1px alpha(@window_fg_color, 0.07);
+headerbar.over-banner { background: none; box-shadow: none; }
+/* Home's banner. Every background fades into the page at the bottom. */
+.home-banner { min-height: 292px; background-color: #1f1f23; }
+.home-banner.off {
+  background-color: #26252c;
+  background-image: linear-gradient(to bottom, alpha(#5b4a9c, 0.1),
+                                    alpha(#5b4a9c, 0) 55%);
 }
-.launcher-hero .caption-heading { color: alpha(@window_fg_color, 0.55); }
+.home-banner-scrim {
+  background-image: linear-gradient(to bottom, alpha(#1f1f23, 0) 55%, #1f1f23);
+}
+/* Darker on the left, where the words are, whatever the picture. */
+.home-banner.custom .home-banner-scrim {
+  background-image: linear-gradient(to bottom, alpha(#1f1f23, 0) 40%, #1f1f23),
+      linear-gradient(to right, alpha(#0e0e12, 0.72), alpha(#0e0e12, 0.15) 60%);
+}
+.home-top { margin-top: 58px; }
+.home-wordmark {
+  font-size: 2.4em; font-weight: 800; letter-spacing: -0.02em;
+  text-shadow: 0 1px 2px alpha(black, 0.35);
+}
+.home-tagline { color: alpha(@window_fg_color, 0.68); }
+.home-banner .caption-heading { color: alpha(@window_fg_color, 0.55); }
+.home-status {
+  padding: 5px 12px; border-radius: 99px; font-size: smaller; font-weight: 600;
+  background-color: alpha(#100f16, 0.55);
+  box-shadow: inset 0 0 0 1px alpha(white, 0.07);
+}
+.quick-strip { border-radius: 12px; background-color: alpha(white, 0.07); }
 .status-dot { min-width: 9px; min-height: 9px; border-radius: 99px; }
 .status-dot.ok { background-color: #57c38a; }
 .status-dot.warn { background-color: #e5a50a; }
 .quick-tile {
-  padding: 12px 14px 14px; border-radius: 12px;
-  background-color: alpha(@window_fg_color, 0.045);
+  padding: 10px 14px; min-height: 44px; background-color: alpha(#18171f, 0.9);
 }
-.quick-tile dropdown > button, .launcher-hero button, .join-card button,
+.quick-tile dropdown > button, .home-banner button, .join-card button,
 .launcher-page button:not(.circular) { border-radius: 12px; }
 .quick-edit { padding: 2px 10px; min-height: 0; }
 .tile-row > flowboxchild { padding: 0; }
@@ -159,11 +186,7 @@ list.boxed-list, .card {
 }
 .quick-choice > button:hover { background-color: alpha(@window_fg_color, 0.08); }
 .quick-choice > button > box { border-spacing: 4px; }
-.shelf-empty {
-  padding: 28px 16px; border-radius: 12px;
-  background-color: alpha(@window_fg_color, 0.03);
-  box-shadow: inset 0 0 0 1px alpha(@window_fg_color, 0.07);
-}
+.shelf-empty { padding: 28px 16px; }
 .server-art, .server-art-small {
   color: rgba(255, 255, 255, 0.85); font-weight: 800;
 }
@@ -329,6 +352,9 @@ struct SettingsWindow {
   std::filesystem::path place_cache;
   std::vector<GtkWidget*> tile_rows;
   GtkWidget* launch_bar = nullptr;
+  // Home's banner runs under this header bar.
+  AdwToolbarView* content_toolbar = nullptr;
+  AdwHeaderBar* content_header = nullptr;
   std::function<void()> launcher_refresh;
   std::function<void(bool running)> launcher_game_running;
   guint game_timer = 0;
@@ -3540,6 +3566,7 @@ void AddLauncherPages(SettingsWindow* window, GtkWidget* stack) {
   host.open_page = [window](std::string_view name) { OpenPage(window, name); };
   host.launch = [window](const std::string& link) { LaunchGame(window, link); };
   host.toast = [window](const std::string& text) { Toast(window, text); };
+  host.logo = [](int size) { return NewLogo(size, "sidebar-logo"); };
   nightcap::ui::LauncherPages pages =
       nightcap::ui::BuildLauncherPages(std::move(host));
   gtk_stack_add_named(GTK_STACK(stack), pages.home, "home");
@@ -3572,13 +3599,14 @@ GtkWidget* BuildPages(SettingsWindow* window) {
     // A clamp of our own instead of AdwPreferencesPage, whose fixed 600 px
     // clamp leaves wide empty gutters.
     GtkWidget* groups = gtk_box_new(GTK_ORIENTATION_VERTICAL, 24);
-    gtk_widget_set_margin_top(groups, 24);
-    gtk_widget_set_margin_bottom(groups, 24);
-    gtk_widget_set_margin_start(groups, 14);
-    gtk_widget_set_margin_end(groups, 14);
+    gtk_widget_set_margin_top(groups, nightcap::ui::kPageMarginTop);
+    gtk_widget_set_margin_bottom(groups, nightcap::ui::kPageMarginTop);
+    gtk_widget_set_margin_start(groups, nightcap::ui::kPageMargin);
+    gtk_widget_set_margin_end(groups, nightcap::ui::kPageMargin);
     GtkWidget* clamp = adw_clamp_new();
-    adw_clamp_set_maximum_size(ADW_CLAMP(clamp), 720);
-    adw_clamp_set_tightening_threshold(ADW_CLAMP(clamp), 720);
+    adw_clamp_set_maximum_size(ADW_CLAMP(clamp), nightcap::ui::kPageMaxWidth);
+    adw_clamp_set_tightening_threshold(ADW_CLAMP(clamp),
+                                       nightcap::ui::kPageMaxWidth);
     adw_clamp_set_child(ADW_CLAMP(clamp), groups);
     GtkWidget* page_widget = gtk_scrolled_window_new();
     gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(page_widget),
@@ -3651,6 +3679,20 @@ GtkWidget* BuildPages(SettingsWindow* window) {
   return stack;
 }
 
+// Home's banner runs under a clear header bar; the other pages keep theirs.
+void OnVisiblePage(GObject*, GParamSpec*, gpointer user_data) {
+  auto* window = static_cast<SettingsWindow*>(user_data);
+  const bool home =
+      g_strcmp0(gtk_stack_get_visible_child_name(window->stack), "home") == 0;
+  adw_toolbar_view_set_extend_content_to_top_edge(window->content_toolbar, home);
+  adw_header_bar_set_show_title(window->content_header, !home);
+  if (home) {
+    gtk_widget_add_css_class(GTK_WIDGET(window->content_header), "over-banner");
+  } else {
+    gtk_widget_remove_css_class(GTK_WIDGET(window->content_header), "over-banner");
+  }
+}
+
 // The sidebar of pages beside the settings of the chosen one.
 GtkWidget* BuildSplitView(SettingsWindow* window,
                           AdwApplicationWindow* window_widget) {
@@ -3663,8 +3705,13 @@ GtkWidget* BuildSplitView(SettingsWindow* window,
   window->toasts = ADW_TOAST_OVERLAY(toasts);
   adw_toast_overlay_set_child(window->toasts, BuildPages(window));
   GtkWidget* toolbar = adw_toolbar_view_new();
-  adw_toolbar_view_add_top_bar(ADW_TOOLBAR_VIEW(toolbar),
-                               adw_header_bar_new());
+  GtkWidget* header = adw_header_bar_new();
+  window->content_toolbar = ADW_TOOLBAR_VIEW(toolbar);
+  window->content_header = ADW_HEADER_BAR(header);
+  adw_toolbar_view_add_top_bar(ADW_TOOLBAR_VIEW(toolbar), header);
+  g_signal_connect(window->stack, "notify::visible-child-name",
+                   G_CALLBACK(OnVisiblePage), window);
+  OnVisiblePage(nullptr, nullptr, window);
   adw_toolbar_view_add_bottom_bar(ADW_TOOLBAR_VIEW(toolbar),
                                   BuildNotice(window));
   if (window->launch_bar != nullptr) {

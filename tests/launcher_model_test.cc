@@ -74,6 +74,43 @@ TEST(LauncherModelTest, TheVariableOverridesTheSavedChoiceForOneRun) {
   EXPECT_EQ(QuickSettingsInUse("overlay.fps", ""), "");
 }
 
+TEST(LauncherModelTest, HomeBackgroundDefaultsToTheNightcapScene) {
+  EXPECT_EQ(HomeBackgroundInUse("", nullptr, "", nullptr).kind,
+            HomeBackground::kNightcap);
+  EXPECT_EQ(HomeBackgroundInUse("nightcap", nullptr, "", nullptr).kind,
+            HomeBackground::kNightcap);
+  // A value from a newer release shows the scene rather than nothing.
+  EXPECT_EQ(HomeBackgroundInUse("aurora", nullptr, "", nullptr).kind,
+            HomeBackground::kNightcap);
+  EXPECT_EQ(HomeBackgroundInUse("off", nullptr, "", nullptr).kind,
+            HomeBackground::kOff);
+}
+
+TEST(LauncherModelTest, CustomHomeBackgroundNeedsAnAbsolutePicture) {
+  const HomeBackgroundChoice custom =
+      HomeBackgroundInUse("custom", nullptr, "/home/a/dusk.jpg", nullptr);
+  EXPECT_EQ(custom.kind, HomeBackground::kCustom);
+  EXPECT_EQ(custom.image, "/home/a/dusk.jpg");
+  EXPECT_EQ(HomeBackgroundInUse("custom", nullptr, "", nullptr).kind,
+            HomeBackground::kOff);
+  EXPECT_EQ(HomeBackgroundInUse("custom", nullptr, "dusk.jpg", nullptr).kind,
+            HomeBackground::kOff);
+  // The picture is kept but unused while another background is chosen.
+  EXPECT_EQ(HomeBackgroundInUse("off", nullptr, "/home/a/dusk.jpg", nullptr).image,
+            "");
+}
+
+TEST(LauncherModelTest, HomeBackgroundVariablesOverrideForOneRun) {
+  EXPECT_EQ(std::string(kHomeBackgroundVariable), "NIGHTCAP_HOME_BACKGROUND");
+  EXPECT_EQ(std::string(kHomeBackgroundImageVariable),
+            "NIGHTCAP_HOME_BACKGROUND_IMAGE");
+  EXPECT_EQ(HomeBackgroundInUse("nightcap", "off", "", nullptr).kind,
+            HomeBackground::kOff);
+  const HomeBackgroundChoice custom =
+      HomeBackgroundInUse("custom", nullptr, "/a.png", "/b.png");
+  EXPECT_EQ(custom.image, "/b.png");
+}
+
 TEST(LauncherModelTest, NothingValidFallsBackToTheDefaults) {
   EXPECT_EQ(ChosenQuickSettings("nope,window.width").size(), 4u);
 }

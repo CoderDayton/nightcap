@@ -7,6 +7,7 @@
 #include <atomic>
 #include <cctype>
 #include <chrono>
+#include <cmath>
 #include <cstdlib>
 #include <ctime>
 #include <iostream>
@@ -35,8 +36,11 @@ namespace {
 
 using nightcap::session::PastServer;
 
-constexpr std::size_t kShelfSize = 4;
-constexpr int kShelfArtHeight = 116;
+constexpr std::size_t kShelfSize = 3;
+constexpr int kShelfArtHeight = 128;
+// A custom picture is decoded no larger than this, whatever the file's size.
+constexpr int kBannerPictureWidth = 1920;
+constexpr int kBannerPictureHeight = 1080;
 // Places looked up per start; the rest wait for the next one.
 constexpr std::size_t kPlaceLookupsPerStart = 30;
 constexpr std::size_t kIconBytesMaximum = 1024 * 1024;
@@ -44,8 +48,13 @@ constexpr std::size_t kIconBytesMaximum = 1024 * 1024;
 struct Launcher {
   LauncherHost host;
   GtkWidget* status_title = nullptr;
-  GtkWidget* status_detail = nullptr;
   GtkWidget* status_dot = nullptr;
+  // Home's banner, and its scene and picture layers.
+  GtkWidget* banner = nullptr;
+  GtkWidget* scene = nullptr;
+  GtkWidget* picture = nullptr;
+  // The picture shown or loading, so a refresh does not decode it again.
+  std::string picture_path;
   GtkWidget* quick = nullptr;
   GtkWidget* edit = nullptr;
   GtkWidget* shelf = nullptr;
@@ -370,34 +379,32 @@ std::vector<std::string> ChoiceTexts(const Setting& setting, const std::string& 
 }
 
 GtkWidget* QuickTile(Launcher* launcher, const Setting& setting) {
-  // Every tile is the same three lines: group, name, then the control at the
-  // bottom, so names and controls line up across the row.
-  GtkWidget* tile = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+  // One cell of the strip: group and name on the left, the switch on the
+  // right. A dropdown takes the name's place.
+  GtkWidget* tile = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
   gtk_widget_add_css_class(tile, "quick-tile");
-  // Stops the name's vexpand at the tile, so it only fills the row's height.
-  gtk_widget_set_vexpand(tile, FALSE);
+  GtkWidget* text = gtk_box_new(GTK_ORIENTATION_VERTICAL, 2);
+  gtk_widget_set_hexpand(text, TRUE);
+  gtk_widget_set_valign(text, GTK_ALIGN_CENTER);
+  gtk_box_append(GTK_BOX(tile), text);
   GtkWidget* caption = Label(std::string(QuickSettingContext(setting.key)), "caption");
   gtk_widget_add_css_class(caption, "dim-label");
   gtk_label_set_ellipsize(GTK_LABEL(caption), PANGO_ELLIPSIZE_END);
   gtk_label_set_max_width_chars(GTK_LABEL(caption), 10);
-  gtk_box_append(GTK_BOX(tile), caption);
-  GtkWidget* name = Label(std::string(setting.title), "heading");
-  gtk_label_set_wrap(GTK_LABEL(name), TRUE);
-  gtk_label_set_lines(GTK_LABEL(name), 2);
-  gtk_label_set_ellipsize(GTK_LABEL(name), PANGO_ELLIPSIZE_END);
-  gtk_label_set_max_width_chars(GTK_LABEL(name), 10);
-  gtk_widget_set_valign(name, GTK_ALIGN_START);
-  gtk_widget_set_vexpand(name, TRUE);
-  gtk_widget_set_margin_top(name, 2);
-  gtk_widget_set_margin_bottom(name, 12);
-  gtk_widget_set_tooltip_text(name, std::string(setting.title).c_str());
-  gtk_box_append(GTK_BOX(tile), name);
+  gtk_box_append(GTK_BOX(text), caption);
   const std::string value = launcher->host.value(setting.key);
   GtkWidget* control = nullptr;
   if (setting.kind == SettingKind::kToggle) {
+    GtkWidget* name = Label(std::string(setting.title), "heading");
+    gtk_label_set_wrap(GTK_LABEL(name), TRUE);
+    gtk_label_set_lines(GTK_LABEL(name), 2);
+    gtk_label_set_ellipsize(GTK_LABEL(name), PANGO_ELLIPSIZE_END);
+    gtk_label_set_max_width_chars(GTK_LABEL(name), 10);
+    gtk_widget_set_tooltip_text(name, std::string(setting.title).c_str());
+    gtk_box_append(GTK_BOX(text), name);
     control = gtk_switch_new();
     gtk_switch_set_active(GTK_SWITCH(control), SwitchOn(setting, value));
-    gtk_widget_set_halign(control, GTK_ALIGN_START);
+    gtk_widget_set_valign(control, GTK_ALIGN_CENTER);
     g_signal_connect(control, "notify::active", G_CALLBACK(OnQuickSwitch), launcher);
     gtk_box_append(GTK_BOX(tile), control);
   } else {
@@ -417,9 +424,11 @@ GtkWidget* QuickTile(Launcher* launcher, const Setting& setting) {
     g_object_unref(list);
     gtk_drop_down_set_selected(GTK_DROP_DOWN(control), selected);
     gtk_widget_add_css_class(control, "quick-choice");
+    gtk_widget_set_tooltip_text(control, std::string(setting.title).c_str());
     g_signal_connect(control, "notify::selected", G_CALLBACK(OnQuickChoice), launcher);
-    gtk_box_append(GTK_BOX(tile), control);
+    gtk_box_append(GTK_BOX(text), control);
   }
+  g_object_set_data(G_OBJECT(control), "tile", tile);
   g_object_set_data(G_OBJECT(control), "setting", const_cast<Setting*>(&setting));
   SetAccessibleLabel(control, std::string(setting.title));
   gtk_widget_set_sensitive(tile, launcher->host.active(setting.key));
@@ -432,7 +441,7 @@ GtkWidget* QuickTile(Launcher* launcher, const Setting& setting) {
 // changed, which needs a new tile.
 bool UpdateQuickTile(Launcher* launcher, GtkWidget* control, const Setting& setting) {
   const std::string value = launcher->host.value(setting.key);
-  GtkWidget* tile = gtk_widget_get_parent(control);
+  auto* tile = static_cast<GtkWidget*>(g_object_get_data(G_OBJECT(control), "tile"));
   gtk_widget_set_sensitive(tile, launcher->host.active(setting.key));
   if (setting.kind == SettingKind::kToggle) {
     gtk_switch_set_active(GTK_SWITCH(control), SwitchOn(setting, value));
@@ -641,16 +650,200 @@ void OnEditClicked(GtkButton* button, gpointer user_data) {
   adw_dialog_present(dialog, GTK_WIDGET(button));
 }
 
+// Home's night scene. Points are fractions of the banner; a hill line's y is
+// a fraction of its band at the bottom.
+struct ScenePoint {
+  double x;
+  double y;
+};
+constexpr ScenePoint kStars[] = {
+    {0.06, 0.36}, {0.12, 0.13}, {0.19, 0.42}, {0.27, 0.22}, {0.34, 0.08},
+    {0.41, 0.30}, {0.47, 0.15}, {0.55, 0.38}, {0.60, 0.10}, {0.71, 0.26},
+    {0.77, 0.07}, {0.83, 0.34}, {0.89, 0.18}, {0.95, 0.40}, {0.98, 0.09}};
+constexpr ScenePoint kFarHills[] = {
+    {0, 0.58},    {0.08, 0.46}, {0.17, 0.54}, {0.28, 0.34}, {0.40, 0.50}, {0.50, 0.41},
+    {0.61, 0.56}, {0.72, 0.30}, {0.83, 0.47}, {0.92, 0.38}, {1, 0.46}};
+constexpr ScenePoint kNearHills[] = {
+    {0, 0.52},    {0.11, 0.40}, {0.23, 0.56}, {0.37, 0.36}, {0.51, 0.52},
+    {0.65, 0.40}, {0.79, 0.56}, {0.91, 0.44}, {1, 0.50}};
+
+void SetRgb(cairo_t* cr, unsigned rgb) {
+  cairo_set_source_rgb(cr, ((rgb >> 16) & 0xff) / 255.0, ((rgb >> 8) & 0xff) / 255.0,
+                       (rgb & 0xff) / 255.0);
+}
+
+template <std::size_t N>
+void FillHills(cairo_t* cr, int width, int height, double band,
+               const ScenePoint (&line)[N], unsigned rgb) {
+  const double top = height * (1 - band);
+  cairo_move_to(cr, 0, height);
+  for (const ScenePoint& point : line) {
+    cairo_line_to(cr, point.x * width, top + point.y * height * band);
+  }
+  cairo_line_to(cr, width, height);
+  cairo_close_path(cr);
+  SetRgb(cr, rgb);
+  cairo_fill(cr);
+}
+
+void DrawScene(GtkDrawingArea*, cairo_t* cr, int width, int height, gpointer) {
+  const auto started = std::chrono::steady_clock::now();
+  cairo_pattern_t* sky = cairo_pattern_create_linear(0, 0, 0, height);
+  for (const auto& [at, rgb] : {std::pair<double, unsigned>{0, 0x16151e},
+                                {0.38, 0x1b1927},
+                                {0.66, 0x2a2340},
+                                {0.86, 0x45364f},
+                                {1, 0x33293d}}) {
+    cairo_pattern_add_color_stop_rgb(sky, at, ((rgb >> 16) & 0xff) / 255.0,
+                                     ((rgb >> 8) & 0xff) / 255.0, (rgb & 0xff) / 255.0);
+  }
+  cairo_set_source(cr, sky);
+  cairo_paint(cr);
+  cairo_pattern_destroy(sky);
+
+  cairo_set_source_rgba(cr, 1, 1, 1, 0.5);
+  for (const ScenePoint& star : kStars) {
+    cairo_arc(cr, star.x * width, star.y * height, 1, 0, 2 * M_PI);
+    cairo_fill(cr);
+  }
+
+  // A crescent: the moon with an offset disc cut out of it. It sits in the
+  // header bar's band, clear of the words and the status at any width.
+  const double moon_x = width * 0.58;
+  const double moon_y = 38;
+  const double radius = 18;
+  cairo_push_group(cr);
+  cairo_set_source_rgb(cr, 0.92, 0.9, 0.97);
+  cairo_arc(cr, moon_x, moon_y, radius, 0, 2 * M_PI);
+  cairo_fill(cr);
+  cairo_set_operator(cr, CAIRO_OPERATOR_CLEAR);
+  cairo_arc(cr, moon_x + radius * 0.52, moon_y - radius * 0.28, radius, 0, 2 * M_PI);
+  cairo_fill(cr);
+  cairo_pop_group_to_source(cr);
+  cairo_paint_with_alpha(cr, 0.5);
+
+  FillHills(cr, width, height, 0.46, kFarHills, 0x282236);
+  FillHills(cr, width, height, 0.30, kNearHills, 0x18151f);
+
+  static bool logged = false;
+  if (!logged) {
+    logged = true;
+    const auto elapsed = std::chrono::duration_cast<std::chrono::microseconds>(
+        std::chrono::steady_clock::now() - started);
+    std::cerr << "  [launcher] drew Home's scene at " << width << 'x' << height << " in "
+              << elapsed.count() / 1000.0 << " ms\n";
+  }
+}
+
+// Off has no layer: the banner's CSS fill shows through.
+void ShowBackground(GtkWidget* banner, HomeBackground kind) {
+  gtk_widget_set_visible(static_cast<GtkWidget*>(g_object_get_data(G_OBJECT(banner), "scene")),
+                         kind == HomeBackground::kNightcap);
+  gtk_widget_set_visible(
+      static_cast<GtkWidget*>(g_object_get_data(G_OBJECT(banner), "picture")),
+      kind == HomeBackground::kCustom);
+  const auto set_class = [banner](const char* css, bool on) {
+    if (on) {
+      gtk_widget_add_css_class(banner, css);
+    } else {
+      gtk_widget_remove_css_class(banner, css);
+    }
+  };
+  set_class("off", kind == HomeBackground::kOff);
+  set_class("custom", kind == HomeBackground::kCustom);
+}
+
+std::string FileName(const char* path) {
+  gchar* name = g_path_get_basename(path);
+  std::string shown = name;
+  g_free(name);
+  return shown;
+}
+
+// Decodes the picture already scaled to fit kBannerPictureWidth x
+// kBannerPictureHeight, so a large photo costs no more than a small one.
+void LoadPicture(GTask* task, gpointer, gpointer data, GCancellable*) {
+  const auto* path = static_cast<const char*>(data);
+  const auto started = std::chrono::steady_clock::now();
+  GError* error = nullptr;
+  GdkPixbuf* pixbuf = gdk_pixbuf_new_from_file_at_scale(path, kBannerPictureWidth,
+                                                        kBannerPictureHeight, TRUE, &error);
+  if (pixbuf == nullptr) {
+    g_task_return_error(task, error);
+    return;
+  }
+  const int width = gdk_pixbuf_get_width(pixbuf);
+  const int height = gdk_pixbuf_get_height(pixbuf);
+  GBytes* pixels = gdk_pixbuf_read_pixel_bytes(pixbuf);
+  GdkTexture* texture = gdk_memory_texture_new(
+      width, height,
+      gdk_pixbuf_get_has_alpha(pixbuf) ? GDK_MEMORY_R8G8B8A8 : GDK_MEMORY_R8G8B8, pixels,
+      static_cast<gsize>(gdk_pixbuf_get_rowstride(pixbuf)));
+  g_bytes_unref(pixels);
+  g_object_unref(pixbuf);
+  const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
+      std::chrono::steady_clock::now() - started);
+  std::cerr << "  [launcher] loaded Home's picture " << FileName(path) << " at " << width
+            << 'x' << height << " in " << elapsed.count() << " ms\n";
+  g_task_return_pointer(task, texture, g_object_unref);
+}
+
+void OnPictureLoaded(GObject* source, GAsyncResult* result, gpointer) {
+  GtkWidget* picture = GTK_WIDGET(source);
+  const auto* path = static_cast<const char*>(g_task_get_task_data(G_TASK(result)));
+  GError* error = nullptr;
+  auto* texture =
+      static_cast<GdkTexture*>(g_task_propagate_pointer(G_TASK(result), &error));
+  const auto* wanted =
+      static_cast<const char*>(g_object_get_data(G_OBJECT(picture), "wanted"));
+  if (wanted == nullptr || g_strcmp0(wanted, path) != 0) {
+    // Another picture was chosen while this one loaded.
+    if (texture != nullptr) g_object_unref(texture);
+    g_clear_error(&error);
+    return;
+  }
+  if (texture == nullptr) {
+    std::cerr << "  [launcher] Home's picture " << FileName(path) << ": "
+              << (error != nullptr ? error->message : "unreadable") << "; showing Off\n";
+    g_clear_error(&error);
+    auto* banner = static_cast<GtkWidget*>(g_object_get_data(G_OBJECT(picture), "banner"));
+    g_object_set_data(G_OBJECT(banner), "picture-failed", GINT_TO_POINTER(1));
+    ShowBackground(banner, HomeBackground::kOff);
+    return;
+  }
+  gtk_picture_set_paintable(GTK_PICTURE(picture), GDK_PAINTABLE(texture));
+  g_object_unref(texture);
+}
+
+void FillBackground(Launcher* launcher) {
+  const HomeBackgroundChoice choice = HomeBackgroundInUse(
+      launcher->host.value(kHomeBackgroundKey), std::getenv(kHomeBackgroundVariable),
+      launcher->host.value(kHomeBackgroundImageKey),
+      std::getenv(kHomeBackgroundImageVariable));
+  GtkWidget* banner = launcher->banner;
+  if (choice.kind == HomeBackground::kCustom && choice.image != launcher->picture_path) {
+    launcher->picture_path = choice.image;
+    g_object_set_data(G_OBJECT(banner), "picture-failed", nullptr);
+    gtk_picture_set_paintable(GTK_PICTURE(launcher->picture), nullptr);
+    g_object_set_data_full(G_OBJECT(launcher->picture), "wanted",
+                           g_strdup(choice.image.c_str()), g_free);
+    GTask* task = g_task_new(launcher->picture, nullptr, OnPictureLoaded, nullptr);
+    g_task_set_task_data(task, g_strdup(choice.image.c_str()), g_free);
+    g_task_run_in_thread(task, LoadPicture);
+    g_object_unref(task);
+  }
+  const bool failed = g_object_get_data(G_OBJECT(banner), "picture-failed") != nullptr;
+  ShowBackground(banner, choice.kind == HomeBackground::kCustom && failed
+                             ? HomeBackground::kOff
+                             : choice.kind);
+}
+
 void FillStatus(Launcher* launcher) {
   const bool ready = !launcher->host.roblox_version.empty();
-  gtk_label_set_text(GTK_LABEL(launcher->status_title),
-                     launcher->game_running ? "Nightcap is running"
-                     : ready                ? "Ready to play"
-                                            : "Roblox downloads when you play");
-  const std::string detail =
-      (ready ? "Roblox " + launcher->host.roblox_version + " · " : std::string()) +
-      "Nightcap " + launcher->host.nightcap_version;
-  gtk_label_set_text(GTK_LABEL(launcher->status_detail), detail.c_str());
+  const std::string text = launcher->game_running ? "Nightcap is running"
+                           : ready ? "Ready · Roblox " + launcher->host.roblox_version
+                                   : "Roblox downloads when you play";
+  gtk_label_set_text(GTK_LABEL(launcher->status_title), text.c_str());
   gtk_widget_remove_css_class(launcher->status_dot, ready ? "warn" : "ok");
   gtk_widget_add_css_class(launcher->status_dot, ready ? "ok" : "warn");
 }
@@ -708,6 +901,9 @@ void FillShelf(Launcher* launcher) {
     gtk_widget_set_tooltip_text(name, ServerName(server).c_str());
     GtkWidget* when = Label(PlayedAgo(server.last_played, now), "caption");
     gtk_widget_add_css_class(when, "dim-label");
+    // Three cards a line at any width, so neither label may set the minimum.
+    gtk_label_set_ellipsize(GTK_LABEL(when), PANGO_ELLIPSIZE_END);
+    gtk_label_set_max_width_chars(GTK_LABEL(when), 10);
     gtk_box_append(GTK_BOX(text), name);
     gtk_box_append(GTK_BOX(text), when);
     gtk_box_append(GTK_BOX(row), text);
@@ -727,6 +923,7 @@ void FillSkip(Launcher* launcher) {
 void FillHome(Launcher* launcher) {
   launcher->filling = true;
   FillStatus(launcher);
+  FillBackground(launcher);
   FillQuick(launcher);
   FillShelf(launcher);
   FillSkip(launcher);
@@ -745,44 +942,83 @@ void OnAllServers(GtkButton*, gpointer user_data) {
   static_cast<Launcher*>(user_data)->host.open_page("servers");
 }
 
-GtkWidget* Scrolled(GtkWidget* content) {
+// The page's width and margins, the same on every launcher and settings page.
+GtkWidget* Clamped(GtkWidget* content) {
   gtk_widget_add_css_class(content, "launcher-page");
-  gtk_widget_set_margin_top(content, 18);
-  gtk_widget_set_margin_bottom(content, 24);
-  gtk_widget_set_margin_start(content, 14);
-  gtk_widget_set_margin_end(content, 14);
+  gtk_widget_set_margin_top(content, kPageMarginTop);
+  gtk_widget_set_margin_bottom(content, kPageMarginTop);
+  gtk_widget_set_margin_start(content, kPageMargin);
+  gtk_widget_set_margin_end(content, kPageMargin);
   GtkWidget* clamp = adw_clamp_new();
-  adw_clamp_set_maximum_size(ADW_CLAMP(clamp), 900);
-  adw_clamp_set_tightening_threshold(ADW_CLAMP(clamp), 900);
+  adw_clamp_set_maximum_size(ADW_CLAMP(clamp), kPageMaxWidth);
+  adw_clamp_set_tightening_threshold(ADW_CLAMP(clamp), kPageMaxWidth);
   adw_clamp_set_child(ADW_CLAMP(clamp), content);
+  return clamp;
+}
+
+GtkWidget* Scrolled(GtkWidget* child) {
   GtkWidget* scrolled = gtk_scrolled_window_new();
   gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(scrolled), GTK_POLICY_NEVER,
                                  GTK_POLICY_AUTOMATIC);
-  gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(scrolled), clamp);
+  gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(scrolled), child);
   return scrolled;
 }
 
-GtkWidget* BuildHome(Launcher* launcher) {
-  GtkWidget* content = gtk_box_new(GTK_ORIENTATION_VERTICAL, 24);
+// Full width and under the window's header bar, which Home makes clear. Its
+// words line up with the page below it.
+GtkWidget* BuildBanner(Launcher* launcher) {
+  GtkWidget* banner = gtk_overlay_new();
+  launcher->banner = banner;
+  gtk_widget_add_css_class(banner, "home-banner");
+  gtk_widget_set_overflow(banner, GTK_OVERFLOW_HIDDEN);
+  gtk_overlay_set_child(GTK_OVERLAY(banner), gtk_box_new(GTK_ORIENTATION_VERTICAL, 0));
 
-  GtkWidget* hero = gtk_box_new(GTK_ORIENTATION_VERTICAL, 14);
-  gtk_widget_add_css_class(hero, "launcher-hero");
-  GtkWidget* status = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
+  launcher->scene = gtk_drawing_area_new();
+  gtk_drawing_area_set_draw_func(GTK_DRAWING_AREA(launcher->scene), DrawScene, nullptr,
+                                 nullptr);
+  launcher->picture = gtk_picture_new();
+  gtk_picture_set_content_fit(GTK_PICTURE(launcher->picture), GTK_CONTENT_FIT_COVER);
+  gtk_picture_set_can_shrink(GTK_PICTURE(launcher->picture), TRUE);
+  GtkWidget* scrim = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+  gtk_widget_add_css_class(scrim, "home-banner-scrim");
+  for (GtkWidget* layer : {launcher->scene, launcher->picture, scrim}) {
+    gtk_widget_set_can_target(layer, FALSE);
+    gtk_overlay_add_overlay(GTK_OVERLAY(banner), layer);
+  }
+  g_object_set_data(G_OBJECT(banner), "scene", launcher->scene);
+  g_object_set_data(G_OBJECT(banner), "picture", launcher->picture);
+  g_object_set_data(G_OBJECT(launcher->picture), "banner", banner);
+
+  GtkWidget* content = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+  gtk_widget_set_margin_start(content, kPageMargin);
+  gtk_widget_set_margin_end(content, kPageMargin);
+  gtk_widget_set_margin_bottom(content, 16);
+  GtkWidget* top = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 14);
+  gtk_widget_add_css_class(top, "home-top");
+  if (GtkWidget* logo = launcher->host.logo ? launcher->host.logo(52) : nullptr) {
+    gtk_widget_set_valign(logo, GTK_ALIGN_CENTER);
+    gtk_box_append(GTK_BOX(top), logo);
+  }
+  GtkWidget* words = gtk_box_new(GTK_ORIENTATION_VERTICAL, 2);
+  gtk_widget_set_hexpand(words, TRUE);
+  gtk_widget_set_valign(words, GTK_ALIGN_CENTER);
+  gtk_box_append(GTK_BOX(words), Label("Nightcap", "home-wordmark"));
+  GtkWidget* tagline = Label("Roblox, running natively on Linux", "home-tagline");
+  gtk_label_set_ellipsize(GTK_LABEL(tagline), PANGO_ELLIPSIZE_END);
+  gtk_box_append(GTK_BOX(words), tagline);
+  gtk_box_append(GTK_BOX(top), words);
+  GtkWidget* status = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+  gtk_widget_add_css_class(status, "home-status");
+  gtk_widget_set_valign(status, GTK_ALIGN_CENTER);
   launcher->status_dot = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
   gtk_widget_add_css_class(launcher->status_dot, "status-dot");
   gtk_widget_set_valign(launcher->status_dot, GTK_ALIGN_CENTER);
-  launcher->status_title = Label("", "title-3");
-  launcher->status_detail = Label("");
-  gtk_widget_add_css_class(launcher->status_detail, "dim-label");
-  // Both give way in a narrow window instead of setting its minimum width.
-  gtk_label_set_wrap(GTK_LABEL(launcher->status_title), TRUE);
-  gtk_label_set_ellipsize(GTK_LABEL(launcher->status_detail), PANGO_ELLIPSIZE_END);
-  gtk_widget_set_valign(launcher->status_detail, GTK_ALIGN_BASELINE_CENTER);
-  gtk_widget_set_valign(launcher->status_title, GTK_ALIGN_BASELINE_CENTER);
+  launcher->status_title = Label("");
+  gtk_label_set_ellipsize(GTK_LABEL(launcher->status_title), PANGO_ELLIPSIZE_END);
   gtk_box_append(GTK_BOX(status), launcher->status_dot);
   gtk_box_append(GTK_BOX(status), launcher->status_title);
-  gtk_box_append(GTK_BOX(status), launcher->status_detail);
-  gtk_box_append(GTK_BOX(hero), status);
+  gtk_box_append(GTK_BOX(top), status);
+  gtk_box_append(GTK_BOX(content), top);
 
   GtkWidget* quick_header = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
   GtkWidget* quick_title = Label("QUICK SETTINGS", "caption-heading");
@@ -806,18 +1042,39 @@ GtkWidget* BuildHome(Launcher* launcher) {
   gtk_widget_add_controller(launcher->edit, focus);
   gtk_box_append(GTK_BOX(quick_header), quick_title);
   gtk_box_append(GTK_BOX(quick_header), launcher->edit);
-  gtk_box_append(GTK_BOX(hero), quick_header);
+  // Takes the banner's spare height, so the strip sits on its bottom edge.
+  gtk_widget_set_vexpand(quick_header, TRUE);
+  gtk_widget_set_valign(quick_header, GTK_ALIGN_END);
+  gtk_widget_set_margin_top(quick_header, 36);
+  gtk_widget_set_margin_bottom(quick_header, 6);
+  gtk_box_append(GTK_BOX(content), quick_header);
 
-  launcher->quick = TileRow(12);
-  gtk_box_append(GTK_BOX(hero), launcher->quick);
+  // Cells 1 px apart over the strip's lighter fill, which shows as dividers.
+  launcher->quick = TileRow(1);
+  gtk_widget_add_css_class(launcher->quick, "quick-strip");
+  gtk_widget_set_overflow(launcher->quick, GTK_OVERFLOW_HIDDEN);
+  gtk_box_append(GTK_BOX(content), launcher->quick);
   GtkEventController* motion = gtk_event_controller_motion_new();
   g_signal_connect(motion, "enter", G_CALLBACK(OnHeroEnter), launcher);
   g_signal_connect(motion, "leave", G_CALLBACK(OnHeroLeave), launcher);
-  gtk_widget_add_controller(hero, motion);
-  gtk_box_append(GTK_BOX(content), hero);
+  gtk_widget_add_controller(banner, motion);
+
+  GtkWidget* clamp = adw_clamp_new();
+  adw_clamp_set_maximum_size(ADW_CLAMP(clamp), kPageMaxWidth);
+  adw_clamp_set_tightening_threshold(ADW_CLAMP(clamp), kPageMaxWidth);
+  adw_clamp_set_child(ADW_CLAMP(clamp), content);
+  gtk_overlay_add_overlay(GTK_OVERLAY(banner), clamp);
+  gtk_overlay_set_measure_overlay(GTK_OVERLAY(banner), clamp, TRUE);
+  return banner;
+}
+
+GtkWidget* BuildHome(Launcher* launcher) {
+  GtkWidget* page = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+  gtk_box_append(GTK_BOX(page), BuildBanner(launcher));
+  GtkWidget* content = gtk_box_new(GTK_ORIENTATION_VERTICAL, 24);
 
   GtkWidget* shelf_header = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
-  GtkWidget* shelf_title = Label("Jump back in", "title-4");
+  GtkWidget* shelf_title = Label("Jump back in", "heading");
   gtk_widget_set_hexpand(shelf_title, TRUE);
   GtkWidget* all = gtk_button_new_with_label("All servers");
   gtk_widget_add_css_class(all, "flat");
@@ -827,14 +1084,21 @@ GtkWidget* BuildHome(Launcher* launcher) {
   GtkWidget* shelf_section = gtk_box_new(GTK_ORIENTATION_VERTICAL, 10);
   gtk_box_append(GTK_BOX(shelf_section), shelf_header);
   launcher->shelf = TileRow(14);
+  gtk_flow_box_set_min_children_per_line(GTK_FLOW_BOX(launcher->shelf), kShelfSize);
+  gtk_flow_box_set_max_children_per_line(GTK_FLOW_BOX(launcher->shelf), kShelfSize);
   gtk_box_append(GTK_BOX(shelf_section), launcher->shelf);
   launcher->shelf_empty = ShelfEmpty();
   gtk_box_append(GTK_BOX(shelf_section), launcher->shelf_empty);
   gtk_box_append(GTK_BOX(content), shelf_section);
+  // The banner already spaces the shelf from what is above it.
+  GtkWidget* clamp = Clamped(content);
+  gtk_widget_set_margin_top(content, 8);
+  gtk_box_append(GTK_BOX(page), clamp);
 
-  GtkWidget* page = Scrolled(content);
-  g_signal_connect(page, "map", G_CALLBACK(OnHomeMapped), launcher);
-  return page;
+  GtkWidget* scrolled = Scrolled(page);
+  gtk_widget_add_css_class(scrolled, "home-page");
+  g_signal_connect(scrolled, "map", G_CALLBACK(OnHomeMapped), launcher);
+  return scrolled;
 }
 
 void FillServers(Launcher* launcher);
@@ -1071,7 +1335,7 @@ GtkWidget* BuildServers(Launcher* launcher) {
   launcher->servers = gtk_box_new(GTK_ORIENTATION_VERTICAL, 22);
   gtk_box_append(GTK_BOX(content), launcher->servers);
 
-  GtkWidget* page = Scrolled(content);
+  GtkWidget* page = Scrolled(Clamped(content));
   g_signal_connect(page, "map", G_CALLBACK(OnServersMapped), launcher);
   return page;
 }
@@ -1098,9 +1362,13 @@ GtkWidget* BuildBar(Launcher* launcher) {
   GtkWidget* text = gtk_box_new(GTK_ORIENTATION_VERTICAL, 2);
   gtk_widget_set_valign(text, GTK_ALIGN_CENTER);
   gtk_widget_set_hexpand(text, TRUE);
-  gtk_box_append(GTK_BOX(text), Label("Skip launcher", "heading"));
+  // Both shorten, so the bar never sets the window's minimum width.
+  GtkWidget* title = Label("Skip launcher", "heading");
+  gtk_label_set_ellipsize(GTK_LABEL(title), PANGO_ELLIPSIZE_END);
+  gtk_box_append(GTK_BOX(text), title);
   GtkWidget* detail = Label("Open Roblox directly next time", "caption");
   gtk_widget_add_css_class(detail, "dim-label");
+  gtk_label_set_ellipsize(GTK_LABEL(detail), PANGO_ELLIPSIZE_END);
   gtk_box_append(GTK_BOX(text), detail);
   GtkWidget* play = gtk_button_new();
   GtkWidget* play_content = adw_button_content_new();
@@ -1123,6 +1391,7 @@ gboolean OnRefreshIdle(gpointer user_data) {
   auto* launcher = static_cast<Launcher*>(user_data);
   launcher->refresh_source = 0;
   launcher->filling = true;
+  FillBackground(launcher);
   FillQuick(launcher);
   FillSkip(launcher);
   launcher->filling = false;
@@ -1138,7 +1407,8 @@ LauncherPages BuildLauncherPages(LauncherHost host) {
   pages.home = BuildHome(launcher);
   pages.servers = BuildServers(launcher);
   pages.bar = BuildBar(launcher);
-  pages.tile_rows = {launcher->quick, launcher->shelf};
+  // The shelf keeps its three a line: two would leave one card alone.
+  pages.tile_rows = {launcher->quick};
   launcher->filling = true;
   FillSkip(launcher);
   launcher->filling = false;

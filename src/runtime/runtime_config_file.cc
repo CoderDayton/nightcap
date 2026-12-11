@@ -173,6 +173,8 @@ bool ValidateAndMap(const ValueMap& yaml, ValueMap* environment,
       "launcher.server_history",
       "launcher.open_game_directly",
       "launcher.quick_settings",
+      "launcher.home_background",
+      "launcher.home_background_image",
       "appearance.theme",
       "graphics.backend",
       "graphics.frame_rate_limit",
@@ -599,6 +601,24 @@ bool ValidateAndMap(const ValueMap& yaml, ValueMap* environment,
       return false;
     }
     (*environment)["NIGHTCAP_QUICK_SETTINGS"] = *quick;
+  }
+  // Only the settings window reads these two.
+  if (const auto background = value("launcher.home_background");
+      background.has_value()) {
+    if (*background != "nightcap" && *background != "off" &&
+        *background != "custom") {
+      *error = "launcher.home_background must be nightcap, off, or custom";
+      return false;
+    }
+    (*environment)["NIGHTCAP_HOME_BACKGROUND"] = *background;
+  }
+  if (const auto image = value("launcher.home_background_image");
+      image.has_value()) {
+    if (image->empty() || !std::filesystem::path(*image).is_absolute()) {
+      *error = "launcher.home_background_image must be an absolute file path";
+      return false;
+    }
+    (*environment)["NIGHTCAP_HOME_BACKGROUND_IMAGE"] = *image;
   }
   if (const auto desktop_playability =
           value("compatibility.desktop_playability");

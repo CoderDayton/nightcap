@@ -442,6 +442,30 @@ TEST(RuntimeConfigFileTest, LauncherShowsByDefaultAndTakesQuickSettings) {
             std::string::npos);
 }
 
+TEST(RuntimeConfigFileTest, LoadsTheHomeBackground) {
+  TemporaryDirectory directory;
+  const RuntimeConfigLoadResult loaded = LoadRuntimeConfig(
+      MapEnvironment(),
+      directory.Write("version: 1\nlauncher:\n  home_background: custom\n"
+                      "  home_background_image: /home/a/dusk.jpg\n"));
+  ASSERT_TRUE(loaded) << loaded.error;
+
+  TemporaryDirectory bad_choice;
+  EXPECT_NE(Why(LoadRuntimeConfig(MapEnvironment(),
+                                  bad_choice.Write("version: 1\nlauncher:\n"
+                                                   "  home_background: "
+                                                   "neon\n")))
+                .find("launcher.home_background must be"),
+            std::string::npos);
+  TemporaryDirectory relative;
+  EXPECT_NE(Why(LoadRuntimeConfig(MapEnvironment(),
+                                  relative.Write("version: 1\nlauncher:\n"
+                                                 "  home_background_image: "
+                                                 "dusk.jpg\n")))
+                .find("launcher.home_background_image"),
+            std::string::npos);
+}
+
 TEST(RuntimeConfigFileTest, SystemCursorDefaultsOffAndLoadsFromYaml) {
   TemporaryDirectory defaulted_directory;
   const RuntimeConfigLoadResult defaulted = LoadRuntimeConfig(
