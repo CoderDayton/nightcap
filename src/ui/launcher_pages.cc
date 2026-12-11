@@ -672,13 +672,14 @@ void SetRgb(cairo_t* cr, unsigned rgb) {
                        (rgb & 0xff) / 255.0);
 }
 
+// `band` is the hills' height in pixels, so a taller banner adds sky, not hill.
 template <std::size_t N>
 void FillHills(cairo_t* cr, int width, int height, double band,
                const ScenePoint (&line)[N], unsigned rgb) {
-  const double top = height * (1 - band);
+  const double top = height - band;
   cairo_move_to(cr, 0, height);
   for (const ScenePoint& point : line) {
-    cairo_line_to(cr, point.x * width, top + point.y * height * band);
+    cairo_line_to(cr, point.x * width, top + point.y * band);
   }
   cairo_line_to(cr, width, height);
   cairo_close_path(cr);
@@ -722,8 +723,8 @@ void DrawScene(GtkDrawingArea*, cairo_t* cr, int width, int height, gpointer) {
   cairo_pop_group_to_source(cr);
   cairo_paint_with_alpha(cr, 0.5);
 
-  FillHills(cr, width, height, 0.46, kFarHills, 0x282236);
-  FillHills(cr, width, height, 0.30, kNearHills, 0x18151f);
+  FillHills(cr, width, height, 134, kFarHills, 0x282236);
+  FillHills(cr, width, height, 88, kNearHills, 0x18151f);
 
   static bool logged = false;
   if (!logged) {
@@ -995,6 +996,9 @@ GtkWidget* BuildBanner(Launcher* launcher) {
   gtk_widget_set_margin_bottom(content, 16);
   GtkWidget* top = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 14);
   gtk_widget_add_css_class(top, "home-top");
+  // A taller banner opens sky above the words; they stay by the strip.
+  gtk_widget_set_vexpand(top, TRUE);
+  gtk_widget_set_valign(top, GTK_ALIGN_END);
   if (GtkWidget* logo = launcher->host.logo ? launcher->host.logo(52) : nullptr) {
     gtk_widget_set_valign(logo, GTK_ALIGN_CENTER);
     gtk_box_append(GTK_BOX(top), logo);
@@ -1042,9 +1046,6 @@ GtkWidget* BuildBanner(Launcher* launcher) {
   gtk_widget_add_controller(launcher->edit, focus);
   gtk_box_append(GTK_BOX(quick_header), quick_title);
   gtk_box_append(GTK_BOX(quick_header), launcher->edit);
-  // Takes the banner's spare height, so the strip sits on its bottom edge.
-  gtk_widget_set_vexpand(quick_header, TRUE);
-  gtk_widget_set_valign(quick_header, GTK_ALIGN_END);
   gtk_widget_set_margin_top(quick_header, 36);
   gtk_widget_set_margin_bottom(quick_header, 6);
   gtk_box_append(GTK_BOX(content), quick_header);
@@ -1070,7 +1071,11 @@ GtkWidget* BuildBanner(Launcher* launcher) {
 
 GtkWidget* BuildHome(Launcher* launcher) {
   GtkWidget* page = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
-  gtk_box_append(GTK_BOX(page), BuildBanner(launcher));
+  // In a tall window the banner and the space under the shelf share the
+  // extra height equally.
+  GtkWidget* banner = BuildBanner(launcher);
+  gtk_widget_set_vexpand(banner, TRUE);
+  gtk_box_append(GTK_BOX(page), banner);
   GtkWidget* content = gtk_box_new(GTK_ORIENTATION_VERTICAL, 24);
 
   GtkWidget* shelf_header = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
@@ -1094,6 +1099,9 @@ GtkWidget* BuildHome(Launcher* launcher) {
   GtkWidget* clamp = Clamped(content);
   gtk_widget_set_margin_top(content, 8);
   gtk_box_append(GTK_BOX(page), clamp);
+  GtkWidget* below = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+  gtk_widget_set_vexpand(below, TRUE);
+  gtk_box_append(GTK_BOX(page), below);
 
   GtkWidget* scrolled = Scrolled(page);
   gtk_widget_add_css_class(scrolled, "home-page");
