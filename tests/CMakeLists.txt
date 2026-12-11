@@ -171,6 +171,13 @@ target_link_libraries(https_json_test PRIVATE
 )
 mocktail_apply_compile_options(https_json_test)
 
+add_executable(roblox_share_link_test roblox_share_link_test.cc)
+target_link_libraries(roblox_share_link_test PRIVATE
+  Mocktail::Runtime
+  GTest::gtest_main
+)
+mocktail_apply_compile_options(roblox_share_link_test)
+
 add_executable(bionic_datagram_observer_test bionic_datagram_observer_test.cc)
 target_link_libraries(bionic_datagram_observer_test PRIVATE
   Mocktail::Compat
@@ -1803,6 +1810,7 @@ gtest_discover_tests(roblox_fullscreen_menu_request_gate_test)
 gtest_discover_tests(roblox_fullscreen_runtime_bridge_test)
 gtest_discover_tests(server_info_test)
 gtest_discover_tests(https_json_test)
+gtest_discover_tests(roblox_share_link_test)
 gtest_discover_tests(bionic_datagram_observer_test)
 gtest_discover_tests(android_log_observer_test)
 gtest_discover_tests(roblox_output_device_bridge_test)

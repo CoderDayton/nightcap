@@ -714,6 +714,12 @@ int main(int argc, char* argv[]) {
     std::cerr << command_line.error << "\n\n"
               << mocktail::runtime::CommandLineUsage(
                      command_line.options.program_name);
+    // A browser or chat app starts Nightcap with no terminal to show this.
+    if (command_line.launch_link_rejected) {
+      (void)mocktail::runtime::ShowFailureDialog(
+          mocktail::runtime::ProcessEnvironment(),
+          "Nightcap could not open that Roblox link.\n\n" + command_line.error);
+    }
     return EXIT_FAILURE;
   }
   if (command_line.options.mode == mocktail::runtime::CommandMode::kHelp) {

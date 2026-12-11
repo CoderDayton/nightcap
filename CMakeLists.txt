@@ -286,6 +286,7 @@ add_library(mocktail_runtime STATIC
   src/runtime/https_json.cc
   src/runtime/place_cache.cc
   src/runtime/place_metadata.cc
+  src/runtime/roblox_share_link.cc
   src/runtime/roblox_universe.cc
   src/runtime/linuxulator_alsa.cc
   src/runtime/linuxulator_home.cc
