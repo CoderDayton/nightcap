@@ -55,6 +55,7 @@ struct Launcher {
   GtkWidget* picture = nullptr;
   // The picture shown or loading, so a refresh does not decode it again.
   std::string picture_path;
+  GtkWidget* version_slot = nullptr;
   GtkWidget* quick = nullptr;
   GtkWidget* edit = nullptr;
   GtkWidget* shelf = nullptr;
@@ -1006,7 +1007,12 @@ GtkWidget* BuildBanner(Launcher* launcher) {
   GtkWidget* words = gtk_box_new(GTK_ORIENTATION_VERTICAL, 2);
   gtk_widget_set_hexpand(words, TRUE);
   gtk_widget_set_valign(words, GTK_ALIGN_CENTER);
-  gtk_box_append(GTK_BOX(words), Label("Nightcap", "home-wordmark"));
+  GtkWidget* name = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 12);
+  gtk_box_append(GTK_BOX(name), Label("Nightcap", "home-wordmark"));
+  launcher->version_slot = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+  gtk_widget_set_valign(launcher->version_slot, GTK_ALIGN_CENTER);
+  gtk_box_append(GTK_BOX(name), launcher->version_slot);
+  gtk_box_append(GTK_BOX(words), name);
   GtkWidget* tagline = Label("Roblox, running natively on Linux", "home-tagline");
   gtk_label_set_ellipsize(GTK_LABEL(tagline), PANGO_ELLIPSIZE_END);
   gtk_box_append(GTK_BOX(words), tagline);
@@ -1415,6 +1421,7 @@ LauncherPages BuildLauncherPages(LauncherHost host) {
   pages.home = BuildHome(launcher);
   pages.servers = BuildServers(launcher);
   pages.bar = BuildBar(launcher);
+  pages.version_slot = launcher->version_slot;
   // The shelf keeps its three a line: two would leave one card alone.
   pages.tile_rows = {launcher->quick};
   launcher->filling = true;

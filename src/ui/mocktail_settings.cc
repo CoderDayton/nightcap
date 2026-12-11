@@ -2606,21 +2606,20 @@ std::string NightcapSubtitle(const mocktail::runtime::NightcapUpdaterStatus& sta
 
 void StartNightcapJob(SettingsWindow* window, NightcapJob::Action action);
 
-// The sidebar's foot: this version, or the release waiting for the user.
+// Beside Home's wordmark: this version, or the release waiting for the user.
 void ShowVersionPill(SettingsWindow* window,
                      const mocktail::runtime::NightcapUpdaterStatus& status) {
   if (window->version_pill == nullptr) return;
   const bool waiting = status.error.empty() && status.newer &&
                        status.installed_pending.empty();
-  // Beside the name there is room for a word or a version, no more.
   std::string text = mocktail::runtime::CurrentSessionBuildInformation().version;
   std::string tooltip = "About Nightcap and its updates";
   if (!status.installed_pending.empty()) {
-    text = "Restart";
+    text = "Restart to use " + status.installed_pending;
     tooltip = "Nightcap " + status.installed_pending +
               " is installed. Restart Nightcap to use it.";
   } else if (waiting) {
-    text = "Update";
+    text = "Update to " + status.latest;
     tooltip = "Nightcap " + status.latest + " is out";
   }
   gtk_label_set_text(window->version_pill_label, text.c_str());
@@ -3254,10 +3253,6 @@ GtkWidget* BuildSidebar(SettingsWindow* window) {
     adw_header_bar_set_decoration_layout(ADW_HEADER_BAR(header), layout.c_str());
   }
   GtkWidget* title = BuildSidebarTitle();
-  GtkWidget* pill = BuildVersionPill(window);
-  gtk_widget_set_valign(pill, GTK_ALIGN_CENTER);
-  gtk_widget_set_margin_start(pill, 6);
-  gtk_box_append(GTK_BOX(title), pill);
   gtk_widget_set_margin_start(title, 4);
   adw_header_bar_pack_start(ADW_HEADER_BAR(header), title);
   GtkWidget* toolbar = adw_toolbar_view_new();
@@ -3572,6 +3567,9 @@ void AddLauncherPages(SettingsWindow* window, GtkWidget* stack) {
   gtk_stack_add_named(GTK_STACK(stack), pages.home, "home");
   gtk_stack_add_named(GTK_STACK(stack), pages.servers, "servers");
   window->launch_bar = pages.bar;
+  if (pages.version_slot != nullptr) {
+    gtk_box_append(GTK_BOX(pages.version_slot), BuildVersionPill(window));
+  }
   window->tile_rows = pages.tile_rows;
   window->launcher_refresh = std::move(pages.refresh);
   window->launcher_game_running = std::move(pages.set_game_running);

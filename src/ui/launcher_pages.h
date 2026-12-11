@@ -41,6 +41,8 @@ struct LauncherPages {
   GtkWidget* home = nullptr;
   GtkWidget* servers = nullptr;
   GtkWidget* bar = nullptr;
+  // Beside Home's wordmark, for the window's version and update button.
+  GtkWidget* version_slot = nullptr;
   // Flow boxes a narrow-window breakpoint sets to two tiles a line.
   std::vector<GtkWidget*> tile_rows;
   std::function<void()> refresh;
