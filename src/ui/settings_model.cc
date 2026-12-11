@@ -1245,6 +1245,14 @@ const std::vector<SettingsPage>& SettingsPages() {
                  nightcap::session::kServerHistoryMax,
                  1,
                  "Off"},
+                {"roblox_links",
+                 "Open Roblox links",
+                 "Play buttons and server links on the Roblox website open "
+                 "Nightcap. Off gives them back to the desktop's default.",
+                 SettingKind::kLinkHandler,
+                 {},
+                 "",
+                 {}},
             }},
            {"Files",
             {
@@ -1641,6 +1649,7 @@ bool SettingsDocument::IsChanged(const Setting& setting) const {
     case SettingKind::kFont:
     case SettingKind::kCursor:
     case SettingKind::kSound:
+    case SettingKind::kLinkHandler:
       return false;
   }
   return false;

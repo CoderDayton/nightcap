@@ -83,6 +83,14 @@ target_link_libraries(launcher_model_test PRIVATE
 )
 gtest_discover_tests(launcher_model_test)
 
+add_executable(link_handler_test link_handler_test.cc)
+target_link_libraries(link_handler_test PRIVATE
+  Mocktail::SettingsModel
+  PkgConfig::GIO
+  GTest::gtest
+)
+gtest_discover_tests(link_handler_test)
+
 add_executable(plugins_page_model_test plugins_page_model_test.cc)
 target_link_libraries(plugins_page_model_test PRIVATE
   Mocktail::SettingsModel

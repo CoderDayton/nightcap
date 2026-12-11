@@ -1,6 +1,7 @@
 #include "ui/settings_model.h"
 
 #include "ui/launcher_model.h"
+#include "ui/link_handler.h"
 
 #include <gtest/gtest.h>
 #include <stdlib.h>
@@ -1427,9 +1428,24 @@ std::optional<std::string> ChangedSample(const Setting& setting) {
     case SettingKind::kFont:
     case SettingKind::kCursor:
     case SettingKind::kSound:
+    case SettingKind::kLinkHandler:
       return std::nullopt;
   }
   return std::nullopt;
+}
+
+TEST_F(SettingsModelTest, TheLauncherGroupSetsWhoOpensRobloxLinks) {
+  const Setting& links = Find(nightcap::ui::kRobloxLinksKey);
+  EXPECT_EQ(links.kind, SettingKind::kLinkHandler);
+  std::string_view group_title;
+  for (const SettingsPage& page : SettingsPages()) {
+    for (const SettingsGroup& group : page.groups) {
+      for (const Setting& setting : group.settings) {
+        if (&setting == &links) group_title = group.title;
+      }
+    }
+  }
+  EXPECT_EQ(group_title, "Launcher");
 }
 
 TEST_F(SettingsModelTest, ANewFileHasNoChangedRows) {

@@ -494,6 +494,7 @@ add_library(mocktail_settings_model STATIC
   src/ui/cursor_slots.cc
   src/ui/fflag_presets.cc
   src/ui/launcher_model.cc
+  src/ui/link_handler.cc
   src/ui/plugins_page_model.cc
   "${CMAKE_BINARY_DIR}/generated/plugin_starter.cc"
   src/ui/settings_model.cc
@@ -508,6 +509,7 @@ target_link_libraries(mocktail_settings_model PUBLIC
   Mocktail::Update
   Nightcap::PluginCore
   mocktail_services
+  PRIVATE PkgConfig::GIO
 )
 mocktail_apply_compile_options(mocktail_settings_model)
 

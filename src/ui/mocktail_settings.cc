@@ -44,6 +44,7 @@
 #include "plugins_page.h"
 #include "icon_names.h"
 #include "ui/cursor_slots.h"
+#include "ui/link_handler.h"
 #include "ui/settings_model.h"
 #include "ui/sky_pack.h"
 #include "ui/sound_slots.h"
@@ -324,6 +325,7 @@ struct SettingsWindow {
   // The options `mocktail` was started with, passed on to Play and joins.
   std::vector<std::string> game_options;
   std::filesystem::path servers_file;
+  std::filesystem::path links_marker;
   std::filesystem::path place_cache;
   std::vector<GtkWidget*> tile_rows;
   GtkWidget* launch_bar = nullptr;
@@ -884,6 +886,10 @@ void RefreshRow(Row* row, bool keep_edit) {
     case SettingKind::kSound:
       if (!row->sound_shown) RefreshSoundRow(row);
       break;
+    case SettingKind::kLinkHandler:
+      adw_switch_row_set_active(ADW_SWITCH_ROW(row->widget),
+                                nightcap::ui::OpensRobloxLinks());
+      break;
     case SettingKind::kEditor:
     case SettingKind::kFolder:
     case SettingKind::kCache:
@@ -1405,6 +1411,56 @@ void OnToggleChanged(GObject* object, GParamSpec*, gpointer user_data) {
     return;
   }
   Apply(row, active ? "true" : "false");
+}
+
+// Shows what the desktop did, which may not be what was asked: off leaves
+// Nightcap on when no other app takes Roblox links. Setting the switch here
+// notifies again after `refreshing` is cleared, and that second call must not
+// reset the user's links, so a switch that already matches does nothing.
+void OnLinkHandlerChanged(GObject* object, GParamSpec*, gpointer user_data) {
+  Row* row = static_cast<Row*>(user_data);
+  const bool wanted = adw_switch_row_get_active(ADW_SWITCH_ROW(object));
+  if (row->window->refreshing || wanted == nightcap::ui::OpensRobloxLinks()) {
+    return;
+  }
+  const mocktail::Status status = nightcap::ui::SetOpensRobloxLinks(wanted);
+  const bool opens = nightcap::ui::OpensRobloxLinks();
+  if (!status.ok()) {
+    ShowError(row->window, status.message());
+  } else if (opens != wanted) {
+    ShowError(row->window, wanted
+                               ? "Your desktop kept another app for Roblox links."
+                               : "No other app opens Roblox links.");
+  }
+  row->window->refreshing = true;
+  adw_switch_row_set_active(ADW_SWITCH_ROW(object), opens);
+  row->window->refreshing = false;
+}
+
+void OnLinksQuestionResponse(AdwAlertDialog*, const char* response,
+                             gpointer user_data) {
+  SettingsWindow* window = static_cast<SettingsWindow*>(user_data);
+  nightcap::ui::RememberLinksAsked(window->links_marker);
+  if (std::string_view(response) != "use") return;
+  const mocktail::Status status = nightcap::ui::SetOpensRobloxLinks(true);
+  if (!status.ok()) ShowError(window, status.message());
+  RefreshRows(window);
+}
+
+void AskAboutLinks(SettingsWindow* window) {
+  AdwDialog* question = adw_alert_dialog_new(
+      "Open Roblox links in Nightcap?",
+      "Play buttons and server links on the Roblox website will open "
+      "Nightcap. You can change this later in Settings > Advanced.");
+  adw_alert_dialog_add_responses(ADW_ALERT_DIALOG(question), "later",
+                                 "Not Now", "use", "Use Nightcap", nullptr);
+  adw_alert_dialog_set_response_appearance(ADW_ALERT_DIALOG(question), "use",
+                                           ADW_RESPONSE_SUGGESTED);
+  adw_alert_dialog_set_default_response(ADW_ALERT_DIALOG(question), "use");
+  adw_alert_dialog_set_close_response(ADW_ALERT_DIALOG(question), "later");
+  g_signal_connect(question, "response", G_CALLBACK(OnLinksQuestionResponse),
+                   window);
+  adw_dialog_present(question, window->widget);
 }
 
 void OnExpanderToggled(GObject* object, GParamSpec*, gpointer user_data) {
@@ -2662,6 +2718,12 @@ void AddRow(SettingsWindow* window, GtkWidget* container,
       g_signal_connect(row.widget, "notify::active",
                        G_CALLBACK(OnToggleChanged), &row);
       break;
+    case SettingKind::kLinkHandler:
+      row.widget = adw_switch_row_new();
+      g_signal_connect(row.widget, "notify::active",
+                       G_CALLBACK(OnLinkHandlerChanged), &row);
+      gtk_widget_set_visible(row.widget, nightcap::ui::CanChangeLinkHandler());
+      break;
     case SettingKind::kChoice:
       row.widget = adw_combo_row_new();
       g_signal_connect(row.widget, "notify::selected",
@@ -2949,7 +3011,8 @@ void AddRow(SettingsWindow* window, GtkWidget* container,
       setting.kind != SettingKind::kSky &&
       setting.kind != SettingKind::kFont &&
       setting.kind != SettingKind::kCursor &&
-      setting.kind != SettingKind::kSound) {
+      setting.kind != SettingKind::kSound &&
+      setting.kind != SettingKind::kLinkHandler) {
     row.reset = NewResetButton(&row);
     adw_action_row_add_suffix(ADW_ACTION_ROW(row.widget), row.reset);
     // Before the row's own control, so the control stays at the edge.
@@ -3752,7 +3815,8 @@ void OnActivate(GtkApplication* application, gpointer user_data) {
 
   GtkWidget* content = nullptr;
   std::string error;
-  if (window->document.Load(&error)) {
+  const bool loaded = window->document.Load(&error);
+  if (loaded) {
     FindAudioDevices(window);
     content = BuildSplitView(window, ADW_APPLICATION_WINDOW(window_widget));
     RefreshRows(window);
@@ -3768,6 +3832,9 @@ void OnActivate(GtkApplication* application, gpointer user_data) {
   adw_application_window_set_content(ADW_APPLICATION_WINDOW(window_widget),
                                      content);
   gtk_window_present(GTK_WINDOW(window_widget));
+  if (loaded && nightcap::ui::ShouldAskAboutLinks(window->links_marker)) {
+    AskAboutLinks(window);
+  }
 }
 
 }  // namespace
@@ -3801,6 +3868,7 @@ int main(int argc, char* argv[]) {
       absolute_path(mocktail::runtime::kRestartProgramVariable);
   window.servers_file =
       nightcap::session::ServerHistoryFile(paths.state_root());
+  window.links_marker = nightcap::ui::LinksAskedMarker(paths.state_root());
   window.place_cache = nightcap::places::PlaceCacheDir(paths.cache_root());
   window.play_program = absolute_path(nightcap::launcher::kPlayProgramVariable);
   // `mocktail` passes these; GApplication must not see them.

@@ -45,6 +45,8 @@ enum class SettingKind {
   kFont,
   kCursor,
   kSound,
+  // On when the desktop's default apps send Roblox links to Nightcap.
+  kLinkHandler,
 };
 
 struct SettingChoice {
