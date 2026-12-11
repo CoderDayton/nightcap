@@ -42,6 +42,9 @@ std::vector<SettingsPage> MarkLive(std::vector<SettingsPage> pages) {
             key == "audio.output_device") {
           setting.live = true;
         }
+        setting.applies_here = key == "launcher.home_background" ||
+                               key == "launcher.home_background_image" ||
+                               key == "launcher.window_opacity";
       }
     }
   }

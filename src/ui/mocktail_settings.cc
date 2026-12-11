@@ -1243,7 +1243,10 @@ void AskRestart(SettingsWindow* window) {
 }
 
 // Shows the saved card, and while Nightcap runs, offers to restart it.
-void OnChangeSaved(SettingsWindow* window, bool live) {
+// `here` is a change this window has already applied on screen, which needs
+// no card at all.
+void OnChangeSaved(SettingsWindow* window, bool live, bool here = false) {
+  if (here) return;
   gtk_revealer_set_reveal_child(window->notice, TRUE);
   StopNoticeTimer(window);
   if (window->restarting) {
@@ -1281,7 +1284,7 @@ void ShowSaved(Row* row, std::size_t before, bool saved,
   if (!saved) {
     ShowError(window, error);
   } else if (window->document.saved_changes() != before) {
-    OnChangeSaved(window, row->setting->live);
+    OnChangeSaved(window, row->setting->live, row->setting->applies_here);
   }
   gtk_widget_set_visible(window->undo, window->document.CanUndo());
   // On failure the rows go back to what the file holds. A text that was
@@ -1319,10 +1322,14 @@ void SaveStepped(SettingsWindow* window) {
     return;
   }
   if (window->document.saved_changes() != before) {
-    OnChangeSaved(window, row->setting->live);
+    OnChangeSaved(window, row->setting->live, row->setting->applies_here);
   }
   gtk_widget_set_visible(window->undo, window->document.CanUndo());
   ShowChanged(window);
+  if (row->setting->applies_here) {
+    ApplyWindowOpacity(window);
+    if (window->launcher_refresh) window->launcher_refresh();
+  }
 }
 
 SettingsDocument& EditDocument(SettingsWindow* window) {
@@ -1358,6 +1365,13 @@ void OnSteppedValueChanged(GObject*, GParamSpec*, gpointer user_data) {
   Row* row = static_cast<Row*>(user_data);
   SettingsWindow* window = row->window;
   if (window->refreshing) {
+    return;
+  }
+  // Shown the moment it changes, so each step saves at once.
+  if (row->setting->applies_here) {
+    SaveStepped(window);
+    window->stepped = row;
+    SaveStepped(window);
     return;
   }
   if (window->stepped != row) {

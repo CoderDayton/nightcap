@@ -1212,6 +1212,20 @@ TEST_F(SettingsModelTest, LocationAndPerformanceOverlayAreSeparateGroups) {
   EXPECT_EQ(performance->settings[2].key, "overlay.position");
 }
 
+TEST_F(SettingsModelTest, MarksTheSettingsThisWindowAppliesItself) {
+  std::set<std::string_view> here;
+  for (const SettingsPage& page : SettingsPages()) {
+    for (const SettingsGroup& group : page.groups) {
+      for (const Setting& setting : group.settings) {
+        if (setting.applies_here) here.insert(setting.key);
+      }
+    }
+  }
+  EXPECT_EQ(here, (std::set<std::string_view>{"launcher.home_background",
+                                              "launcher.home_background_image",
+                                              "launcher.window_opacity"}));
+}
+
 TEST_F(SettingsModelTest, MarksTheSettingsThatApplyWithoutARestart) {
   std::set<std::string_view> live;
   for (const SettingsPage& page : SettingsPages()) {
