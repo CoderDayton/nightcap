@@ -72,6 +72,7 @@
 #include "runtime/discord_rpc.h"
 #include "plugins/nightcap/nightcap_plugins.h"
 #include "runtime/failure_dialog.h"
+#include "runtime/server_history_recorder.h"
 #include "runtime/server_info_overlay.h"
 #include "runtime/luau_codegen_switch.h"
 #include "runtime/jnivm_platform_web_callbacks.h"
@@ -4850,6 +4851,14 @@ int mocktail::legacy::Run(const runtime::CommandLineOptions& options,
   if (!runtime_config.headless()) {
     server_info.Start();
   }
+  nightcap::session::ServerHistoryRecorder::Options server_history_options;
+  server_history_options.file =
+      nightcap::session::ServerHistoryFile(CurrentRuntimePaths().state_root());
+  server_history_options.keep =
+      static_cast<std::size_t>(runtime_config.server_history());
+  nightcap::session::ServerHistoryRecorder server_history(
+      std::move(server_history_options));
+  server_history.Start();
   nightcap::plugins::NightcapPlugins plugins(
       process_environment, CurrentRuntimePaths().config_root(),
       CurrentRuntimePaths().config_file(), CurrentRuntimePaths().data_root(),
@@ -4874,7 +4883,7 @@ int mocktail::legacy::Run(const runtime::CommandLineOptions& options,
         }
         return flag;
       },
-      plugins.observer(discord_rpc.observer()));
+      plugins.observer(server_history.observer(discord_rpc.observer())));
   const mocktail::runtime::InputCapabilityConfig& input_capabilities =
       runtime_config.input_capabilities();
   if (!runtime_config.frame_rate().valid()) {

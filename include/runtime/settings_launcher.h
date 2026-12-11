@@ -3,6 +3,7 @@
 
 #include <filesystem>
 #include <string>
+#include <vector>
 
 #include "runtime/environment.h"
 
@@ -19,9 +20,12 @@ namespace runtime {
 // beside this executable and in its install directories.
 std::filesystem::path FindSettingsWindow(const Environment& environment);
 
-// Replaces this process with the settings window. Returns only on failure,
-// with `error` set.
-bool ExecSettingsWindow(const Environment& environment, std::string* error);
+// Replaces this process with the settings window, which opens on Home, or on
+// its first settings page with `settings_page`. Returns only on failure, with
+// `error` worded for the failure dialog a menu start shows.
+bool ExecSettingsWindow(const Environment& environment, bool settings_page,
+                        const std::vector<std::string>& game_arguments,
+                        std::string* error);
 
 }  // namespace runtime
 }  // namespace mocktail

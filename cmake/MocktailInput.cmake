@@ -26,6 +26,7 @@ add_library(mocktail_input_runtime STATIC
   ${MOCKTAIL_INPUT_ROOT}/src/runtime/roblox_window_input_runtime.cc
   ${MOCKTAIL_INPUT_ROOT}/src/runtime/server_info_overlay.cc
   ${MOCKTAIL_INPUT_ROOT}/src/runtime/server_monitor.cc
+  ${MOCKTAIL_INPUT_ROOT}/src/runtime/server_history_recorder.cc
 )
 add_library(Mocktail::InputRuntime ALIAS mocktail_input_runtime)
 target_include_directories(mocktail_input_runtime PUBLIC

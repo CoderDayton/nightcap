@@ -284,6 +284,9 @@ add_library(mocktail_runtime STATIC
   src/runtime/crash_report_policy.cc
   src/runtime/discord_rpc.cc
   src/runtime/https_json.cc
+  src/runtime/place_cache.cc
+  src/runtime/place_metadata.cc
+  src/runtime/roblox_share_link.cc
   src/runtime/roblox_universe.cc
   src/runtime/linuxulator_alsa.cc
   src/runtime/linuxulator_home.cc
@@ -343,6 +346,8 @@ add_library(mocktail_runtime STATIC
   src/runtime/runtime_paths.cc
   src/runtime/running_instance.cc
   src/runtime/server_info.cc
+  src/runtime/server_history.cc
+  src/runtime/launcher.cc
   src/runtime/live_config.cc
   src/runtime/session_log.cc
   src/runtime/single_instance_lock.cc
@@ -488,6 +493,8 @@ configure_file("${CMAKE_BINARY_DIR}/generated/plugin_starter.cc.in"
 add_library(mocktail_settings_model STATIC
   src/ui/cursor_slots.cc
   src/ui/fflag_presets.cc
+  src/ui/launcher_model.cc
+  src/ui/link_handler.cc
   src/ui/plugins_page_model.cc
   "${CMAKE_BINARY_DIR}/generated/plugin_starter.cc"
   src/ui/settings_model.cc
@@ -502,11 +509,13 @@ target_link_libraries(mocktail_settings_model PUBLIC
   Mocktail::Update
   Nightcap::PluginCore
   mocktail_services
+  PRIVATE PkgConfig::GIO
 )
 mocktail_apply_compile_options(mocktail_settings_model)
 
 add_executable(mocktail_settings
   src/ui/fflag_editor.cc
+  src/ui/launcher_pages.cc
   src/ui/mocktail_settings.cc
   src/ui/plugins_page.cc
 )

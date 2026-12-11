@@ -8,6 +8,7 @@
 
 #include "compat/guest_abi.h"
 #include "runtime/roblox_launch_uri.h"
+#include "runtime/roblox_share_link.h"
 
 namespace mocktail {
 namespace runtime {
@@ -57,9 +58,42 @@ bool HasRobloxScheme(std::string_view argument) {
   return scheme == "roblox" || scheme == "roblox-player";
 }
 
+bool ParseLaunchLink(const std::string& argument,
+                     const ShareLinkResolver& resolve_share_link,
+                     RobloxExperienceLaunchRequest* request,
+                     std::string* error) {
+  std::string resolved;
+  std::string_view link = argument;
+  if (const auto code = nightcap::share_links::ServerShareLinkCode(argument)) {
+    const Status resolve_status = resolve_share_link(*code, &resolved);
+    if (!resolve_status.ok()) {
+      *error = "cannot open Roblox share link: " + resolve_status.message();
+      return false;
+    }
+    link = resolved;
+  }
+  const Status status = ParseRobloxLaunchUri(link, request);
+  // The resolved link carries the private server's code.
+  SecureErase(resolved.data(), resolved.size());
+  if (!status.ok()) {
+    *error = "invalid Roblox launch URI: " + status.message();
+    return false;
+  }
+  return true;
+}
+
 }  // namespace
 
 CommandLineParseResult ParseCommandLine(int argc, const char* const argv[]) {
+  return ParseCommandLine(
+      argc, argv, [](std::string_view code, std::string* link) {
+        return nightcap::share_links::ResolveServerShareLink(code, link);
+      });
+}
+
+CommandLineParseResult ParseCommandLine(
+    int argc, const char* const argv[],
+    const ShareLinkResolver& resolve_share_link) {
   CommandLineParseResult result;
   if (argc > 0 && argv != nullptr && argv[0] != nullptr && argv[0][0] != '\0') {
     result.options.program_name = argv[0];
@@ -86,6 +120,8 @@ CommandLineParseResult ParseCommandLine(int argc, const char* const argv[]) {
       }
     } else if (argument == "--settings") {
       result.options.mode = CommandMode::kSettings;
+    } else if (argument == "--play") {
+      result.options.play = true;
     } else if (argument == "--headless") {
       result.options.window_mode = WindowMode::kHeadless;
     } else if (argument == "--windowed") {
@@ -116,11 +152,11 @@ CommandLineParseResult ParseCommandLine(int argc, const char* const argv[]) {
         return result;
       }
       RobloxExperienceLaunchRequest launch_request;
-      const Status launch_status = ParseRobloxLaunchUri(
-          result.options.raw_launch_argument, &launch_request);
-      if (!launch_status.ok()) {
+      if (!ParseLaunchLink(result.options.raw_launch_argument,
+                           resolve_share_link, &launch_request,
+                           &result.error)) {
         result.options.raw_launch_argument.clear();
-        result.error = "invalid Roblox launch URI: " + launch_status.message();
+        result.launch_link_rejected = true;
         return result;
       }
       result.options.launch_request_json = launch_request.canonical_json;
@@ -147,14 +183,14 @@ CommandLineParseResult ParseCommandLine(int argc, const char* const argv[]) {
       result.options.launch_argument_index = index;
     } else if (!argument.empty() && argument.front() != '-' &&
                result.options.launch_request_json.empty()) {
+      if (!HasRobloxScheme(argument)) {
+        result.error = "unknown argument";
+        return result;
+      }
       RobloxExperienceLaunchRequest launch_request;
-      const Status launch_status =
-          ParseRobloxLaunchUri(argument, &launch_request);
-      if (!launch_status.ok()) {
-        result.error = HasRobloxScheme(argument)
-                           ? "invalid Roblox launch URI: " +
-                                 launch_status.message()
-                           : "unknown argument";
+      if (!ParseLaunchLink(argument, resolve_share_link, &launch_request,
+                           &result.error)) {
+        result.launch_link_rejected = true;
         return result;
       }
       result.options.raw_launch_argument = argument;
@@ -256,7 +292,8 @@ std::string CommandLineUsage(const std::string& program_name) {
          "website link\n"
       << "  --profile <file>         Write a Chrome trace of Vulkan adapter "
          "work for ui.perfetto.dev\n"
-      << "  --settings               Open the settings window\n"
+      << "  --settings               Open the launcher on its settings\n"
+      << "  --play                   Start the game without the launcher\n"
       << "  --version                Show the version and exit\n"
       << "  --help, -h               Show this help\n\n"
       << "Auth:\n"

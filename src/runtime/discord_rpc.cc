@@ -27,6 +27,7 @@
 
 #include "runtime/https_json.h"
 #include "runtime/owned_pthread.h"
+#include "runtime/place_metadata.h"
 #include "runtime/roblox_universe.h"
 
 namespace mocktail {
@@ -34,6 +35,10 @@ namespace runtime {
 namespace {
 
 using Json = nlohmann::json;
+using nightcap::places::IsSafeExternalImageUrl;
+using nightcap::places::PlaceMetadata;
+using nightcap::places::ResolvePlaceMetadata;
+using nightcap::places::TruncateUtf8;
 
 constexpr std::size_t kMaximumDiscordFrameBytes = 1024U * 1024U;
 constexpr std::size_t kDiscordWorkerStackBytes = 16U * 1024U * 1024U;
@@ -68,19 +73,6 @@ struct DiscordFrame {
   DiscordOpcode opcode = DiscordOpcode::kClose;
   std::string payload;
 };
-
-std::string TruncateUtf8(std::string value, std::size_t maximum) {
-  if (value.size() <= maximum) {
-    return value;
-  }
-  std::size_t boundary = maximum;
-  while (boundary != 0 &&
-         (static_cast<unsigned char>(value[boundary]) & 0xc0U) == 0x80U) {
-    --boundary;
-  }
-  value.resize(boundary);
-  return value;
-}
 
 std::string DumpJson(const Json& value) {
   return value.dump(-1, ' ', false, Json::error_handler_t::replace);
@@ -410,67 +402,6 @@ bool SetDiscordActivity(int descriptor, const DiscordRpcActivity* activity,
   return WriteFrame(descriptor, DiscordOpcode::kFrame, DumpJson(request));
 }
 
-struct ResolvedPlaceMetadata {
-  std::string name;
-  std::string creator_name;
-  std::string icon_url;
-};
-
-bool IsSafeExternalImageUrl(std::string_view url) {
-  return url.size() <= 512 && url.substr(0, 8) == "https://" &&
-         std::none_of(url.begin(), url.end(), [](unsigned char byte) {
-           return byte < 0x20U || byte == 0x7fU;
-         });
-}
-
-ResolvedPlaceMetadata ResolvePlaceMetadata(int64_t place_id,
-                                           const std::atomic<bool>* cancel) {
-  ResolvedPlaceMetadata metadata;
-  if (place_id <= 0) {
-    return metadata;
-  }
-  const std::optional<int64_t> universe = LookUpUniverseId(place_id, cancel);
-  if (!universe.has_value()) {
-    return metadata;
-  }
-  const int64_t universe_id = *universe;
-  const std::optional<Json> game =
-      GetHttpsJson("https://games.roblox.com/v1/games?universeIds=" +
-                       std::to_string(universe_id),
-                   cancel);
-  if (game.has_value() && game->contains("data") &&
-      (*game)["data"].is_array() && !(*game)["data"].empty()) {
-    const Json& first = (*game)["data"][0];
-    if (first.contains("name") && first["name"].is_string()) {
-      metadata.name =
-          TruncateUtf8(first["name"].get<std::string>(), 128);
-    }
-    if (first.contains("creator") && first["creator"].is_object()) {
-      const Json& creator = first["creator"];
-      if (creator.contains("name") && creator["name"].is_string()) {
-        metadata.creator_name =
-            TruncateUtf8(creator["name"].get<std::string>(), 128);
-      }
-    }
-  }
-
-  const std::optional<Json> thumbnail = GetHttpsJson(
-      "https://thumbnails.roblox.com/v1/games/icons?universeIds=" +
-      std::to_string(universe_id) +
-      "&returnPolicy=PlaceHolder&size=512x512&format=Png&isCircular=false",
-      cancel);
-  if (thumbnail.has_value() && thumbnail->contains("data") &&
-      (*thumbnail)["data"].is_array() && !(*thumbnail)["data"].empty()) {
-    const Json& first = (*thumbnail)["data"][0];
-    if (first.contains("imageUrl") && first["imageUrl"].is_string()) {
-      std::string icon_url = first["imageUrl"].get<std::string>();
-      if (IsSafeExternalImageUrl(icon_url)) {
-        metadata.icon_url = std::move(icon_url);
-      }
-    }
-  }
-  return metadata;
-}
 
 std::chrono::seconds PlaceMetadataRetryDelay(unsigned failures) {
   const unsigned shift = std::min(failures, 5U);
@@ -861,7 +792,7 @@ class DiscordRpcSession::Impl final {
       }
 
       if (resolve_metadata_after_publish) {
-        const ResolvedPlaceMetadata resolved =
+        const PlaceMetadata resolved =
             ResolvePlaceMetadata(desired.request.place_id, &cancel_lookup_);
         if (cancel_lookup_.load(std::memory_order_relaxed)) {
           continue;

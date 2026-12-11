@@ -383,6 +383,103 @@ input:
   }
 }
 
+TEST(RuntimeConfigFileTest, ServerHistoryKeepsTwentyByDefaultAndLoadsFromYaml) {
+  TemporaryDirectory defaulted_directory;
+  const RuntimeConfigLoadResult defaulted = LoadRuntimeConfig(
+      MapEnvironment(), defaulted_directory.Write("version: 1\n"));
+  ASSERT_TRUE(defaulted) << defaulted.error;
+  EXPECT_EQ(defaulted.config.server_history(), 20);
+
+  for (const int servers : {0, 5, 100}) {
+    TemporaryDirectory directory;
+    const RuntimeConfigLoadResult loaded = LoadRuntimeConfig(
+        MapEnvironment(),
+        directory.Write("version: 1\nlauncher:\n  server_history: " +
+                        std::to_string(servers) + "\n"));
+    ASSERT_TRUE(loaded) << loaded.error;
+    EXPECT_EQ(loaded.config.server_history(), servers);
+  }
+
+  for (const char* bad : {"101", "-1", "2.5", "off"}) {
+    TemporaryDirectory directory;
+    const RuntimeConfigLoadResult invalid = LoadRuntimeConfig(
+        MapEnvironment(),
+        directory.Write(std::string("version: 1\nlauncher:\n  server_history: ") +
+                        bad + "\n"));
+    EXPECT_NE(Why(invalid).find("launcher.server_history"), std::string::npos)
+        << bad;
+  }
+}
+
+TEST(RuntimeConfigFileTest, LauncherShowsByDefaultAndTakesQuickSettings) {
+  TemporaryDirectory defaulted_directory;
+  const RuntimeConfigLoadResult defaulted = LoadRuntimeConfig(
+      MapEnvironment(), defaulted_directory.Write("version: 1\n"));
+  ASSERT_TRUE(defaulted) << defaulted.error;
+  EXPECT_FALSE(defaulted.config.open_game_directly());
+
+  TemporaryDirectory directory;
+  const RuntimeConfigLoadResult loaded = LoadRuntimeConfig(
+      MapEnvironment(),
+      directory.Write("version: 1\nlauncher:\n  open_game_directly: true\n"
+                      "  quick_settings: overlay.fps,overlay.ping\n"));
+  ASSERT_TRUE(loaded) << loaded.error;
+  EXPECT_TRUE(loaded.config.open_game_directly());
+
+  TemporaryDirectory bad_switch;
+  EXPECT_NE(Why(LoadRuntimeConfig(MapEnvironment(),
+                                  bad_switch.Write("version: 1\nlauncher:\n"
+                                                   "  open_game_directly: "
+                                                   "maybe\n")))
+                .find("launcher.open_game_directly"),
+            std::string::npos);
+  TemporaryDirectory bad_list;
+  EXPECT_NE(Why(LoadRuntimeConfig(MapEnvironment(),
+                                  bad_list.Write("version: 1\nlauncher:\n"
+                                                 "  quick_settings: "
+                                                 "\"overlay.fps; rm\"\n")))
+                .find("launcher.quick_settings"),
+            std::string::npos);
+}
+
+TEST(RuntimeConfigFileTest, LoadsTheWindowOpacity) {
+  TemporaryDirectory directory;
+  const RuntimeConfigLoadResult loaded = LoadRuntimeConfig(
+      MapEnvironment(),
+      directory.Write("version: 1\nlauncher:\n  window_opacity: 85\n"));
+  EXPECT_TRUE(Clean(loaded)) << Why(loaded);
+  TemporaryDirectory too_low;
+  EXPECT_NE(Why(LoadRuntimeConfig(MapEnvironment(),
+                                  too_low.Write("version: 1\nlauncher:\n"
+                                                "  window_opacity: 30\n")))
+                .find("launcher.window_opacity must be"),
+            std::string::npos);
+}
+
+TEST(RuntimeConfigFileTest, LoadsTheHomeBackground) {
+  TemporaryDirectory directory;
+  const RuntimeConfigLoadResult loaded = LoadRuntimeConfig(
+      MapEnvironment(),
+      directory.Write("version: 1\nlauncher:\n  home_background: custom\n"
+                      "  home_background_image: /home/a/dusk.jpg\n"));
+  EXPECT_TRUE(Clean(loaded)) << Why(loaded);
+
+  TemporaryDirectory bad_choice;
+  EXPECT_NE(Why(LoadRuntimeConfig(MapEnvironment(),
+                                  bad_choice.Write("version: 1\nlauncher:\n"
+                                                   "  home_background: "
+                                                   "neon\n")))
+                .find("launcher.home_background must be"),
+            std::string::npos);
+  TemporaryDirectory relative;
+  EXPECT_NE(Why(LoadRuntimeConfig(MapEnvironment(),
+                                  relative.Write("version: 1\nlauncher:\n"
+                                                 "  home_background_image: "
+                                                 "dusk.jpg\n")))
+                .find("launcher.home_background_image"),
+            std::string::npos);
+}
+
 TEST(RuntimeConfigFileTest, SystemCursorDefaultsOffAndLoadsFromYaml) {
   TemporaryDirectory defaulted_directory;
   const RuntimeConfigLoadResult defaulted = LoadRuntimeConfig(

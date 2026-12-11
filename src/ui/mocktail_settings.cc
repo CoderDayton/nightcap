@@ -1,17 +1,22 @@
 #include <SDL3/SDL.h>
 #include <adwaita.h>
+#include <unistd.h>
 #include <fontconfig/fontconfig.h>
 // After fontconfig.h, which defines its types.
 #include <fontconfig/fcfreetype.h>
 
 #include <array>
 #include <atomic>
+#include <cerrno>
 #include <chrono>
+#include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <deque>
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <iostream>
 #include <memory>
 #include <optional>
 #include <string>
@@ -22,9 +27,13 @@
 #include "mocktail/platform/application_id.h"
 #include "mocktail/platform/sdl_window_icon_data.h"
 #include "runtime/custom_font.h"
+#include "runtime/launcher.h"
+#include "runtime/place_cache.h"
+#include "runtime/server_history.h"
 #include "runtime/environment.h"
 #include "runtime/payload_update_preflight.h"
 #include "runtime/fleasion.h"
+#include "runtime/roblox_launch_uri.h"
 #include "runtime/session_log.h"
 #include "runtime/roblox_cache.h"
 #include "runtime/running_instance.h"
@@ -32,9 +41,12 @@
 #include "runtime/single_instance_lock.h"
 #include "accessible_rows.h"
 #include "fflag_editor.h"
+#include "launcher_pages.h"
+#include "ui/launcher_model.h"
 #include "plugins_page.h"
 #include "icon_names.h"
 #include "ui/cursor_slots.h"
+#include "ui/link_handler.h"
 #include "ui/settings_model.h"
 #include "ui/sky_pack.h"
 #include "ui/sound_slots.h"
@@ -71,16 +83,20 @@ constexpr char kWindowStyle[] = R"(
   --headerbar-fg-color: #e6e6ea;
   --sidebar-bg-color: #242429; --sidebar-backdrop-color: #242429;
   --sidebar-fg-color: #e6e6ea;
-  --card-bg-color: #26262b; --card-fg-color: #e6e6ea;
-  --popover-bg-color: #2a2a30; --popover-fg-color: #e6e6ea;
-  --dialog-bg-color: #26262b; --dialog-fg-color: #e6e6ea;
+  --card-bg-color: #2a2a2e; --card-fg-color: #e6e6ea;
+  --popover-bg-color: #313137; --popover-fg-color: #e6e6ea;
+  --dialog-bg-color: #2a2a2e; --dialog-fg-color: #e6e6ea;
 }
 .navigation-sidebar > row { min-height: 44px; margin: 1px 6px; padding: 0 14px; }
 .navigation-sidebar > row:selected {
   background-color: var(--accent-bg-color); color: #ffffff;
 }
-list.boxed-list, .card {
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.07);
+/* Every card: one fill, one edge, one radius. */
+list.boxed-list, .card, .shelf-empty {
+  box-shadow: inset 0 0 0 1px alpha(@window_fg_color, 0.07);
+}
+.shelf-empty {
+  border-radius: 12px; background-color: var(--card-bg-color);
 }
 .version-pill {
   border-radius: 99px; padding: 2px 10px; min-height: 0;
@@ -103,7 +119,7 @@ list.boxed-list, .card {
 }
 .sidebar-logo { -gtk-icon-shadow: 0 1px 2px alpha(black, 0.35); }
 .notice-bar {
-  min-height: 54px; padding-right: 6px; background-color: @window_bg_color;
+  min-height: 54px; padding-right: 6px; background-color: var(--window-bg-color);
   box-shadow: inset 0 1px alpha(@window_fg_color, 0.1);
 }
 .status-badge {
@@ -124,6 +140,78 @@ list.boxed-list, .card {
 .cursor-well.empty { padding: 12px; color: alpha(@window_fg_color, 0.45); }
 .status-badge.error {
   background-color: alpha(@error_color, 0.2); color: @error_color;
+}
+/* Launcher: one corner radius, 12px, for every card, tile, picture and
+   button; only switches and the round Rejoin buttons differ. */
+headerbar.over-banner { background: none; box-shadow: none; }
+/* Home's banner. Its backdrop widget fades every background out at the bottom. */
+.home-banner { min-height: 292px; }
+.home-banner-fill {
+  background-color: #26252c;
+  background-image: linear-gradient(to bottom, alpha(#5b4a9c, 0.1),
+                                    alpha(#5b4a9c, 0) 55%);
+}
+.home-banner-shade {
+  background-image: linear-gradient(to right, alpha(#0e0e12, 0.72),
+                                    alpha(#0e0e12, 0.15) 60%);
+}
+.home-top { margin-top: 58px; }
+.home-wordmark {
+  font-size: 2.4em; font-weight: 800; letter-spacing: -0.02em;
+  text-shadow: 0 1px 2px alpha(black, 0.35);
+}
+.home-tagline { color: alpha(@window_fg_color, 0.68); }
+.home-banner .caption-heading { color: alpha(@window_fg_color, 0.55); }
+.home-status {
+  padding: 5px 12px; border-radius: 99px; font-size: smaller; font-weight: 600;
+  background-color: alpha(#100f16, 0.55);
+  box-shadow: inset 0 0 0 1px alpha(white, 0.07);
+}
+.quick-strip { border-radius: 12px; background-color: alpha(white, 0.07); }
+.status-dot { min-width: 9px; min-height: 9px; border-radius: 99px; }
+.status-dot.ok { background-color: #57c38a; }
+.status-dot.warn { background-color: #e5a50a; }
+.quick-tile {
+  padding: 10px 14px; min-height: 44px; background-color: alpha(#18171f, 0.9);
+}
+.quick-tile dropdown > button, .home-banner button, .join-card button,
+.launcher-page button:not(.circular) { border-radius: 12px; }
+.quick-edit { padding: 2px 10px; min-height: 0; }
+.tile-row > flowboxchild { padding: 0; }
+.quick-choice > button {
+  margin: 0 -6px; padding: 2px 6px; min-height: 28px;
+  background: none; box-shadow: none;
+}
+.quick-choice > button:hover { background-color: alpha(@window_fg_color, 0.08); }
+.quick-choice > button > box { border-spacing: 4px; }
+.shelf-empty { padding: 28px 16px; }
+.server-art, .server-art-small {
+  color: rgba(255, 255, 255, 0.85); font-weight: 800;
+}
+.server-art { border-radius: 12px; font-size: 2em; }
+.server-art-small {
+  min-width: 36px; min-height: 36px; border-radius: 12px; font-size: 0.85em;
+}
+.tint-0 { background-color: #3b3560; }
+.tint-1 { background-color: #2f4a46; }
+.tint-2 { background-color: #4a3a2a; }
+.tint-3 { background-color: #2a3a4a; }
+.tint-4 { background-color: #40304a; }
+.tint-5 { background-color: #4a2f38; }
+.server-badge {
+  padding: 2px 8px; border-radius: 12px; font-size: smaller; font-weight: 700;
+  background-color: rgba(0, 0, 0, 0.45); color: #e6e6ea;
+}
+.join-card { padding: 7px 7px 7px 10px; border-radius: 12px; }
+.join-card entry { background: none; box-shadow: none; }
+.launch-bar {
+  min-height: 48px; padding: 14px 18px 14px 24px;
+  background-color: var(--window-bg-color);
+  box-shadow: inset 0 1px alpha(@window_fg_color, 0.1);
+}
+.launch-play {
+  min-height: 44px; min-width: 148px; padding: 0 24px; border-radius: 12px;
+  font-size: 1.1em; font-weight: 800;
 }
 )";
 
@@ -199,6 +287,9 @@ struct SettingsWindow {
   Row* stepped = nullptr;
   guint stepped_timer = 0;
   guint fleasion_timer = 0;
+  // Hides the saved notice when nothing is left to do about it.
+  guint notice_timer = 0;
+  bool notice_hovered = false;
   // Set while a probe of Fleasion's proxy is running.
   bool fleasion_probing = false;
   std::filesystem::path android_data_root;
@@ -246,6 +337,28 @@ struct SettingsWindow {
   mocktail::ui::CursorSlot cursor_slot = mocktail::ui::CursorSlot::kArrow;
   bool cursor_shown = false;
   GtkMediaStream* sound_player = nullptr;
+  // What Play and Rejoin start; empty when `mocktail` did not open the window.
+  std::filesystem::path play_program;
+  // What Play chose, run in place of this process after the window closes.
+  std::optional<nightcap::launcher::PlayCommand> pending_game;
+  // Opened by `mocktail --settings`: starts on the first settings page.
+  bool start_on_settings = false;
+  // The options `mocktail` was started with, passed on to Play and joins.
+  std::vector<std::string> game_options;
+  std::filesystem::path servers_file;
+  std::filesystem::path links_marker;
+  std::filesystem::path place_cache;
+  std::vector<GtkWidget*> tile_rows;
+  GtkWidget* launch_bar = nullptr;
+  // Translucent fills for launcher.window_opacity; empty while it is 100.
+  GtkCssProvider* opacity_style = nullptr;
+  int opacity_shown = 100;
+  // Home's banner runs under this header bar.
+  AdwToolbarView* content_toolbar = nullptr;
+  AdwHeaderBar* content_header = nullptr;
+  std::function<void()> launcher_refresh;
+  std::function<void(bool running)> launcher_game_running;
+  guint game_timer = 0;
 };
 
 std::string Text(std::string_view text) { return std::string(text); }
@@ -800,6 +913,10 @@ void RefreshRow(Row* row, bool keep_edit) {
     case SettingKind::kSound:
       if (!row->sound_shown) RefreshSoundRow(row);
       break;
+    case SettingKind::kLinkHandler:
+      adw_switch_row_set_active(ADW_SWITCH_ROW(row->widget),
+                                nightcap::ui::OpensRobloxLinks());
+      break;
     case SettingKind::kEditor:
     case SettingKind::kFolder:
     case SettingKind::kCache:
@@ -948,6 +1065,38 @@ gboolean OnFleasionTimer(gpointer user_data) {
   return G_SOURCE_CONTINUE;
 }
 
+// Only the window's own fills turn translucent; text, controls, popovers and
+// dialogs stay solid.
+void ApplyWindowOpacity(SettingsWindow* window) {
+  const int percent = nightcap::ui::WindowOpacityInUse(
+      window->document.Value(nightcap::ui::kWindowOpacityKey),
+      std::getenv(nightcap::ui::kWindowOpacityVariable));
+  if (window->opacity_style == nullptr) {
+    if (percent == 100) return;
+    window->opacity_style = gtk_css_provider_new();
+    gtk_style_context_add_provider_for_display(
+        gdk_display_get_default(), GTK_STYLE_PROVIDER(window->opacity_style),
+        GTK_STYLE_PROVIDER_PRIORITY_APPLICATION + 1);
+  } else if (percent == window->opacity_shown) {
+    return;
+  }
+  window->opacity_shown = percent;
+  std::string css;
+  if (percent < 100) {
+    char alpha[8];
+    std::snprintf(alpha, sizeof(alpha), "%.2f", percent / 100.0);
+    const std::string window_fill = std::string("rgba(31, 31, 35, ") + alpha + ")";
+    const std::string sidebar_fill = std::string("rgba(36, 36, 41, ") + alpha + ")";
+    css = ":root { --window-bg-color: " + window_fill + "; --view-bg-color: " +
+          window_fill + "; --headerbar-bg-color: " + window_fill +
+          "; --headerbar-backdrop-color: " + window_fill + "; --sidebar-bg-color: " +
+          sidebar_fill + "; --sidebar-backdrop-color: " + sidebar_fill +
+          "; --card-bg-color: rgba(42, 42, 46, " + alpha + "); }\n";
+  }
+  gtk_css_provider_load_from_string(window->opacity_style, css.c_str());
+  std::cerr << "  [launcher] window opacity " << percent << "%\n";
+}
+
 // Shows every row as the file has it. Text typed into a row and not saved
 // yet stays, except in `saved_row`, whose text was just saved.
 void RefreshRows(SettingsWindow* window, const Row* saved_row = nullptr) {
@@ -958,6 +1107,8 @@ void RefreshRows(SettingsWindow* window, const Row* saved_row = nullptr) {
   window->refreshing = false;
   ShowChanged(window);
   RefreshFleasionStatus(window);
+  ApplyWindowOpacity(window);
+  if (window->launcher_refresh) window->launcher_refresh();
 }
 
 void ShowError(SettingsWindow* window, const std::string& error) {
@@ -972,6 +1123,31 @@ constexpr char kSavedText[] =
 constexpr char kRestartToApplyText[] =
     "Saved. Restart Nightcap to apply the changes.";
 constexpr char kAppliedText[] = "Saved and applied.";
+constexpr guint kNoticeSeconds = 5;
+
+void StopNoticeTimer(SettingsWindow* window) {
+  if (window->notice_timer != 0) {
+    g_source_remove(window->notice_timer);
+    window->notice_timer = 0;
+  }
+}
+
+gboolean OnNoticeTimeout(gpointer user_data) {
+  auto* window = static_cast<SettingsWindow*>(user_data);
+  // Waits while the pointer is on it, so Undo can still be reached.
+  if (window->notice_hovered) return G_SOURCE_CONTINUE;
+  window->notice_timer = 0;
+  gtk_revealer_set_reveal_child(window->notice, FALSE);
+  return G_SOURCE_REMOVE;
+}
+
+// A notice that needs nothing more goes away a few seconds after the last
+// save. One asking for a restart stays.
+void HideNoticeLater(SettingsWindow* window) {
+  StopNoticeTimer(window);
+  window->notice_timer =
+      g_timeout_add_seconds(kNoticeSeconds, OnNoticeTimeout, window);
+}
 
 struct RestartJob {
   std::filesystem::path instance_lock;
@@ -1005,6 +1181,7 @@ void OnRestartDone(GObject*, GAsyncResult* result, gpointer user_data) {
     window->needs_restart = false;
     gtk_label_set_text(window->notice_label, "Saved. Nightcap restarted.");
     gtk_widget_set_visible(window->restart, FALSE);
+    HideNoticeLater(window);
     return;
   }
   gtk_label_set_text(window->notice_label, kRestartToApplyText);
@@ -1024,6 +1201,7 @@ void StartRestart(SettingsWindow* window) {
   window->restarting = true;
   window->saved_while_restarting = false;
   gtk_widget_set_sensitive(window->restart, FALSE);
+  StopNoticeTimer(window);
   gtk_label_set_text(window->notice_label, "Restarting Nightcap…");
   g_application_hold(g_application_get_default());
   auto* job = new RestartJob{window->instance_lock, window->restart_program,
@@ -1065,8 +1243,12 @@ void AskRestart(SettingsWindow* window) {
 }
 
 // Shows the saved card, and while Nightcap runs, offers to restart it.
-void OnChangeSaved(SettingsWindow* window, bool live) {
+// `here` is a change this window has already applied on screen, which needs
+// no card at all.
+void OnChangeSaved(SettingsWindow* window, bool live, bool here = false) {
+  if (here) return;
   gtk_revealer_set_reveal_child(window->notice, TRUE);
+  StopNoticeTimer(window);
   if (window->restarting) {
     window->saved_while_restarting = true;
     return;
@@ -1077,6 +1259,7 @@ void OnChangeSaved(SettingsWindow* window, bool live) {
   if (live && instance.running && !window->needs_restart) {
     gtk_label_set_text(window->notice_label, kAppliedText);
     gtk_widget_set_visible(window->restart, FALSE);
+    HideNoticeLater(window);
     return;
   }
   window->needs_restart = window->needs_restart || instance.running;
@@ -1086,6 +1269,7 @@ void OnChangeSaved(SettingsWindow* window, bool live) {
                      instance.running ? kRestartToApplyText : kSavedText);
   gtk_widget_set_visible(window->restart, can_restart);
   gtk_widget_set_sensitive(window->restart, TRUE);
+  if (!window->needs_restart) HideNoticeLater(window);
   if (can_restart && !window->asked_restart) {
     window->asked_restart = true;
     AskRestart(window);
@@ -1100,7 +1284,7 @@ void ShowSaved(Row* row, std::size_t before, bool saved,
   if (!saved) {
     ShowError(window, error);
   } else if (window->document.saved_changes() != before) {
-    OnChangeSaved(window, row->setting->live);
+    OnChangeSaved(window, row->setting->live, row->setting->applies_here);
   }
   gtk_widget_set_visible(window->undo, window->document.CanUndo());
   // On failure the rows go back to what the file holds. A text that was
@@ -1138,10 +1322,14 @@ void SaveStepped(SettingsWindow* window) {
     return;
   }
   if (window->document.saved_changes() != before) {
-    OnChangeSaved(window, row->setting->live);
+    OnChangeSaved(window, row->setting->live, row->setting->applies_here);
   }
   gtk_widget_set_visible(window->undo, window->document.CanUndo());
   ShowChanged(window);
+  if (row->setting->applies_here) {
+    ApplyWindowOpacity(window);
+    if (window->launcher_refresh) window->launcher_refresh();
+  }
 }
 
 SettingsDocument& EditDocument(SettingsWindow* window) {
@@ -1177,6 +1365,13 @@ void OnSteppedValueChanged(GObject*, GParamSpec*, gpointer user_data) {
   Row* row = static_cast<Row*>(user_data);
   SettingsWindow* window = row->window;
   if (window->refreshing) {
+    return;
+  }
+  // Shown the moment it changes, so each step saves at once.
+  if (row->setting->applies_here) {
+    SaveStepped(window);
+    window->stepped = row;
+    SaveStepped(window);
     return;
   }
   if (window->stepped != row) {
@@ -1217,18 +1412,33 @@ gint OnNumberInput(GtkSpinButton* spin, double* value, gpointer user_data) {
   return TRUE;
 }
 
-void OnTextApplied(AdwEntryRow* entry, gpointer user_data) {
-  Row* row = static_cast<Row*>(user_data);
+bool ApplyText(Row* row) {
   SettingsDocument& document = EditDocument(row->window);
   std::string error;
   const std::size_t before = document.saved_changes();
-  const std::string_view text = gtk_editable_get_text(GTK_EDITABLE(entry));
+  const std::string_view text = gtk_editable_get_text(GTK_EDITABLE(row->widget));
   // A field with no default left empty means unset, not an empty text the
   // loader would refuse.
   const bool saved = text.empty() && row->setting->default_value.empty()
                          ? document.Set(row->setting->key, text, &error)
                          : document.SetText(row->setting->key, text, &error);
   ShowSaved(row, before, saved, error);
+  return saved;
+}
+
+void OnTextApplied(AdwEntryRow*, gpointer user_data) {
+  ApplyText(static_cast<Row*>(user_data));
+}
+
+bool IsTextRow(const Row& row) {
+  return row.setting->kind == SettingKind::kText ||
+         row.setting->kind == SettingKind::kPassword ||
+         row.setting->kind == SettingKind::kFile;
+}
+
+bool TextEdited(const Row& row) {
+  return IsTextRow(row) &&
+         row.shown != gtk_editable_get_text(GTK_EDITABLE(row.widget));
 }
 
 void OnReset(GtkButton*, gpointer user_data) {
@@ -1275,6 +1485,56 @@ void OnToggleChanged(GObject* object, GParamSpec*, gpointer user_data) {
     return;
   }
   Apply(row, active ? "true" : "false");
+}
+
+// Shows what the desktop did, which may not be what was asked: off leaves
+// Nightcap on when no other app takes Roblox links. Setting the switch here
+// notifies again after `refreshing` is cleared, and that second call must not
+// reset the user's links, so a switch that already matches does nothing.
+void OnLinkHandlerChanged(GObject* object, GParamSpec*, gpointer user_data) {
+  Row* row = static_cast<Row*>(user_data);
+  const bool wanted = adw_switch_row_get_active(ADW_SWITCH_ROW(object));
+  if (row->window->refreshing || wanted == nightcap::ui::OpensRobloxLinks()) {
+    return;
+  }
+  const mocktail::Status status = nightcap::ui::SetOpensRobloxLinks(wanted);
+  const bool opens = nightcap::ui::OpensRobloxLinks();
+  if (!status.ok()) {
+    ShowError(row->window, status.message());
+  } else if (opens != wanted) {
+    ShowError(row->window, wanted
+                               ? "Your desktop kept another app for Roblox links."
+                               : "No other app opens Roblox links.");
+  }
+  row->window->refreshing = true;
+  adw_switch_row_set_active(ADW_SWITCH_ROW(object), opens);
+  row->window->refreshing = false;
+}
+
+void OnLinksQuestionResponse(AdwAlertDialog*, const char* response,
+                             gpointer user_data) {
+  SettingsWindow* window = static_cast<SettingsWindow*>(user_data);
+  nightcap::ui::RememberLinksAsked(window->links_marker);
+  if (std::string_view(response) != "use") return;
+  const mocktail::Status status = nightcap::ui::SetOpensRobloxLinks(true);
+  if (!status.ok()) ShowError(window, status.message());
+  RefreshRows(window);
+}
+
+void AskAboutLinks(SettingsWindow* window) {
+  AdwDialog* question = adw_alert_dialog_new(
+      "Open Roblox links in Nightcap?",
+      "Play buttons and server links on the Roblox website will open "
+      "Nightcap. You can change this later in Settings > Advanced.");
+  adw_alert_dialog_add_responses(ADW_ALERT_DIALOG(question), "later",
+                                 "Not Now", "use", "Use Nightcap", nullptr);
+  adw_alert_dialog_set_response_appearance(ADW_ALERT_DIALOG(question), "use",
+                                           ADW_RESPONSE_SUGGESTED);
+  adw_alert_dialog_set_default_response(ADW_ALERT_DIALOG(question), "use");
+  adw_alert_dialog_set_close_response(ADW_ALERT_DIALOG(question), "later");
+  g_signal_connect(question, "response", G_CALLBACK(OnLinksQuestionResponse),
+                   window);
+  adw_dialog_present(question, window->widget);
 }
 
 void OnExpanderToggled(GObject* object, GParamSpec*, gpointer user_data) {
@@ -2394,21 +2654,20 @@ std::string NightcapSubtitle(const mocktail::runtime::NightcapUpdaterStatus& sta
 
 void StartNightcapJob(SettingsWindow* window, NightcapJob::Action action);
 
-// The sidebar's foot: this version, or the release waiting for the user.
+// Beside Home's wordmark: this version, or the release waiting for the user.
 void ShowVersionPill(SettingsWindow* window,
                      const mocktail::runtime::NightcapUpdaterStatus& status) {
   if (window->version_pill == nullptr) return;
   const bool waiting = status.error.empty() && status.newer &&
                        status.installed_pending.empty();
-  // Beside the name there is room for a word or a version, no more.
   std::string text = mocktail::runtime::CurrentSessionBuildInformation().version;
   std::string tooltip = "About Nightcap and its updates";
   if (!status.installed_pending.empty()) {
-    text = "Restart";
+    text = "Restart to use " + status.installed_pending;
     tooltip = "Nightcap " + status.installed_pending +
               " is installed. Restart Nightcap to use it.";
   } else if (waiting) {
-    text = "Update";
+    text = "Update to " + status.latest;
     tooltip = "Nightcap " + status.latest + " is out";
   }
   gtk_label_set_text(window->version_pill_label, text.c_str());
@@ -2531,6 +2790,12 @@ void AddRow(SettingsWindow* window, GtkWidget* container,
       row.widget = adw_switch_row_new();
       g_signal_connect(row.widget, "notify::active",
                        G_CALLBACK(OnToggleChanged), &row);
+      break;
+    case SettingKind::kLinkHandler:
+      row.widget = adw_switch_row_new();
+      g_signal_connect(row.widget, "notify::active",
+                       G_CALLBACK(OnLinkHandlerChanged), &row);
+      gtk_widget_set_visible(row.widget, nightcap::ui::CanChangeLinkHandler());
       break;
     case SettingKind::kChoice:
       row.widget = adw_combo_row_new();
@@ -2819,7 +3084,8 @@ void AddRow(SettingsWindow* window, GtkWidget* container,
       setting.kind != SettingKind::kSky &&
       setting.kind != SettingKind::kFont &&
       setting.kind != SettingKind::kCursor &&
-      setting.kind != SettingKind::kSound) {
+      setting.kind != SettingKind::kSound &&
+      setting.kind != SettingKind::kLinkHandler) {
     row.reset = NewResetButton(&row);
     adw_action_row_add_suffix(ADW_ACTION_ROW(row.widget), row.reset);
     // Before the row's own control, so the control stays at the edge.
@@ -2839,15 +3105,43 @@ void AddRow(SettingsWindow* window, GtkWidget* container,
   }
 }
 
-const SettingsPage& PageOf(GtkListBoxRow* row) {
-  return mocktail::ui::SettingsPages()[static_cast<std::size_t>(
+struct SidebarEntry {
+  std::string_view name;
+  std::string_view title;
+  std::string_view icon_name;
+  std::string_view section;
+};
+
+// The launcher's own pages come first; the settings pages follow.
+const std::vector<SidebarEntry>& SidebarEntries() {
+  static const std::vector<SidebarEntry> settings = [] {
+    std::vector<SidebarEntry> entries;
+    for (const SettingsPage& page : mocktail::ui::SettingsPages()) {
+      entries.push_back({page.name, page.title, page.icon_name, page.section});
+    }
+    return entries;
+  }();
+  static const std::vector<SidebarEntry> with_launcher = [] {
+    std::vector<SidebarEntry> entries = {
+        {"home", "Home", "go-home-symbolic", "Play"},
+        {"servers", "Servers", "network-server-symbolic", "Play"}};
+    entries.insert(entries.end(), settings.begin(), settings.end());
+    return entries;
+  }();
+  return with_launcher;
+}
+
+const SidebarEntry& PageOf(const SettingsWindow& window, GtkListBoxRow* row) {
+  return SidebarEntries()[static_cast<std::size_t>(
       gtk_list_box_row_get_index(row))];
 }
 
 // Puts a section name above the first sidebar row of each section.
-void SetSidebarHeader(GtkListBoxRow* row, GtkListBoxRow* before, gpointer) {
-  const SettingsPage& page = PageOf(row);
-  if (before != nullptr && PageOf(before).section == page.section) {
+void SetSidebarHeader(GtkListBoxRow* row, GtkListBoxRow* before,
+                      gpointer user_data) {
+  const auto& window = *static_cast<const SettingsWindow*>(user_data);
+  const SidebarEntry& page = PageOf(window, row);
+  if (before != nullptr && PageOf(window, before).section == page.section) {
     gtk_list_box_row_set_header(row, nullptr);
     return;
   }
@@ -2869,7 +3163,7 @@ void OnPageSelected(GtkListBox*, GtkListBoxRow* row, gpointer user_data) {
   if (row == nullptr) {
     return;
   }
-  const SettingsPage& page = PageOf(row);
+  const SidebarEntry& page = PageOf(*window, row);
   gtk_stack_set_visible_child_name(window->stack, Text(page.name).c_str());
   adw_navigation_page_set_title(window->content_page,
                                 Text(page.title).c_str());
@@ -2941,7 +3235,7 @@ GtkWidget* BuildSidebarTitle() {
 
 void OnVersionPillClicked(GtkButton*, gpointer user_data) {
   auto* window = static_cast<SettingsWindow*>(user_data);
-  const int last = static_cast<int>(mocktail::ui::SettingsPages().size()) - 1;
+  const int last = static_cast<int>(SidebarEntries().size()) - 1;
   gtk_list_box_select_row(window->sidebar,
                           gtk_list_box_get_row_at_index(window->sidebar, last));
   adw_navigation_split_view_set_show_content(window->split, TRUE);
@@ -2975,9 +3269,9 @@ GtkWidget* BuildSidebar(SettingsWindow* window) {
   window->sidebar = GTK_LIST_BOX(list);
   gtk_widget_add_css_class(list, "navigation-sidebar");
   gtk_list_box_set_selection_mode(GTK_LIST_BOX(list), GTK_SELECTION_BROWSE);
-  gtk_list_box_set_header_func(GTK_LIST_BOX(list), SetSidebarHeader, nullptr,
+  gtk_list_box_set_header_func(GTK_LIST_BOX(list), SetSidebarHeader, window,
                                nullptr);
-  for (const SettingsPage& page : mocktail::ui::SettingsPages()) {
+  for (const SidebarEntry& page : SidebarEntries()) {
     GtkWidget* box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 12);
     gtk_box_append(GTK_BOX(box),
                    gtk_image_new_from_icon_name(
@@ -3007,18 +3301,16 @@ GtkWidget* BuildSidebar(SettingsWindow* window) {
     adw_header_bar_set_decoration_layout(ADW_HEADER_BAR(header), layout.c_str());
   }
   GtkWidget* title = BuildSidebarTitle();
-  GtkWidget* pill = BuildVersionPill(window);
-  gtk_widget_set_valign(pill, GTK_ALIGN_CENTER);
-  gtk_widget_set_margin_start(pill, 6);
-  gtk_box_append(GTK_BOX(title), pill);
   gtk_widget_set_margin_start(title, 4);
   adw_header_bar_pack_start(ADW_HEADER_BAR(header), title);
   GtkWidget* toolbar = adw_toolbar_view_new();
   adw_toolbar_view_add_top_bar(ADW_TOOLBAR_VIEW(toolbar), header);
   adw_toolbar_view_set_content(ADW_TOOLBAR_VIEW(toolbar), scrolled);
+  // Home and Servers come first; Settings opens on the page after them.
   gtk_list_box_select_row(
       GTK_LIST_BOX(list),
-      gtk_list_box_get_row_at_index(GTK_LIST_BOX(list), 0));
+      gtk_list_box_get_row_at_index(GTK_LIST_BOX(list),
+                                    window->start_on_settings ? 2 : 0));
   return toolbar;
 }
 
@@ -3054,6 +3346,20 @@ GtkWidget* BuildNotice(SettingsWindow* window) {
   gtk_box_append(GTK_BOX(bar), label);
   gtk_box_append(GTK_BOX(bar), window->undo);
   gtk_box_append(GTK_BOX(bar), window->restart);
+
+  GtkEventController* motion = gtk_event_controller_motion_new();
+  g_signal_connect(motion, "enter",
+                   G_CALLBACK(+[](GtkEventControllerMotion*, double, double,
+                                  gpointer data) {
+                     static_cast<SettingsWindow*>(data)->notice_hovered = true;
+                   }),
+                   window);
+  g_signal_connect(motion, "leave",
+                   G_CALLBACK(+[](GtkEventControllerMotion*, gpointer data) {
+                     static_cast<SettingsWindow*>(data)->notice_hovered = false;
+                   }),
+                   window);
+  gtk_widget_add_controller(bar, motion);
 
   GtkWidget* revealer = gtk_revealer_new();
   window->notice = GTK_REVEALER(revealer);
@@ -3196,9 +3502,136 @@ GtkWidget* BuildAboutGroup(SettingsWindow* window) {
   return group;
 }
 
+void OpenPage(SettingsWindow* window, std::string_view name) {
+  const std::vector<SidebarEntry>& entries = SidebarEntries();
+  for (std::size_t index = 0; index < entries.size(); ++index) {
+    if (entries[index].name == name) {
+      gtk_list_box_select_row(
+          window->sidebar,
+          gtk_list_box_get_row_at_index(window->sidebar, static_cast<int>(index)));
+      adw_navigation_split_view_set_show_content(window->split, TRUE);
+      return;
+    }
+  }
+}
+
+// Grays the launcher's Play while the game is open, and returns whether it is.
+bool UpdateGameRunning(SettingsWindow* window) {
+  // An empty lock path finds nothing running. A restart from here is closing
+  // or starting the game.
+  const bool running =
+      window->restarting ||
+      mocktail::runtime::FindRunningInstance(window->instance_lock).running;
+  if (window->launcher_game_running) window->launcher_game_running(running);
+  return running;
+}
+
+gboolean OnGameTimer(gpointer user_data) {
+  UpdateGameRunning(static_cast<SettingsWindow*>(user_data));
+  return G_SOURCE_CONTINUE;
+}
+
+// Readies the game for Play or a join. `main` execs it once the window is
+// gone, so it takes this process's place: inside Flatpak a detached child
+// would die with the sandbox when the window exits.
+bool StartNightcap(SettingsWindow* window, const std::string& link) {
+  if (window->play_program.empty()) {
+    ShowError(window, "Start Nightcap from its menu entry to play.");
+    return false;
+  }
+  if (access(window->play_program.c_str(), X_OK) != 0) {
+    ShowError(window, "Cannot start Nightcap: " + window->play_program.string() + ": " +
+                          std::strerror(errno));
+    return false;
+  }
+  // The window is gone once the game starts, so a link it would refuse is
+  // reported here.
+  mocktail::runtime::RobloxExperienceLaunchRequest request;
+  if (!link.empty() && !mocktail::runtime::ParseRobloxLaunchUri(link, &request).ok()) {
+    ShowError(window, "Cannot join that server: its link is not valid.");
+    return false;
+  }
+  window->pending_game =
+      nightcap::launcher::BuildPlayCommand(window->play_program.string(),
+                                           window->game_options, link, environ);
+  return true;
+}
+
+// Starts the game, joining `link` when there is one, and closes the window.
+void LaunchGame(SettingsWindow* window, const std::string& link) {
+  // The game may have opened since the last check. A join while it runs is
+  // sent to it by the `mocktail` started below.
+  if (UpdateGameRunning(window) && link.empty()) return;
+  // Mid-restart there is no game holding the lock to send a join to yet.
+  if (window->restarting) {
+    Toast(window, "Nightcap is restarting. Join once it is back.");
+    return;
+  }
+  SaveStepped(window);
+  // Play counts as applying text typed into a field. A refused text shows its
+  // error and keeps the window open to fix it.
+  for (Row& row : window->rows) {
+    if (TextEdited(row) && !ApplyText(&row)) return;
+  }
+  if (!StartNightcap(window, link)) return;
+  gtk_window_destroy(GTK_WINDOW(window->widget));
+}
+
+void AddLauncherPages(SettingsWindow* window, GtkWidget* stack) {
+  nightcap::ui::LauncherHost host;
+  host.servers_file = window->servers_file;
+  host.place_cache = window->place_cache;
+  host.roblox_version = window->roblox_version;
+  host.nightcap_version =
+      mocktail::runtime::CurrentSessionBuildInformation().version;
+  host.value = [window](std::string_view key) {
+    return window->document.Value(key);
+  };
+  host.active = [window](std::string_view key) {
+    return window->document.IsActive(key);
+  };
+  host.set = [window](std::string_view key, const std::string& value) {
+    for (Row& row : window->rows) {
+      if (row.setting->key == key) {
+        Apply(&row, value);
+        return;
+      }
+    }
+  };
+  host.save = [window](std::string_view key, const std::string& value) {
+    std::string error;
+    if (!EditDocument(window).Set(key, value, &error)) {
+      ShowError(window, error);
+      // The document now holds what is on disk.
+      RefreshRows(window);
+    }
+  };
+  host.open_page = [window](std::string_view name) { OpenPage(window, name); };
+  host.launch = [window](const std::string& link) { LaunchGame(window, link); };
+  host.toast = [window](const std::string& text) { Toast(window, text); };
+  host.logo = [](int size) { return NewLogo(size, "sidebar-logo"); };
+  nightcap::ui::LauncherPages pages =
+      nightcap::ui::BuildLauncherPages(std::move(host));
+  gtk_stack_add_named(GTK_STACK(stack), pages.home, "home");
+  gtk_stack_add_named(GTK_STACK(stack), pages.servers, "servers");
+  window->launch_bar = pages.bar;
+  ApplyWindowOpacity(window);
+  if (pages.version_slot != nullptr) {
+    gtk_box_append(GTK_BOX(pages.version_slot), BuildVersionPill(window));
+  }
+  window->tile_rows = pages.tile_rows;
+  window->launcher_refresh = std::move(pages.refresh);
+  window->launcher_game_running = std::move(pages.set_game_running);
+  UpdateGameRunning(window);
+  if (!window->instance_lock.empty()) {
+    window->game_timer = g_timeout_add_seconds(1, OnGameTimer, window);
+  }
+}
+
 GtkWidget* BuildPages(SettingsWindow* window) {
   GtkWidget* stack = gtk_stack_new();
   window->stack = GTK_STACK(stack);
+  AddLauncherPages(window, stack);
   for (const SettingsPage& page : mocktail::ui::SettingsPages()) {
     if (page.name == "plugins") {
       mocktail::ui::PluginsPageHost host;
@@ -3213,13 +3646,14 @@ GtkWidget* BuildPages(SettingsWindow* window) {
     // A clamp of our own instead of AdwPreferencesPage, whose fixed 600 px
     // clamp leaves wide empty gutters.
     GtkWidget* groups = gtk_box_new(GTK_ORIENTATION_VERTICAL, 24);
-    gtk_widget_set_margin_top(groups, 24);
-    gtk_widget_set_margin_bottom(groups, 24);
-    gtk_widget_set_margin_start(groups, 14);
-    gtk_widget_set_margin_end(groups, 14);
+    gtk_widget_set_margin_top(groups, nightcap::ui::kPageMarginTop);
+    gtk_widget_set_margin_bottom(groups, nightcap::ui::kPageMarginTop);
+    gtk_widget_set_margin_start(groups, nightcap::ui::kPageMargin);
+    gtk_widget_set_margin_end(groups, nightcap::ui::kPageMargin);
     GtkWidget* clamp = adw_clamp_new();
-    adw_clamp_set_maximum_size(ADW_CLAMP(clamp), 720);
-    adw_clamp_set_tightening_threshold(ADW_CLAMP(clamp), 720);
+    adw_clamp_set_maximum_size(ADW_CLAMP(clamp), nightcap::ui::kPageMaxWidth);
+    adw_clamp_set_tightening_threshold(ADW_CLAMP(clamp),
+                                       nightcap::ui::kPageMaxWidth);
     adw_clamp_set_child(ADW_CLAMP(clamp), groups);
     GtkWidget* page_widget = gtk_scrolled_window_new();
     gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(page_widget),
@@ -3292,6 +3726,20 @@ GtkWidget* BuildPages(SettingsWindow* window) {
   return stack;
 }
 
+// Home's banner runs under a clear header bar; the other pages keep theirs.
+void OnVisiblePage(GObject*, GParamSpec*, gpointer user_data) {
+  auto* window = static_cast<SettingsWindow*>(user_data);
+  const bool home =
+      g_strcmp0(gtk_stack_get_visible_child_name(window->stack), "home") == 0;
+  adw_toolbar_view_set_extend_content_to_top_edge(window->content_toolbar, home);
+  adw_header_bar_set_show_title(window->content_header, !home);
+  if (home) {
+    gtk_widget_add_css_class(GTK_WIDGET(window->content_header), "over-banner");
+  } else {
+    gtk_widget_remove_css_class(GTK_WIDGET(window->content_header), "over-banner");
+  }
+}
+
 // The sidebar of pages beside the settings of the chosen one.
 GtkWidget* BuildSplitView(SettingsWindow* window,
                           AdwApplicationWindow* window_widget) {
@@ -3304,10 +3752,19 @@ GtkWidget* BuildSplitView(SettingsWindow* window,
   window->toasts = ADW_TOAST_OVERLAY(toasts);
   adw_toast_overlay_set_child(window->toasts, BuildPages(window));
   GtkWidget* toolbar = adw_toolbar_view_new();
-  adw_toolbar_view_add_top_bar(ADW_TOOLBAR_VIEW(toolbar),
-                               adw_header_bar_new());
+  GtkWidget* header = adw_header_bar_new();
+  window->content_toolbar = ADW_TOOLBAR_VIEW(toolbar);
+  window->content_header = ADW_HEADER_BAR(header);
+  adw_toolbar_view_add_top_bar(ADW_TOOLBAR_VIEW(toolbar), header);
+  g_signal_connect(window->stack, "notify::visible-child-name",
+                   G_CALLBACK(OnVisiblePage), window);
+  OnVisiblePage(nullptr, nullptr, window);
   adw_toolbar_view_add_bottom_bar(ADW_TOOLBAR_VIEW(toolbar),
                                   BuildNotice(window));
+  if (window->launch_bar != nullptr) {
+    adw_toolbar_view_add_bottom_bar(ADW_TOOLBAR_VIEW(toolbar),
+                                    window->launch_bar);
+  }
   adw_toolbar_view_set_content(ADW_TOOLBAR_VIEW(toolbar), toasts);
   window->content_page = adw_navigation_page_new(toolbar, "Settings");
   adw_navigation_split_view_set_content(window->split, window->content_page);
@@ -3317,6 +3774,23 @@ GtkWidget* BuildSplitView(SettingsWindow* window,
       window->split,
       adw_navigation_page_new(BuildSidebar(window), "Nightcap"));
 
+  // The launcher's four-tile rows go to two a line before tiles get too
+  // narrow. The last matching breakpoint wins, so the narrow one repeats it.
+  GValue two = G_VALUE_INIT;
+  g_value_init(&two, G_TYPE_UINT);
+  g_value_set_uint(&two, 2);
+  const auto two_a_line = [&](AdwBreakpoint* breakpoint) {
+    for (GtkWidget* row : window->tile_rows) {
+      adw_breakpoint_add_setter(breakpoint, G_OBJECT(row), "min-children-per-line", &two);
+      adw_breakpoint_add_setter(breakpoint, G_OBJECT(row), "max-children-per-line", &two);
+    }
+  };
+  if (!window->tile_rows.empty()) {
+    AdwBreakpoint* medium =
+        adw_breakpoint_new(adw_breakpoint_condition_parse("max-width: 940sp"));
+    two_a_line(medium);
+    adw_application_window_add_breakpoint(window_widget, medium);
+  }
   AdwBreakpoint* narrow =
       adw_breakpoint_new(adw_breakpoint_condition_parse("max-width: 620sp"));
   GValue collapsed = G_VALUE_INIT;
@@ -3324,6 +3798,8 @@ GtkWidget* BuildSplitView(SettingsWindow* window,
   g_value_set_boolean(&collapsed, TRUE);
   adw_breakpoint_add_setter(narrow, G_OBJECT(split), "collapsed", &collapsed);
   g_value_unset(&collapsed);
+  two_a_line(narrow);
+  g_value_unset(&two);
   adw_application_window_add_breakpoint(window_widget, narrow);
   return split;
 }
@@ -3357,10 +3833,7 @@ gboolean OnCloseRequest(GtkWindow*, gpointer user_data) {
   SaveStepped(window);
   const Row* edited = nullptr;
   for (const Row& row : window->rows) {
-    if ((row.setting->kind == SettingKind::kText ||
-         row.setting->kind == SettingKind::kPassword ||
-         row.setting->kind == SettingKind::kFile) &&
-        row.shown != gtk_editable_get_text(GTK_EDITABLE(row.widget))) {
+    if (TextEdited(row)) {
       edited = &row;
       break;
     }
@@ -3394,6 +3867,11 @@ void OnWindowDestroy(GtkWidget*, gpointer user_data) {
     g_source_remove(window->fleasion_timer);
     window->fleasion_timer = 0;
   }
+  StopNoticeTimer(window);
+  if (window->game_timer != 0) {
+    g_source_remove(window->game_timer);
+    window->game_timer = 0;
+  }
   if (window->stepped_timer != 0) {
     g_source_remove(window->stepped_timer);
     window->stepped_timer = 0;
@@ -3419,7 +3897,7 @@ void OnActivate(GtkApplication* application, gpointer user_data) {
 
   GtkWidget* window_widget = adw_application_window_new(application);
   window->widget = window_widget;
-  gtk_window_set_title(GTK_WINDOW(window_widget), "Nightcap Settings");
+  gtk_window_set_title(GTK_WINDOW(window_widget), "Nightcap");
   // Taller than a 1366x768 screen; window managers shrink it to fit there.
   gtk_window_set_default_size(GTK_WINDOW(window_widget), 1040, 800);
   gtk_widget_set_size_request(window_widget, 360, 420);
@@ -3431,7 +3909,8 @@ void OnActivate(GtkApplication* application, gpointer user_data) {
 
   GtkWidget* content = nullptr;
   std::string error;
-  if (window->document.Load(&error)) {
+  const bool loaded = window->document.Load(&error);
+  if (loaded) {
     FindAudioDevices(window);
     content = BuildSplitView(window, ADW_APPLICATION_WINDOW(window_widget));
     RefreshRows(window);
@@ -3447,12 +3926,15 @@ void OnActivate(GtkApplication* application, gpointer user_data) {
   adw_application_window_set_content(ADW_APPLICATION_WINDOW(window_widget),
                                      content);
   gtk_window_present(GTK_WINDOW(window_widget));
+  if (loaded && nightcap::ui::ShouldAskAboutLinks(window->links_marker)) {
+    AskAboutLinks(window);
+  }
 }
 
 }  // namespace
 
 int main(int argc, char* argv[]) {
-  g_set_application_name("Nightcap Settings");
+  g_set_application_name("Nightcap");
   const mocktail::runtime::RuntimePaths paths =
       mocktail::runtime::RuntimePaths::FromEnvironment(
           mocktail::runtime::ProcessEnvironment());
@@ -3478,6 +3960,21 @@ int main(int argc, char* argv[]) {
   window.roblox_version = mocktail::runtime::ActiveVersionName(paths);
   window.restart_program =
       absolute_path(mocktail::runtime::kRestartProgramVariable);
+  window.servers_file =
+      nightcap::session::ServerHistoryFile(paths.state_root());
+  window.links_marker = nightcap::ui::LinksAskedMarker(paths.state_root());
+  window.place_cache = nightcap::places::PlaceCacheDir(paths.cache_root());
+  window.play_program = absolute_path(nightcap::launcher::kPlayProgramVariable);
+  // `mocktail` passes these; GApplication must not see them.
+  int options = 1;
+  if (argc >= 3 && std::string_view(argv[1]) == "--page" &&
+      std::string_view(argv[2]) == "settings") {
+    window.start_on_settings = true;
+    options = 3;
+  }
+  if (options < argc && std::string_view(argv[options]) == "--") {
+    window.game_options.assign(argv + options + 1, argv + argc);
+  }
 
   // The application ID matches the desktop entry so the window gets
   // Nightcap's icon. Nightcap itself does not own the name on the session
@@ -3485,8 +3982,21 @@ int main(int argc, char* argv[]) {
   AdwApplication* application =
       adw_application_new(kApplicationId, G_APPLICATION_NON_UNIQUE);
   g_signal_connect(application, "activate", G_CALLBACK(OnActivate), &window);
-  const int status =
-      g_application_run(G_APPLICATION(application), argc, argv);
+  const int status = g_application_run(G_APPLICATION(application), 1, argv);
   g_object_unref(application);
-  return status;
+  if (!window.pending_game) return status;
+  std::vector<char*> arguments;
+  for (std::string& argument : window.pending_game->arguments) {
+    arguments.push_back(argument.data());
+  }
+  arguments.push_back(nullptr);
+  std::vector<char*> environment;
+  for (std::string& variable : window.pending_game->environment) {
+    environment.push_back(variable.data());
+  }
+  environment.push_back(nullptr);
+  std::fflush(nullptr);
+  execve(arguments.front(), arguments.data(), environment.data());
+  std::fprintf(stderr, "cannot start Nightcap: %s\n", std::strerror(errno));
+  return EXIT_FAILURE;
 }

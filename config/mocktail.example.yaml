@@ -32,6 +32,20 @@ runtime:
   # active verified payload.
   # roblox_library: /absolute/path/to/libroblox.so
 
+launcher:
+  # Integer 0-100 (default: 20): servers kept in servers.json in the state
+  # folder. 0 keeps none and empties the list.
+  server_history: 20
+  # Boolean (default: false): start the game without showing the launcher.
+  open_game_directly: false
+  # Up to 4 setting keys, comma-separated: the quick settings on the launcher's Home.
+  # quick_settings: graphics.frame_rate_limit,overlay.fps
+  # String (default: nightcap): Home's banner. nightcap, off, or custom.
+  home_background: nightcap
+  # home_background_image: /home/you/Pictures/dusk.jpg
+  # Integer 50-100 (default: 100): the launcher window's opacity in percent.
+  window_opacity: 100
+
 auth:
   use_libsecret: false
 

@@ -5,10 +5,27 @@ Release notes on GitHub are taken from the matching section here.
 
 ## [Unreleased]
 
+### Added
+
+- A launcher opens before Roblox. Home has a Nightcap banner with four quick settings (Edit picks which)
+  and your three latest servers to rejoin, with each game's name and icon. Settings > Appearance sets
+  the banner's background: Nightcap's night scene, Off, or a picture of your own, and the window's
+  opacity, from 50 to 100 percent, so the desktop can show through. Servers lists your
+  history by day and joins a place ID, a roblox.com game page or a server link from a game's server list.
+  "Skip launcher" in the launcher or Settings > Advanced starts Roblox directly. Restarts and links skip it.
+  "Open Roblox links" in Settings > Advanced makes Play and server links on roblox.com open Nightcap.
+  The launcher asks once, the first time it opens, if another app opens them.
+  Settings in the app menu opens the launcher on its settings pages. `--play` starts the game without it.
+  While the game is open Play is grayed out, and Join and Rejoin move the running game to that server.
+- Nightcap remembers the servers you join, with the code of a private server, in `servers.json` in its
+  state folder. `launcher.server_history` sets how many it keeps: 20 by default, up to 100, or 0 for none.
+
 ### Fixed
 
 - Enabling lsfg-vk frame generation no longer leaves Roblox with no window. The frame generator's own
   Vulkan instance and device were adopted as the game's, so Roblox's first frame was never presented.
+- Private server share links open their server, and a Roblox link Nightcap can't open shows why instead of
+  doing nothing.
 
 ## [0.6.1] - 2026-12-08
 

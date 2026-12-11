@@ -45,6 +45,8 @@ enum class SettingKind {
   kFont,
   kCursor,
   kSound,
+  // On when the desktop's default apps send Roblox links to Nightcap.
+  kLinkHandler,
 };
 
 struct SettingChoice {
@@ -70,6 +72,8 @@ struct Setting {
   // What a kNumber row shows in place of 0, when 0 turns the setting off.
   std::string_view zero_label = {};
   bool live = false;
+  // Changes only this window, which applies it on save, Roblox running or not.
+  bool applies_here = false;
   // A kToggle that asks before it is turned off. Empty for no question.
   std::string_view confirm_off_title = {};
   std::string_view confirm_off_body = {};

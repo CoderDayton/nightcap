@@ -311,6 +311,16 @@ TEST(CommandLineTest, SettingsIsATypedAuxiliaryMode) {
   EXPECT_EQ(result.options.mode, CommandMode::kSettings);
 }
 
+TEST(CommandLineTest, PlayStartsTheGameWithoutTheLauncher) {
+  const std::array<const char*, 2> play = {"mocktail", "--play"};
+  const CommandLineParseResult result = ParseCommandLine(play.size(), play.data());
+  ASSERT_TRUE(result) << result.error;
+  EXPECT_EQ(result.options.mode, CommandMode::kRun);
+  EXPECT_TRUE(result.options.play);
+  const std::array<const char*, 3> both = {"mocktail", "--settings", "--play"};
+  EXPECT_FALSE(ParseCommandLine(both.size(), both.data()));
+}
+
 TEST(CommandLineTest, SettingsMustBeUsedOnItsOwn) {
   for (const std::array<const char*, 3>& arguments :
        {std::array<const char*, 3>{"mocktail", "--settings", "--headless"},
@@ -330,7 +340,7 @@ TEST(CommandLineTest, UsageContainsEverySupportedOption) {
   for (const char* option :
        {"--roblox-lib", "--headless", "--windowed", "--graphics",
         "--allow-unverified-build", "--force-run-latest", "--launch-uri",
-        "--profile", "--settings", "--help"}) {
+        "--profile", "--settings", "--play", "--help"}) {
     EXPECT_NE(usage.find(option), std::string::npos) << option;
   }
   EXPECT_EQ(usage.find("--login"), std::string::npos);
@@ -343,6 +353,73 @@ TEST(CommandLineTest, UsageContainsEverySupportedOption) {
   EXPECT_EQ(usage.find("Normal startup uses rbx_bin/libroblox.so"),
             std::string::npos);
   EXPECT_EQ(usage.find("--launch-request-json"), std::string::npos);
+}
+
+TEST(CommandLineTest, MarksRobloxLinksItCannotOpen) {
+  for (const char* link : {"roblox://navigation/game_details?gameId=1",
+                           "roblox-player:1+launchmode:play"}) {
+    const std::array<const char*, 2> positional = {"mocktail", link};
+    const CommandLineParseResult result =
+        ParseCommandLine(positional.size(), positional.data());
+    EXPECT_FALSE(result) << link;
+    EXPECT_TRUE(result.launch_link_rejected) << link;
+
+    const std::array<const char*, 3> option = {"mocktail", "--launch-uri", link};
+    const CommandLineParseResult flagged =
+        ParseCommandLine(option.size(), option.data());
+    EXPECT_FALSE(flagged) << link;
+    EXPECT_TRUE(flagged.launch_link_rejected) << link;
+  }
+  for (const char* typo : {"--windowd", "windowed"}) {
+    const std::array<const char*, 2> arguments = {"mocktail", typo};
+    const CommandLineParseResult result =
+        ParseCommandLine(arguments.size(), arguments.data());
+    EXPECT_FALSE(result) << typo;
+    EXPECT_FALSE(result.launch_link_rejected) << typo;
+  }
+}
+
+TEST(CommandLineTest, OpensAServerShareLinkThroughItsResolvedLink) {
+  constexpr char kShareLink[] =
+      "roblox://navigation/share_links?code=4f2a9c0d1e&type=Server";
+  std::string asked;
+  const ShareLinkResolver resolve = [&](std::string_view code,
+                                        std::string* link) {
+    asked = std::string(code);
+    *link = "roblox://experiences/start?placeId=920587237&linkCode=abc_123";
+    return Status::Ok();
+  };
+  for (const bool as_option : {false, true}) {
+    std::vector<const char*> arguments = {"mocktail"};
+    if (as_option) arguments.push_back("--launch-uri");
+    arguments.push_back(kShareLink);
+    const CommandLineParseResult result =
+        ParseCommandLine(arguments.size(), arguments.data(), resolve);
+    ASSERT_TRUE(result) << result.error;
+    EXPECT_EQ(asked, "4f2a9c0d1e");
+    // The scrub erases argv by this length, so it stays the share link.
+    EXPECT_EQ(result.options.raw_launch_argument, kShareLink);
+    EXPECT_EQ(result.options.launch_argument_index, as_option ? 2 : 1);
+    EXPECT_NE(result.options.launch_request_json.find("920587237"),
+              std::string::npos);
+    EXPECT_NE(result.options.launch_request_json.find("abc_123"),
+              std::string::npos);
+  }
+}
+
+TEST(CommandLineTest, ReportsAShareLinkItCannotResolve) {
+  const std::array<const char*, 2> arguments = {
+      "mocktail", "roblox://navigation/share_links?code=4f2a&type=Server"};
+  const CommandLineParseResult result = ParseCommandLine(
+      arguments.size(), arguments.data(), [](std::string_view, std::string*) {
+        return Status::Error(StatusCode::kUnavailable,
+                             "Sign in to Roblox in Nightcap first");
+      });
+  EXPECT_FALSE(result);
+  EXPECT_TRUE(result.launch_link_rejected);
+  EXPECT_NE(result.error.find("Sign in to Roblox in Nightcap first"),
+            std::string::npos);
+  EXPECT_TRUE(result.options.raw_launch_argument.empty());
 }
 
 }  // namespace

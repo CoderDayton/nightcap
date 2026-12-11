@@ -1,6 +1,8 @@
 // Modified by vii from komaruworld/mocktail. See README "About this fork".
 #include "runtime/runtime_config.h"
 
+#include "runtime/server_history.h"
+
 #include <algorithm>
 #include <array>
 #include <cerrno>
@@ -265,6 +267,8 @@ RuntimeConfig RuntimeConfig::FromEnvironment(const Environment& environment) {
   RuntimeConfig config;
   config.headless_ = LegacyEnabled(environment, "MOCKTAIL_HEADLESS");
   config.use_libsecret_ = environment.GetOr("MOCKTAIL_USE_LIBSECRET", "0") == "1";
+  config.open_game_directly_ =
+      environment.GetOr("NIGHTCAP_OPEN_GAME_DIRECTLY", "0") == "1";
   config.roblox_library_path_ = environment.GetOr(
       "ROBLOX_LIB_PATH", config.roblox_library_path_.string());
   config.graphics_backend_name_ = environment.GetOr(
@@ -302,6 +306,12 @@ RuntimeConfig RuntimeConfig::FromEnvironment(const Environment& environment) {
     config.overlay_.valid = config.overlay_.valid && parsed.has_value();
     config.overlay_.location_offset =
         parsed.value_or(config.overlay_.location_offset);
+  }
+  if (const auto servers = environment.Get("NIGHTCAP_SERVER_HISTORY");
+      servers.has_value()) {
+    config.server_history_ =
+        nightcap::session::ParseServerHistoryLimit(*servers).value_or(
+            config.server_history_);
   }
   const std::optional<std::string> configured_device =
       environment.Get("MOCKTAIL_DEVICE_PROFILE");

@@ -42,6 +42,9 @@ std::vector<SettingsPage> MarkLive(std::vector<SettingsPage> pages) {
             key == "audio.output_device") {
           setting.live = true;
         }
+        setting.applies_here = key == "launcher.home_background" ||
+                               key == "launcher.home_background_image" ||
+                               key == "launcher.window_opacity";
       }
     }
   }
@@ -813,6 +816,37 @@ const std::vector<SettingsPage>& SettingsPages() {
             false,
             "The sky in games. A new pick shows the next time Nightcap "
             "starts. Right-click a sky to remove it."},
+           {"Launcher",
+            {
+                {"launcher.home_background",
+                 "Home background",
+                 "The banner at the top of Home.",
+                 SettingKind::kChoice,
+                 {
+                     {"nightcap", "Nightcap"},
+                     {"off", "Off"},
+                     {"custom", "Custom"},
+                 },
+                 "nightcap",
+                 {}},
+                {"launcher.home_background_image", "Custom picture", "",
+                 SettingKind::kFile, {}, "", {}},
+                {"launcher.window_opacity",
+                 "Window opacity",
+                 "Below 100 your desktop shows through this window.",
+                 SettingKind::kNumber,
+                 {},
+                 "100",
+                 {},
+                 50,
+                 100,
+                 5},
+            },
+            {},
+            {},
+            false,
+            "Custom shows your picture, darkened on the left so the text "
+            "stays readable. Without a picture it is Off."},
        }},
       {"sounds",
        "Sounds",
@@ -1222,6 +1256,38 @@ const std::vector<SettingsPage>& SettingsPages() {
             false,
             "Leave the Roblox library empty to run the verified build "
             "Nightcap downloads."},
+           {"Launcher",
+            {
+                {"launcher.open_game_directly",
+                 "Skip launcher",
+                 "Start Roblox without showing Home. Turn this off here to "
+                 "see Home again.",
+                 SettingKind::kToggle,
+                 {},
+                 "false",
+                 {}},
+                {"launcher.server_history",
+                 "Servers to remember",
+                 "Kept in servers.json in the state folder, with the codes "
+                 "of private servers. Off keeps none and empties the list "
+                 "when Nightcap next starts.",
+                 SettingKind::kNumber,
+                 {},
+                 "20",
+                 {},
+                 0,
+                 nightcap::session::kServerHistoryMax,
+                 1,
+                 "Off"},
+                {"roblox_links",
+                 "Open Roblox links",
+                 "Play buttons and server links on the Roblox website open "
+                 "Nightcap. Off gives them back to the desktop's default.",
+                 SettingKind::kLinkHandler,
+                 {},
+                 "",
+                 {}},
+            }},
            {"Files",
             {
                 {"roblox_cache",
@@ -1617,6 +1683,7 @@ bool SettingsDocument::IsChanged(const Setting& setting) const {
     case SettingKind::kFont:
     case SettingKind::kCursor:
     case SettingKind::kSound:
+    case SettingKind::kLinkHandler:
       return false;
   }
   return false;

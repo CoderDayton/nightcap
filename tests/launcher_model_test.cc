@@ -1,0 +1,223 @@
+#include "ui/launcher_model.h"
+
+#include <gtest/gtest.h>
+#include <stdlib.h>
+#include <time.h>
+
+#include <string>
+#include <vector>
+
+namespace nightcap::ui {
+
+using namespace mocktail::ui;
+namespace {
+
+using nightcap::session::PastServer;
+
+std::vector<std::string> Keys(const std::vector<const Setting*>& settings) {
+  std::vector<std::string> keys;
+  for (const Setting* setting : settings) keys.emplace_back(setting->key);
+  return keys;
+}
+
+// Local noon on 2026-12-10, so day labels don't depend on the machine's zone.
+std::time_t Noon() {
+  std::tm day{};
+  day.tm_year = 2026 - 1900;
+  day.tm_mon = 11;
+  day.tm_mday = 10;
+  day.tm_hour = 12;
+  day.tm_isdst = -1;
+  return std::mktime(&day);
+}
+
+PastServer Played(std::int64_t place, std::time_t when, std::string join = "") {
+  PastServer server;
+  server.place_id = place;
+  server.job_id = "6f1d6a0e-5c1b-4d0e-9a51-1b2c3d4e5f60";
+  server.public_server = join.empty();
+  server.join_type = join;
+  if (join == "private") server.link_code = "abc";
+  if (join == "reserved") server.access_code = "def";
+  server.last_played = when;
+  return server;
+}
+
+TEST(LauncherModelTest, DefaultsToFourUsefulSettings) {
+  EXPECT_EQ(Keys(ChosenQuickSettings("")),
+            (std::vector<std::string>{"graphics.frame_rate_limit",
+                                      "overlay.fps",
+                                      "integrations.discord_rpc.enabled",
+                                      "integrations.fleasion.enabled"}));
+}
+
+TEST(LauncherModelTest, KeepsTheSavedOrderAndDropsWhatItCannotShow) {
+  EXPECT_EQ(Keys(ChosenQuickSettings(
+                "overlay.ping,nope,overlay.ping,window.width,overlay.fps")),
+            (std::vector<std::string>{"overlay.ping", "overlay.fps"}));
+}
+
+TEST(LauncherModelTest, ShowsAtMostFour) {
+  EXPECT_EQ(ChosenQuickSettings("overlay.fps,overlay.ping,"
+                                "integrations.fleasion.enabled,"
+                                "integrations.discord_rpc.enabled,"
+                                "graphics.frame_rate_limit")
+                .size(),
+            kQuickSettingsMax);
+}
+
+TEST(LauncherModelTest, TheVariableOverridesTheSavedChoiceForOneRun) {
+  EXPECT_EQ(std::string(kQuickSettingsVariable), "NIGHTCAP_QUICK_SETTINGS");
+  EXPECT_EQ(QuickSettingsInUse("overlay.fps", nullptr), "overlay.fps");
+  EXPECT_EQ(QuickSettingsInUse("overlay.fps", "overlay.ping"), "overlay.ping");
+  // Set but empty means the defaults, as for an unset key.
+  EXPECT_EQ(QuickSettingsInUse("overlay.fps", ""), "");
+}
+
+TEST(LauncherModelTest, HomeBackgroundDefaultsToTheNightcapScene) {
+  EXPECT_EQ(HomeBackgroundInUse("", nullptr, "", nullptr).kind,
+            HomeBackground::kNightcap);
+  EXPECT_EQ(HomeBackgroundInUse("nightcap", nullptr, "", nullptr).kind,
+            HomeBackground::kNightcap);
+  // A value from a newer release shows the scene rather than nothing.
+  EXPECT_EQ(HomeBackgroundInUse("aurora", nullptr, "", nullptr).kind,
+            HomeBackground::kNightcap);
+  EXPECT_EQ(HomeBackgroundInUse("off", nullptr, "", nullptr).kind,
+            HomeBackground::kOff);
+}
+
+TEST(LauncherModelTest, CustomHomeBackgroundNeedsAnAbsolutePicture) {
+  const HomeBackgroundChoice custom =
+      HomeBackgroundInUse("custom", nullptr, "/home/a/dusk.jpg", nullptr);
+  EXPECT_EQ(custom.kind, HomeBackground::kCustom);
+  EXPECT_EQ(custom.image, "/home/a/dusk.jpg");
+  EXPECT_EQ(HomeBackgroundInUse("custom", nullptr, "", nullptr).kind,
+            HomeBackground::kOff);
+  EXPECT_EQ(HomeBackgroundInUse("custom", nullptr, "dusk.jpg", nullptr).kind,
+            HomeBackground::kOff);
+  // The picture is kept but unused while another background is chosen.
+  EXPECT_EQ(HomeBackgroundInUse("off", nullptr, "/home/a/dusk.jpg", nullptr).image,
+            "");
+}
+
+TEST(LauncherModelTest, HomeBackgroundVariablesOverrideForOneRun) {
+  EXPECT_EQ(std::string(kHomeBackgroundVariable), "NIGHTCAP_HOME_BACKGROUND");
+  EXPECT_EQ(std::string(kHomeBackgroundImageVariable),
+            "NIGHTCAP_HOME_BACKGROUND_IMAGE");
+  EXPECT_EQ(HomeBackgroundInUse("nightcap", "off", "", nullptr).kind,
+            HomeBackground::kOff);
+  const HomeBackgroundChoice custom =
+      HomeBackgroundInUse("custom", nullptr, "/a.png", "/b.png");
+  EXPECT_EQ(custom.image, "/b.png");
+}
+
+TEST(LauncherModelTest, WindowOpacityIsAPercentFromFiftyToAHundred) {
+  EXPECT_EQ(std::string(kWindowOpacityVariable), "NIGHTCAP_WINDOW_OPACITY");
+  EXPECT_EQ(WindowOpacityInUse("", nullptr), 100);
+  EXPECT_EQ(WindowOpacityInUse("80", nullptr), 80);
+  EXPECT_EQ(WindowOpacityInUse("80", "60"), 60);
+  // Anything out of range or not a number keeps the window solid.
+  EXPECT_EQ(WindowOpacityInUse("20", nullptr), 100);
+  EXPECT_EQ(WindowOpacityInUse("101", nullptr), 100);
+  EXPECT_EQ(WindowOpacityInUse("80%", nullptr), 100);
+}
+
+TEST(LauncherModelTest, NothingValidFallsBackToTheDefaults) {
+  EXPECT_EQ(ChosenQuickSettings("nope,window.width").size(), 4u);
+}
+
+TEST(LauncherModelTest, OffersOnlySwitchesAndChoices) {
+  const std::vector<QuickSettingCandidate> candidates = QuickSettingCandidates();
+  ASSERT_FALSE(candidates.empty());
+  for (const QuickSettingCandidate& candidate : candidates) {
+    const SettingKind kind = candidate.setting->kind;
+    EXPECT_TRUE(kind == SettingKind::kToggle || kind == SettingKind::kChoice ||
+                kind == SettingKind::kFrameRate)
+        << candidate.setting->key;
+    // A tile has no room for the question these ask before turning off.
+    EXPECT_TRUE(candidate.setting->confirm_off_body.empty())
+        << candidate.setting->key;
+    EXPECT_FALSE(candidate.page_title.empty());
+    // Home could not turn these back off.
+    EXPECT_NE(candidate.setting->key, "runtime.headless");
+    EXPECT_NE(candidate.setting->key, "launcher.open_game_directly");
+  }
+  for (const Setting* chosen : ChosenQuickSettings("")) {
+    bool offered = false;
+    for (const QuickSettingCandidate& candidate : candidates) {
+      offered = offered || candidate.setting == chosen;
+    }
+    EXPECT_TRUE(offered) << chosen->key;
+  }
+}
+
+TEST(LauncherModelTest, GivesEachSettingItsGroupForContext) {
+  for (const QuickSettingCandidate& candidate : QuickSettingCandidates()) {
+    if (candidate.setting->key == "overlay.fps") {
+      EXPECT_EQ(candidate.context, "Performance overlay");
+    }
+    EXPECT_FALSE(candidate.context.empty()) << candidate.setting->key;
+  }
+  EXPECT_EQ(QuickSettingContext("overlay.fps"), "Performance overlay");
+  EXPECT_EQ(QuickSettingContext("nope"), "");
+}
+
+TEST(LauncherModelTest, FormatsWhatItParses) {
+  const std::string saved = FormatQuickSettings(ChosenQuickSettings(""));
+  EXPECT_EQ(saved,
+            "graphics.frame_rate_limit,overlay.fps,"
+            "integrations.discord_rpc.enabled,integrations.fleasion.enabled");
+  EXPECT_EQ(Keys(ChosenQuickSettings(saved)),
+            Keys(ChosenQuickSettings("")));
+}
+
+TEST(LauncherModelTest, GroupsRejoinableServersByDayWithoutTeleports) {
+  const std::time_t now = Noon();
+  const std::vector<PastServer> servers = {
+      Played(1, now - 600), Played(2, now - 3600, "teleport"),
+      Played(3, now - 7200, "private"), Played(4, now - 86400, "reserved"),
+      Played(5, now - 3 * 86400)};
+  const std::vector<ServerDay> days = GroupServersByDay(servers, now);
+  ASSERT_EQ(days.size(), 3u);
+  EXPECT_EQ(days[0].label, "Today");
+  ASSERT_EQ(days[0].servers.size(), 2u);
+  EXPECT_EQ(days[0].servers[0].place_id, 1);
+  EXPECT_EQ(days[0].servers[1].place_id, 3);
+  EXPECT_EQ(days[1].label, "Yesterday");
+  EXPECT_EQ(days[2].label, "Monday");
+}
+
+TEST(LauncherModelTest, RecentServersSkipTeleportsAndRepeats) {
+  const std::time_t now = Noon();
+  PastServer again = Played(1, now - 900);
+  again.job_id = "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d";
+  const std::vector<PastServer> recent = RecentServers(
+      {Played(1, now - 60), Played(2, now - 120, "teleport"), again,
+       Played(3, now - 300), Played(4, now - 400), Played(5, now - 500)},
+      4);
+  ASSERT_EQ(recent.size(), 4u);
+  EXPECT_EQ(recent[0].place_id, 1);
+  EXPECT_EQ(recent[1].place_id, 3);
+  EXPECT_EQ(recent[3].place_id, 5);
+}
+
+TEST(LauncherModelTest, NamesAndLabels) {
+  const std::time_t now = Noon();
+  PastServer named = Played(920587237, now - 120);
+  EXPECT_EQ(ServerName(named), "Place 920587237");
+  named.place_name = "Tower Climb";
+  EXPECT_EQ(ServerName(named), "Tower Climb");
+  EXPECT_EQ(ServerKind(named), "Public");
+  EXPECT_EQ(ServerKind(Played(1, now, "private")), "Private");
+  EXPECT_EQ(ServerKind(Played(1, now, "reserved")), "Reserved");
+  EXPECT_EQ(PlayedAgo(now - 30, now), "Just now");
+  EXPECT_EQ(PlayedAgo(now - 120, now), "2 minutes ago");
+  EXPECT_EQ(PlayedAgo(now - 3600, now), "1 hour ago");
+  EXPECT_EQ(PlayedAgo(now - 86400, now), "Yesterday");
+  EXPECT_EQ(PlayedAgo(now - 3 * 86400, now), "Monday");
+  EXPECT_EQ(PlayedAgo(now - 30 * 86400, now), "Nov 10");
+  EXPECT_EQ(PlayedAgo(now - 366 * 86400, now), "Dec 9, 2025");
+}
+
+}  // namespace
+}  // namespace nightcap::ui

@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "accessible_rows.h"
+#include "launcher_pages.h"
 #include "plugins/capability.h"
 #include "plugins/prefs.h"
 #include "ui/plugins_page_model.h"
@@ -127,15 +128,16 @@ GtkWidget* Button(const char* label, GCallback clicked, gpointer data) {
   return button;
 }
 
-// Scrolls `box` in the same 720 px clamp as the other pages.
+// Scrolls `box` in the same clamp as the other pages.
 GtkWidget* Scroller(GtkWidget* box) {
-  gtk_widget_set_margin_top(box, 24);
-  gtk_widget_set_margin_bottom(box, 24);
-  gtk_widget_set_margin_start(box, 14);
-  gtk_widget_set_margin_end(box, 14);
+  gtk_widget_set_margin_top(box, nightcap::ui::kPageMarginTop);
+  gtk_widget_set_margin_bottom(box, nightcap::ui::kPageMarginTop);
+  gtk_widget_set_margin_start(box, nightcap::ui::kPageMargin);
+  gtk_widget_set_margin_end(box, nightcap::ui::kPageMargin);
   GtkWidget* clamp = adw_clamp_new();
-  adw_clamp_set_maximum_size(ADW_CLAMP(clamp), 720);
-  adw_clamp_set_tightening_threshold(ADW_CLAMP(clamp), 720);
+  adw_clamp_set_maximum_size(ADW_CLAMP(clamp), nightcap::ui::kPageMaxWidth);
+  adw_clamp_set_tightening_threshold(ADW_CLAMP(clamp),
+                                     nightcap::ui::kPageMaxWidth);
   adw_clamp_set_child(ADW_CLAMP(clamp), box);
   GtkWidget* scroller = gtk_scrolled_window_new();
   gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(scroller), GTK_POLICY_NEVER,
