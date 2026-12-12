@@ -2260,30 +2260,15 @@ extern "C" void mocktail_before_soinfo_constructors(const char* realpath,
   if (g_libroblox_ctor_end_index < g_libroblox_ctor_start_index) {
     g_libroblox_ctor_end_index = g_libroblox_ctor_start_index;
   }
-  uintptr_t* init_array =
-      reinterpret_cast<uintptr_t*>(base + init_array_offset);
-
-  long ctor_page_size = sysconf(_SC_PAGESIZE);
-  if (ctor_page_size > 0) {
-    uintptr_t addr = reinterpret_cast<uintptr_t>(init_array);
-    uintptr_t page = addr & ~(static_cast<uintptr_t>(ctor_page_size) - 1);
-    const size_t span =
-        (kCtorCount * sizeof(uintptr_t)) + static_cast<size_t>(ctor_page_size);
-    mprotect(reinterpret_cast<void*>(page), span, PROT_READ | PROT_WRITE);
-  }
-
-  g_original_ctors.clear();
-  g_original_ctors.reserve(kCtorCount);
-  for (size_t i = 0; i < kCtorCount; ++i) {
-    g_original_ctors.push_back(init_array[i]);
-    init_array[i] = reinterpret_cast<uintptr_t>(MocktailConstructorWrapper);
-  }
-  std::cout << "  [compat] wrapping .init_array @+0x" << std::hex
+  const uintptr_t* init_array =
+      reinterpret_cast<const uintptr_t*>(base + init_array_offset);
+  g_original_ctors.assign(init_array, init_array + kCtorCount);
+  std::cout << "  [compat] copied .init_array @+0x" << std::hex
             << init_array_offset << std::dec << " count=" << kCtorCount
             << '\n'
             << std::flush;
-  std::cout << "  [compat] Wrapped " << kCtorCount
-            << " constructors for typed replay"
+  std::cout << "  [compat] Replaying " << kCtorCount
+            << " constructors from the copy"
             << (LibRobloxConstructorTraceEnabled() ? " with trace" : "")
             << '\n'
             << std::flush;
@@ -2306,6 +2291,18 @@ extern "C" void mocktail_before_soinfo_constructors(const char* realpath,
               << std::flush;
   }
 
+}
+
+// Runs the copy taken before the linker's pass, through the wrapper's index
+// filter; true when it ran, so the linker skips Roblox's untouched table.
+static bool RunCopiedLibRobloxConstructors() {
+  if (g_original_ctors.empty()) {
+    return false;
+  }
+  while (g_current_ctor_index < g_original_ctors.size()) {
+    MocktailConstructorWrapper();
+  }
+  return true;
 }
 
 extern "C" bool mocktail_should_skip_soinfo_constructors(const char* realpath) {
@@ -2339,7 +2336,7 @@ extern "C" bool mocktail_should_skip_soinfo_constructors(const char* realpath) {
       std::cout << "  [compat] running libroblox static constructors "
                    "(MOCKTAIL_SKIP_LIBROBLOX_CTORS=0)\n"
                 << std::flush;
-      return false;
+      return RunCopiedLibRobloxConstructors();
     }
     std::cout << "  [compat] skipping libroblox static constructors "
                  "(MOCKTAIL_SKIP_LIBROBLOX_CTORS)\n"
@@ -2352,7 +2349,7 @@ extern "C" bool mocktail_should_skip_soinfo_constructors(const char* realpath) {
     std::cout << "  [compat] running libroblox static constructors "
                  "(MOCKTAIL_RUN_LIBROBLOX_CTORS)\n"
               << std::flush;
-    return false;
+    return RunCopiedLibRobloxConstructors();
   }
 
   if (typed_replay_allowed) {
