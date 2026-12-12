@@ -23,6 +23,7 @@ std::optional<GameServerEndpoint> ParseGameServerLog(std::string_view message);
 
 std::string ParseIpInfoPlace(const nlohmann::json& document);
 
+bool StatsHaveSomethingToShow(bool fps_on, bool ping_on, std::optional<int> ping_ms);
 enum class PingRating { kGood, kFair, kPoor };
 PingRating RatePing(int ping_ms);
 
