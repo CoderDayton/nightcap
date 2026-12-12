@@ -6,6 +6,8 @@
 #include <SDL3/SDL_scancode.h>
 #include <gtest/gtest.h>
 
+#include <cstdint>
+#include <cstring>
 #include <memory>
 #include <string>
 #include <utility>
@@ -70,12 +72,31 @@ void PassKey(JNIEnv* env, jclass clazz, jboolean pressed, jint scan_code,
           static_cast<double>(key_code), static_cast<double>(repeat)});
 }
 
-std::uint8_t g_mouse_behavior = 1;
-std::uint8_t g_mouse_lock_compare = 1;
+std::int32_t g_mouse_behavior = 1;
 
 jboolean GetMouseLockedCenter(JNIEnv* env, jclass clazz) {
   Record("mouse-lock-query", env, clazz, {});
-  return g_mouse_behavior == g_mouse_lock_compare ? JNI_TRUE : JNI_FALSE;
+  return g_mouse_behavior == 1 ? JNI_TRUE : JNI_FALSE;
+}
+
+// Roblox's object, whose window at +8 holds MouseBehavior at +0x10.
+alignas(8) std::uint8_t g_window[0x20];
+alignas(8) std::uint8_t g_object[0x10];
+bool g_window_exists = true;
+
+void* GetRobloxObject(int) {
+  std::memcpy(g_window + 0x10, &g_mouse_behavior, sizeof(g_mouse_behavior));
+  std::uint8_t* window = g_window_exists ? g_window : nullptr;
+  std::memcpy(g_object + 8, &window, sizeof(window));
+  return g_object;
+}
+
+mocktail::runtime::MouseBehaviorRead FakeMouseBehaviorRead() {
+  mocktail::runtime::MouseBehaviorRead read;
+  read.getter = &GetRobloxObject;
+  read.argument = 4;
+  read.offsets = {8, 0x10};
+  return read;
 }
 
 jobject GetTextBoxInfo(JNIEnv* env, jclass clazz) {
@@ -360,11 +381,10 @@ TEST_F(RobloxInputNativeAdapterTest, QueriesExactNativeMouseLockState) {
   EXPECT_EQ(probe_.calls[0].env, vm_->GetJNIEnv());
 }
 
-TEST_F(RobloxInputNativeAdapterTest, ReportsLockCurrentPositionThroughTheCompare) {
+TEST_F(RobloxInputNativeAdapterTest, ReportsLockCurrentPositionByReadingMouseBehavior) {
   g_mouse_behavior = 2;
-  g_mouse_lock_compare = 1;
   RobloxInputSymbols symbols = Symbols();
-  symbols.mouse_lock_compare = &g_mouse_lock_compare;
+  symbols.mouse_behavior = FakeMouseBehaviorRead();
   RobloxInputRuntime runtime(Environment(), symbols);
   ASSERT_TRUE(runtime.Initialize({1280, 720, 1280, 720}, true).ok());
 
@@ -374,8 +394,24 @@ TEST_F(RobloxInputNativeAdapterTest, ReportsLockCurrentPositionThroughTheCompare
   EXPECT_FALSE(lock.center);
   EXPECT_TRUE(lock.current_position);
   EXPECT_TRUE(lock.reports_current_position);
-  EXPECT_EQ(g_mouse_lock_compare, 1);
-  EXPECT_EQ(probe_.calls.size(), 2U);
+  EXPECT_EQ(probe_.calls.size(), 1U);
+  g_mouse_behavior = 1;
+}
+
+TEST_F(RobloxInputNativeAdapterTest, ReportsNoCurrentPositionBeforeTheWindowExists) {
+  g_mouse_behavior = 2;
+  g_window_exists = false;
+  RobloxInputSymbols symbols = Symbols();
+  symbols.mouse_behavior = FakeMouseBehaviorRead();
+  RobloxInputRuntime runtime(Environment(), symbols);
+  ASSERT_TRUE(runtime.Initialize({1280, 720, 1280, 720}, true).ok());
+
+  RobloxMouseLock lock;
+  ASSERT_TRUE(runtime.GetMainWindowMouseLock(&lock).ok());
+
+  EXPECT_FALSE(lock.current_position);
+  EXPECT_FALSE(lock.reports_current_position);
+  g_window_exists = true;
   g_mouse_behavior = 1;
 }
 

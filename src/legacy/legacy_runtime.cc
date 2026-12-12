@@ -7314,14 +7314,20 @@ int mocktail::legacy::Run(const runtime::CommandLineOptions& options,
           raw_vm, jni_vm.get(), &RestoreGameSessionJniEnvironment};
       mocktail::runtime::RobloxInputSymbols input_symbols =
           roblox_capabilities.input;
-      input_symbols.mouse_lock_compare =
-          mocktail::runtime::PrepareLockCenterCompare(reinterpret_cast<void*>(
+      input_symbols.mouse_behavior =
+          mocktail::runtime::FindMouseBehaviorRead(reinterpret_cast<void*>(
               input_symbols.get_main_window_is_mouse_locked_center));
-      std::cerr << (input_symbols.mouse_lock_compare != nullptr
-                        ? "  [input] right drag follows Roblox's camera pan\n"
-                        : "  [input] right drag captures on every press: "
-                          "Roblox's pan state is unreadable\n")
-                << std::flush;
+      if (input_symbols.mouse_behavior.has_value()) {
+        std::fprintf(stderr,
+                     "  [input] right drag follows Roblox's camera pan "
+                     "(MouseBehavior at +0x%x, +0x%x)\n",
+                     input_symbols.mouse_behavior->offsets.window,
+                     input_symbols.mouse_behavior->offsets.behavior);
+      } else {
+        std::cerr << "  [input] right drag captures on every press: "
+                     "Roblox's pan state is unreadable\n"
+                  << std::flush;
+      }
       window_input_runtime =
           std::make_shared<mocktail::runtime::RobloxWindowInputRuntime>(
               input_environment, input_symbols);
