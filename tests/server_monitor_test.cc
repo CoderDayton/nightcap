@@ -1,7 +1,9 @@
 #include "runtime/server_monitor.h"
 
+#include <arpa/inet.h>
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <thread>
@@ -103,54 +105,71 @@ TEST(ServerMonitorTest, TellsTheListenerEachSecondAndOnceWhenTheGameIsLeft) {
   EXPECT_EQ(heard.size(), after_leaving) << "nothing more until the next game";
 }
 
-TEST(ServerMonitorTest, PrefersTheEchoPingAndFallsBackToPacketTiming) {
+std::uint32_t Host(std::uint8_t last) {
+  return htonl((128u << 24) | (116u << 16) | (1u << 8) | last);
+}
+
+TEST(ServerMonitorTest, PingsTheFirstStunServerToAnswerBesideTheGame) {
   Fakes fakes;
   ServerMonitor::Options options = fakes.Options();
-  std::uint32_t pinged = 0;
-  std::vector<EchoReply> waiting;
-  bool answering = true;
-  options.echo_send = [&](std::uint32_t address,
+  std::vector<std::uint32_t> sent_to;
+  std::vector<PingReply> waiting;
+  std::uint32_t answering = Host(70);
+  options.ping_send = [&](std::uint32_t address,
                           std::uint16_t sequence) -> std::optional<std::int64_t> {
-    pinged = address;
-    if (answering) waiting.push_back({sequence, 1000 * kSecond + 37000});
+    sent_to.push_back(address);
+    if (address == answering) waiting.push_back({address, sequence, 1000 * kSecond + 37000});
+    if (address == Host(72)) waiting.push_back({address, sequence, 1000 * kSecond + 39000});
     return 1000 * kSecond;
   };
-  options.echo_drain = [&](std::uint32_t) { return std::exchange(waiting, {}); };
+  options.ping_drain = [&] { return std::exchange(waiting, {}); };
   ServerMonitor monitor(options);
+  monitor.WantPing(ServerMonitor::Wanter::kOverlay, true);
   std::int64_t now = 10 * kSecond;
   monitor.NoteJoin("128.116.1.2", 50000);
-  for (int tick = 0; tick < 8; ++tick) {
+  for (int tick = 0; tick < 12; ++tick) {
     now += kSecond / 4;
     monitor.NotePacket(false, 100, now);
     monitor.Tick(now);
   }
-  EXPECT_EQ(pinged, 0x02017480u) << "128.116.1.2 in network order";
+  ASSERT_GT(sent_to.size(), 15u);
+  for (std::uint8_t host = 65; host <= 79; ++host) {
+    EXPECT_EQ(sent_to[host - 65], Host(host));
+  }
+  for (std::size_t i = 15; i < sent_to.size(); ++i) EXPECT_EQ(sent_to[i], Host(70));
   EXPECT_EQ(monitor.Snapshot().ping_ms, 37);
 
-  // The server stops answering: back to packet timing, which has nothing here.
-  answering = false;
-  for (int tick = 0; tick < 28; ++tick) {
+  // .70 goes quiet: the ping goes, and the block is searched again.
+  answering = 0;
+  const std::size_t before = sent_to.size();
+  for (int tick = 0; tick < 40; ++tick) {
     now += kSecond / 4;
     monitor.NotePacket(false, 100, now);
     monitor.Tick(now);
   }
-  EXPECT_FALSE(monitor.Snapshot().ping_ms.has_value());
+  EXPECT_NE(std::find(sent_to.begin() + static_cast<std::ptrdiff_t>(before), sent_to.end(),
+                      Host(65)),
+            sent_to.end());
+  EXPECT_EQ(monitor.Snapshot().ping_ms, 39) << "now .72, which still answers";
 }
 
 TEST(ServerMonitorTest, StopsPingingOnceTheGameIsLeft) {
   Fakes fakes;
   ServerMonitor::Options options = fakes.Options();
   int sends = 0;
-  options.echo_send = [&](std::uint32_t, std::uint16_t) -> std::optional<std::int64_t> {
+  options.ping_send = [&](std::uint32_t, std::uint16_t) -> std::optional<std::int64_t> {
     ++sends;
     return 0;
   };
-  options.echo_drain = [](std::uint32_t) { return std::vector<EchoReply>(); };
+  options.ping_drain = [] { return std::vector<PingReply>(); };
   ServerMonitor monitor(options);
   std::int64_t now = 10 * kSecond;
   monitor.NoteJoin("128.116.1.2", 50000);
   monitor.NotePacket(false, 100, now);
-  for (int tick = 0; tick < 120; ++tick) monitor.Tick(now += kSecond / 4);
+  for (int tick = 0; tick < 4; ++tick) monitor.Tick(now += kSecond / 4);
+  EXPECT_EQ(sends, 0) << "nobody shows the ping";
+  monitor.WantPing(ServerMonitor::Wanter::kPlugins, true);
+  for (int tick = 0; tick < 116; ++tick) monitor.Tick(now += kSecond / 4);
   const int after_leaving = sends;
   EXPECT_GT(after_leaving, 0);
   for (int tick = 0; tick < 40; ++tick) monitor.Tick(now += kSecond / 4);

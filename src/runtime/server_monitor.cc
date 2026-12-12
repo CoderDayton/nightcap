@@ -21,8 +21,9 @@ namespace {
 constexpr std::int64_t kSecondUs = 1000000;
 constexpr std::int64_t kInGameSilenceUs = 5 * kSecondUs;
 constexpr std::int64_t kStatsLogUs = 30 * kSecondUs;
-// Echoes start at the join, before the first game packet is seen.
-constexpr std::int64_t kEchoAfterJoinUs = 15 * kSecondUs;
+// Pings start at the join, before the first game packet is seen.
+constexpr std::int64_t kPingAfterJoinUs = 15 * kSecondUs;
+constexpr std::int64_t kSearchEveryUs = 5 * kSecondUs;
 constexpr auto kTick = std::chrono::milliseconds(250);
 
 std::int64_t MonotonicMicros() {
@@ -139,19 +140,19 @@ void ServerMonitor::Start() {
     (void)mocktail_android_log_add_observer(&ObserveLog);
     mocktail_bionic_set_datagram_observer(&ObserveDatagram);
   }
-  if (options_.hook && !options_.echo_send) {
-    echo_socket_ = std::make_unique<IcmpEchoSocket>();
-    if (echo_socket_->open()) {
-      IcmpEchoSocket* echo = echo_socket_.get();
-      options_.echo_send = [echo](std::uint32_t address, std::uint16_t sequence) {
-        return echo->Send(address, sequence);
+  if (options_.hook && !options_.ping_send) {
+    stun_socket_ = std::make_unique<StunSocket>();
+    if (stun_socket_->open()) {
+      StunSocket* stun = stun_socket_.get();
+      options_.ping_send = [stun](std::uint32_t address, std::uint16_t sequence) {
+        return stun->Send(address, sequence);
       };
-      options_.echo_drain = [echo](std::uint32_t address) { return echo->Drain(address); };
+      options_.ping_drain = [stun] { return stun->Drain(); };
     } else {
       std::fprintf(stderr,
-                   "  [server-info] echo ping unavailable (%s); ping comes from packet timing\n",
-                   std::strerror(echo_socket_->open_error()));
-      echo_socket_.reset();
+                   "  [server-info] STUN ping unavailable (%s); ping comes from packet timing\n",
+                   std::strerror(stun_socket_->open_error()));
+      stun_socket_.reset();
     }
   }
   worker_ = std::thread(&ServerMonitor::Run, this);
@@ -187,6 +188,15 @@ void ServerMonitor::WantLocation(Wanter who, bool wanted) {
   }
 }
 
+void ServerMonitor::WantPing(Wanter who, bool wanted) {
+  const unsigned bit = static_cast<unsigned>(who);
+  if (wanted) {
+    ping_wanted_.fetch_or(bit, std::memory_order_relaxed);
+  } else {
+    ping_wanted_.fetch_and(~bit, std::memory_order_relaxed);
+  }
+}
+
 void ServerMonitor::SetListener(Listener listener) {
   std::lock_guard<std::mutex> lock(listener_mutex_);
   listener_ = std::move(listener);
@@ -214,9 +224,11 @@ void ServerMonitor::Tick(std::int64_t now) {
       next.location.clear();
       looked_up_ = false;
       in_addr parsed{};
-      echo_address_ =
+      server_address_ =
           inet_pton(AF_INET, next.address.c_str(), &parsed) == 1 ? parsed.s_addr : 0;
-      echo_.Reset();
+      ping_.Reset();
+      responder_ = 0;
+      searched_at_ = 0;
       joined_at_ = now;
     }
   }
@@ -256,14 +268,14 @@ void ServerMonitor::Tick(std::int64_t now) {
   }
   const std::int64_t last_packet = shared.last_packet_us.load(std::memory_order_relaxed);
   next.in_game = last_packet != 0 && now - last_packet < kInGameSilenceUs;
-  Echo(now, next.in_game);
-  next.ping_ms = echo_.EstimateMs(now);
+  Ping(now, next.in_game);
+  next.ping_ms = ping_.EstimateMs(now);
   const bool echoed = next.ping_ms.has_value();
   if (!echoed) next.ping_ms = shared.ping.EstimateMs(now);
   if (next.in_game && now - logged_at_ >= kStatsLogUs) {
     logged_at_ = now;
     std::fprintf(stderr, "  [server-info] ping=%d ms (%s) fps=%d\n", next.ping_ms.value_or(-1),
-                 echoed ? "echo" : "packets", next.fps);
+                 echoed ? "stun" : "packets", next.fps);
   }
   {
     std::lock_guard<std::mutex> lock(snapshot_mutex_);
@@ -277,14 +289,44 @@ void ServerMonitor::Tick(std::int64_t now) {
   }
 }
 
-void ServerMonitor::Echo(std::int64_t now, bool in_game) {
-  if (!options_.echo_send || echo_address_ == 0) return;
-  for (const EchoReply& reply : options_.echo_drain(echo_address_)) echo_.OnReply(reply, now);
-  if (!in_game && now - joined_at_ >= kEchoAfterJoinUs) return;
-  const std::optional<std::uint16_t> sequence = echo_.Due(now);
+void ServerMonitor::Ping(std::int64_t now, bool in_game) {
+  if (!options_.ping_send || server_address_ == 0) return;
+  for (const PingReply& reply : options_.ping_drain()) {
+    if (responder_ != 0 && reply.from != responder_) continue;
+    if (!ping_.OnReply(reply.sequence, reply.arrived_us, now)) continue;
+    heard_at_ = now;
+    if (responder_ == 0) {
+      responder_ = reply.from;
+      char text[INET_ADDRSTRLEN] = {};
+      in_addr address{};
+      address.s_addr = responder_;
+      inet_ntop(AF_INET, &address, text, sizeof(text));
+      std::fprintf(stderr, "  [server-info] ping times Roblox's STUN server at %s\n", text);
+    }
+  }
+  if (responder_ != 0 && now - heard_at_ >= PingEstimator::kStaleUs) {
+    responder_ = 0;
+    searched_at_ = 0;
+    ping_.Reset();
+  }
+  if (ping_wanted_.load(std::memory_order_relaxed) == 0) return;
+  if (!in_game && now - joined_at_ >= kPingAfterJoinUs) return;
+  if (responder_ == 0 && searched_at_ != 0 && now - searched_at_ < kSearchEveryUs) return;
+  const std::optional<std::uint16_t> sequence = ping_.Due(now);
   if (!sequence.has_value()) return;
-  const std::optional<std::int64_t> sent = options_.echo_send(echo_address_, *sequence);
-  if (sent.has_value()) echo_.OnSent(*sequence, *sent);
+  std::optional<std::int64_t> first;
+  if (responder_ != 0) {
+    first = options_.ping_send(responder_, *sequence);
+  } else {
+    // One request to each STUN server in the block; the first to answer is kept.
+    searched_at_ = now;
+    const std::uint32_t block = ntohl(server_address_) & 0xFFFFFF00u;
+    for (unsigned host = StunSocket::kFirstHost; host <= StunSocket::kLastHost; ++host) {
+      const std::optional<std::int64_t> sent = options_.ping_send(htonl(block | host), *sequence);
+      if (!first.has_value()) first = sent;
+    }
+  }
+  if (first.has_value()) ping_.OnSent(*sequence, *first);
 }
 
 void ServerMonitor::Run() {

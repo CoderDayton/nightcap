@@ -156,13 +156,13 @@ target_link_libraries(server_monitor_test PRIVATE
 mocktail_apply_compile_options(server_monitor_test)
 gtest_discover_tests(server_monitor_test)
 
-add_executable(echo_ping_test echo_ping_test.cc)
-target_link_libraries(echo_ping_test PRIVATE
+add_executable(stun_ping_test stun_ping_test.cc)
+target_link_libraries(stun_ping_test PRIVATE
   Mocktail::InputRuntime
   GTest::gtest_main
 )
-mocktail_apply_compile_options(echo_ping_test)
-gtest_discover_tests(echo_ping_test)
+mocktail_apply_compile_options(stun_ping_test)
+gtest_discover_tests(stun_ping_test)
 
 add_executable(server_history_test server_history_test.cc)
 target_link_libraries(server_history_test PRIVATE

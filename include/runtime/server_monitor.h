@@ -14,7 +14,7 @@
 #include <thread>
 #include <vector>
 
-#include "runtime/echo_ping.h"
+#include "runtime/stun_ping.h"
 
 namespace mocktail::runtime {
 
@@ -30,7 +30,8 @@ struct ServerSnapshot {
   std::string location;
 };
 
-// The server's location is looked up at ipinfo.io only while someone wants it.
+// The server's location is looked up at ipinfo.io, and the ping measured with
+// STUN requests to Roblox, only while someone wants each.
 class ServerMonitor final {
  public:
   enum class Wanter : unsigned { kOverlay = 1, kPlugins = 2 };
@@ -40,10 +41,10 @@ class ServerMonitor final {
                               const std::atomic<bool>* cancel)>
         look_up;
     std::function<std::uint64_t()> frames;
-    // An ICMP ping socket when hooked and these are unset.
+    // A StunSocket when hooked and these are unset.
     std::function<std::optional<std::int64_t>(std::uint32_t address, std::uint16_t sequence)>
-        echo_send;
-    std::function<std::vector<EchoReply>(std::uint32_t address)> echo_drain;
+        ping_send;
+    std::function<std::vector<PingReply>()> ping_drain;
     // Off in tests, which call NoteJoin, NotePacket and Tick themselves.
     bool hook = true;
   };
@@ -59,6 +60,7 @@ class ServerMonitor final {
 
   ServerSnapshot Snapshot() const;
   void WantLocation(Wanter who, bool wanted);
+  void WantPing(Wanter who, bool wanted);
   // Called on the monitor's thread about once a second while in a game, and
   // once when the game is left.
   void SetListener(Listener listener);
@@ -69,11 +71,12 @@ class ServerMonitor final {
 
  private:
   void Run();
-  void Echo(std::int64_t now, bool in_game);
+  void Ping(std::int64_t now, bool in_game);
 
   Options options_;
-  std::unique_ptr<IcmpEchoSocket> echo_socket_;
+  std::unique_ptr<StunSocket> stun_socket_;
   std::atomic<unsigned> wanted_{0};
+  std::atomic<unsigned> ping_wanted_{0};
   std::atomic<bool> cancel_lookup_{false};
 
   mutable std::mutex snapshot_mutex_;
@@ -92,9 +95,13 @@ class ServerMonitor final {
   std::int64_t frames_at_ = 0;
   std::int64_t logged_at_ = 0;
   bool was_in_game_ = false;
-  EchoPingEstimator echo_;
-  std::uint32_t echo_address_ = 0;
+  PingEstimator ping_;
+  // Network byte order; the joined server, and the STUN server that answered.
+  std::uint32_t server_address_ = 0;
+  std::uint32_t responder_ = 0;
   std::int64_t joined_at_ = 0;
+  std::int64_t searched_at_ = 0;
+  std::int64_t heard_at_ = 0;
 
   std::thread worker_;
   std::mutex wait_mutex_;

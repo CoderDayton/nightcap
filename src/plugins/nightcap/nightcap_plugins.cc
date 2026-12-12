@@ -100,9 +100,10 @@ NightcapPlugins::NightcapPlugins(const mocktail::runtime::Environment& environme
       },
       this);
   server_.SetListener([this](const mocktail::runtime::ServerSnapshot& snapshot) {
-    // The location is looked up only while a plugin may read it.
-    server_.WantLocation(mocktail::runtime::ServerMonitor::Wanter::kPlugins,
-                         host_->AnyRunningWith(Capability::kServerRead));
+    // The location and ping are measured only while a plugin may read them.
+    const bool readers = host_->AnyRunningWith(Capability::kServerRead);
+    server_.WantLocation(mocktail::runtime::ServerMonitor::Wanter::kPlugins, readers);
+    server_.WantPing(mocktail::runtime::ServerMonitor::Wanter::kPlugins, readers);
     if (!snapshot.in_game) {
       Publish("server.info", nullptr);
       return;
@@ -124,6 +125,7 @@ NightcapPlugins::~NightcapPlugins() {
     mocktail::window::ClearFirstPresentListener();
     server_.SetListener(nullptr);
     server_.WantLocation(mocktail::runtime::ServerMonitor::Wanter::kPlugins, false);
+    server_.WantPing(mocktail::runtime::ServerMonitor::Wanter::kPlugins, false);
   }
   // First: plugins' session.stop handlers can still call media.now through Serve.
   if (host_) host_->Shutdown(std::chrono::milliseconds(300));
