@@ -25,21 +25,25 @@ std::optional<GameServerEndpoint> ParseGameServerLog(std::string_view message);
 
 std::string ParseIpInfoPlace(const nlohmann::json& document);
 
+// The server's acknowledgments are its most common small packet; their size
+// differs between Roblox's transports, so it is learned.
 class AckPingEstimator {
  public:
-  static constexpr std::size_t kAckBytes = 54;
-
   void OnSend(std::int64_t now_us);
   void OnReceive(std::int64_t now_us, std::size_t bytes);
   std::optional<int> EstimateMs(std::int64_t now_us) const;
+  std::optional<std::size_t> AckBytes() const;
   void Reset();
 
  private:
   static constexpr int kBinMs = 2;
-  static constexpr int kBins = 200;
+  static constexpr int kBins = 500;
   static constexpr int kWindowSeconds = 3;
-  static constexpr std::size_t kSendHistory = 128;
+  static constexpr std::size_t kSendHistory = 512;
   static constexpr int kMinimumPeak = 12;
+  static constexpr std::size_t kLargestAck = 128;
+  static constexpr std::uint32_t kMinimumAckCount = 8;
+  static constexpr std::uint32_t kSizesBeforeHalving = 1024;
 
   struct Second {
     std::int64_t index = -1;
@@ -51,6 +55,8 @@ class AckPingEstimator {
   std::size_t send_count_ = 0;
   std::size_t send_next_ = 0;
   std::array<Second, kWindowSeconds> seconds_{};
+  std::array<std::uint32_t, kLargestAck + 1> sizes_{};
+  std::uint32_t sized_ = 0;
 };
 
 enum class PingRating { kGood, kFair, kPoor };

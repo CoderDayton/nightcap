@@ -101,6 +101,7 @@ class ServerMonitor final {
   std::uint32_t responder_ = 0;
   std::int64_t joined_at_ = 0;
   std::int64_t searched_at_ = 0;
+  int searches_ = 0;
   std::int64_t heard_at_ = 0;
 
   std::thread worker_;

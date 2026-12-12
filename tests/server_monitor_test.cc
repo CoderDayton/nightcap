@@ -153,6 +153,27 @@ TEST(ServerMonitorTest, PingsTheFirstStunServerToAnswerBesideTheGame) {
   EXPECT_EQ(monitor.Snapshot().ping_ms, 39) << "now .72, which still answers";
 }
 
+TEST(ServerMonitorTest, GivesUpOnABlockWithNoStunServer) {
+  Fakes fakes;
+  ServerMonitor::Options options = fakes.Options();
+  int sends = 0;
+  options.ping_send = [&](std::uint32_t, std::uint16_t) -> std::optional<std::int64_t> {
+    ++sends;
+    return 0;
+  };
+  options.ping_drain = [] { return std::vector<PingReply>(); };
+  ServerMonitor monitor(options);
+  monitor.WantPing(ServerMonitor::Wanter::kOverlay, true);
+  std::int64_t now = 10 * kSecond;
+  monitor.NoteJoin("128.116.54.33", 50000);
+  for (int tick = 0; tick < 240; ++tick) {
+    now += kSecond / 4;
+    monitor.NotePacket(false, 100, now);
+    monitor.Tick(now);
+  }
+  EXPECT_EQ(sends, 3 * 15);
+}
+
 TEST(ServerMonitorTest, StopsPingingOnceTheGameIsLeft) {
   Fakes fakes;
   ServerMonitor::Options options = fakes.Options();

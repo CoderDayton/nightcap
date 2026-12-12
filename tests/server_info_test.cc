@@ -62,7 +62,7 @@ TEST(ServerInfoTest, PingFollowsTheDelayToTheServersAcknowledgments) {
   for (int index = 0; index < 400; ++index) {
     const std::int64_t next = now + (8 + jitter(random)) * kMs;
     while (!acks.empty() && acks.front() < next) {
-      estimator.OnReceive(acks.front(), AckPingEstimator::kAckBytes);
+      estimator.OnReceive(acks.front(), 54);
       estimator.OnReceive(acks.front() + 1 * kMs, 1134);
       acks.pop_front();
     }
@@ -77,6 +77,31 @@ TEST(ServerInfoTest, PingFollowsTheDelayToTheServersAcknowledgments) {
   EXPECT_NEAR(*ping, 38, 2);
 }
 
+// Roblox's newer transport acknowledges in packets of another size, and a far
+// server can take longer than 400 ms.
+TEST(ServerInfoTest, PingLearnsTheAcknowledgmentSizeAndReachesFarServers) {
+  AckPingEstimator estimator;
+  std::mt19937 random(11);
+  std::uniform_int_distribution<int> jitter(0, 6);
+  std::int64_t now = 0;
+  std::deque<std::int64_t> acks;
+  for (int index = 0; index < 600; ++index) {
+    const std::int64_t next = now + (8 + jitter(random)) * kMs;
+    while (!acks.empty() && acks.front() < next) {
+      estimator.OnReceive(acks.front(), 41);
+      estimator.OnReceive(acks.front() + 1 * kMs, 1134);
+      acks.pop_front();
+    }
+    now = next;
+    estimator.OnSend(now);
+    if (index % 3 == 0) acks.push_back(now + 520 * kMs);
+    if (index % 7 == 0) estimator.OnReceive(now + 3 * kMs, 97);
+  }
+  const std::optional<int> ping = estimator.EstimateMs(now);
+  ASSERT_TRUE(ping.has_value());
+  EXPECT_NEAR(*ping, 520, 3);
+}
+
 TEST(ServerInfoTest, PingIsUnknownWithoutRecentAcknowledgments) {
   AckPingEstimator estimator;
   EXPECT_FALSE(estimator.EstimateMs(0).has_value());
@@ -88,8 +113,7 @@ TEST(ServerInfoTest, PingIsUnknownWithoutRecentAcknowledgments) {
 
   for (int index = 0; index < 200; ++index) {
     estimator.OnSend(index * 10 * kMs);
-    estimator.OnReceive(index * 10 * kMs + 20 * kMs,
-                        AckPingEstimator::kAckBytes);
+    estimator.OnReceive(index * 10 * kMs + 20 * kMs, 41);
   }
   EXPECT_TRUE(estimator.EstimateMs(2000 * kMs).has_value());
   EXPECT_FALSE(estimator.EstimateMs(9000 * kMs).has_value());
@@ -99,8 +123,7 @@ TEST(ServerInfoTest, ResetForgetsThePreviousServer) {
   AckPingEstimator estimator;
   for (int index = 0; index < 200; ++index) {
     estimator.OnSend(index * 10 * kMs);
-    estimator.OnReceive(index * 10 * kMs + 20 * kMs,
-                        AckPingEstimator::kAckBytes);
+    estimator.OnReceive(index * 10 * kMs + 20 * kMs, 41);
   }
   estimator.Reset();
   EXPECT_FALSE(estimator.EstimateMs(2000 * kMs).has_value());

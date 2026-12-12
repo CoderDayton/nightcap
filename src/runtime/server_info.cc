@@ -82,12 +82,22 @@ void AckPingEstimator::OnSend(std::int64_t now_us) {
 }
 
 void AckPingEstimator::OnReceive(std::int64_t now_us, std::size_t bytes) {
-  if (bytes != kAckBytes) {
+  if (bytes == 0 || bytes > kLargestAck) {
     return;
   }
   constexpr std::int64_t kBinUs = kBinMs * 1000;
   const std::int64_t index = now_us / 1000000;
   std::lock_guard<std::mutex> lock(mutex_);
+  ++sizes_[bytes];
+  if (++sized_ >= kSizesBeforeHalving) {
+    for (std::uint32_t& count : sizes_) count /= 2;
+    sized_ /= 2;
+  }
+  const auto common = std::max_element(sizes_.begin() + 1, sizes_.end());
+  if (*common < kMinimumAckCount ||
+      static_cast<std::size_t>(common - sizes_.begin()) != bytes) {
+    return;
+  }
   Second& second = seconds_[static_cast<std::size_t>(index % kWindowSeconds)];
   if (second.index != index) {
     second.index = index;
@@ -139,10 +149,19 @@ std::optional<int> AckPingEstimator::EstimateMs(std::int64_t now_us) const {
   return static_cast<int>(weighted / best_total + 0.5);
 }
 
+std::optional<std::size_t> AckPingEstimator::AckBytes() const {
+  std::lock_guard<std::mutex> lock(mutex_);
+  const auto common = std::max_element(sizes_.begin() + 1, sizes_.end());
+  if (*common < kMinimumAckCount) return std::nullopt;
+  return static_cast<std::size_t>(common - sizes_.begin());
+}
+
 void AckPingEstimator::Reset() {
   std::lock_guard<std::mutex> lock(mutex_);
   send_count_ = 0;
   send_next_ = 0;
+  sizes_.fill(0);
+  sized_ = 0;
   for (Second& second : seconds_) {
     second.index = -1;
     second.bins.fill(0);

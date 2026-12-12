@@ -27,8 +27,9 @@ Release notes on GitHub are taken from the matching section here.
 - Private server share links open their server, and a Roblox link Nightcap can't open shows why instead of
   doing nothing.
 - The server notice and the ping on screen show again. Nightcap missed game traffic that Roblox sends in
-  batches or over a connected socket, so it never saw you join a game. While the ping is shown, it now
-  times a STUN request to Roblox's STUN server next to the game server once a second.
+  batches or over a connected socket, so it never saw you join a game. While the ping is shown, it times
+  a STUN request once a second to Roblox's STUN server next to the game server, where there is one.
+  Elsewhere it times the server's acknowledgments again, now in the size Roblox's newer transport uses.
 
 ## [0.6.1] - 2026-12-08
 

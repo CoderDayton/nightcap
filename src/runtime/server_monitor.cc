@@ -24,6 +24,8 @@ constexpr std::int64_t kStatsLogUs = 30 * kSecondUs;
 // Pings start at the join, before the first game packet is seen.
 constexpr std::int64_t kPingAfterJoinUs = 15 * kSecondUs;
 constexpr std::int64_t kSearchEveryUs = 5 * kSecondUs;
+// Not every datacentre has STUN servers beside its game servers.
+constexpr int kSearchesPerJoin = 3;
 constexpr auto kTick = std::chrono::milliseconds(250);
 
 std::int64_t MonotonicMicros() {
@@ -229,6 +231,7 @@ void ServerMonitor::Tick(std::int64_t now) {
       ping_.Reset();
       responder_ = 0;
       searched_at_ = 0;
+      searches_ = 0;
       joined_at_ = now;
     }
   }
@@ -274,8 +277,10 @@ void ServerMonitor::Tick(std::int64_t now) {
   if (!echoed) next.ping_ms = shared.ping.EstimateMs(now);
   if (next.in_game && now - logged_at_ >= kStatsLogUs) {
     logged_at_ = now;
-    std::fprintf(stderr, "  [server-info] ping=%d ms (%s) fps=%d\n", next.ping_ms.value_or(-1),
-                 echoed ? "stun" : "packets", next.fps);
+    const std::optional<std::size_t> ack_bytes = shared.ping.AckBytes();
+    std::fprintf(stderr, "  [server-info] ping=%d ms (%s) fps=%d acks=%d B\n",
+                 next.ping_ms.value_or(-1), echoed ? "stun" : "packets", next.fps,
+                 ack_bytes ? static_cast<int>(*ack_bytes) : -1);
   }
   {
     std::lock_guard<std::mutex> lock(snapshot_mutex_);
@@ -307,11 +312,15 @@ void ServerMonitor::Ping(std::int64_t now, bool in_game) {
   if (responder_ != 0 && now - heard_at_ >= PingEstimator::kStaleUs) {
     responder_ = 0;
     searched_at_ = 0;
+    searches_ = 0;
     ping_.Reset();
   }
   if (ping_wanted_.load(std::memory_order_relaxed) == 0) return;
   if (!in_game && now - joined_at_ >= kPingAfterJoinUs) return;
-  if (responder_ == 0 && searched_at_ != 0 && now - searched_at_ < kSearchEveryUs) return;
+  if (responder_ == 0 && (searches_ >= kSearchesPerJoin ||
+                          (searched_at_ != 0 && now - searched_at_ < kSearchEveryUs))) {
+    return;
+  }
   const std::optional<std::uint16_t> sequence = ping_.Due(now);
   if (!sequence.has_value()) return;
   std::optional<std::int64_t> first;
@@ -320,6 +329,7 @@ void ServerMonitor::Ping(std::int64_t now, bool in_game) {
   } else {
     // One request to each STUN server in the block; the first to answer is kept.
     searched_at_ = now;
+    ++searches_;
     const std::uint32_t block = ntohl(server_address_) & 0xFFFFFF00u;
     for (unsigned host = StunSocket::kFirstHost; host <= StunSocket::kLastHost; ++host) {
       const std::optional<std::int64_t> sent = options_.ping_send(htonl(block | host), *sequence);
