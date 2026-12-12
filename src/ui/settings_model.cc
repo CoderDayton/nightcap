@@ -814,8 +814,9 @@ const std::vector<SettingsPage>& SettingsPages() {
             {},
             {},
             false,
-            "The sky in games. A new pick shows the next time Nightcap "
-            "starts. Right-click a sky to remove it."},
+            "Replaces Roblox's default sky; games with their own sky keep it. "
+            "A new pick shows the next time Nightcap starts. Right-click a sky "
+            "to remove it."},
            {"Launcher",
             {
                 {"launcher.home_background",
@@ -885,24 +886,10 @@ const std::vector<SettingsPage>& SettingsPages() {
                  {},
                  "true",
                  {}},
-                {"assets.texture_overrides",
-                 "Texture overrides",
-                 "Use the replacement PNGs in the textures folder.",
-                 SettingKind::kToggle,
-                 {},
-                 "true",
-                 {}},
                 {"asset_folder",
                  "Open asset folder",
                  "Cursors, fonts and the sky, laid out like Roblox's "
                  "content folder.",
-                 SettingKind::kFolder,
-                 {},
-                 "",
-                 {}},
-                {"textures_folder",
-                 "Open textures folder",
-                 "Replacement textures, named by the texture they replace.",
                  SettingKind::kFolder,
                  {},
                  "",

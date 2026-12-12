@@ -167,7 +167,7 @@ TEST_F(SettingsModelTest, EveryConfigKeyHasARow) {
            "graphics.vsync", "graphics.present_mode",
            "graphics.texture_compression",
            "graphics.smooth_texture_loading",
-           "assets.overlay", "assets.texture_overrides",
+           "assets.overlay",
            "performance.multithreaded_rendering",
            "performance.physics_worker_mode", "performance.memory_limit_mb",
            "performance.gamemode", "performance.mangohud",
@@ -249,13 +249,9 @@ TEST_F(SettingsModelTest, TheCustomizeSectionHoldsAppearanceAndFiles) {
   EXPECT_EQ(Find("sky").kind, SettingKind::kSky);
   EXPECT_EQ(Find("font").kind, SettingKind::kFont);
   EXPECT_EQ(Find("cursor").kind, SettingKind::kCursor);
-  for (const std::string_view key :
-       {"assets.overlay", "assets.texture_overrides"}) {
-    EXPECT_EQ(Find(key).kind, SettingKind::kToggle) << key;
-    EXPECT_EQ(Find(key).default_value, "true") << key;
-  }
+  EXPECT_EQ(Find("assets.overlay").kind, SettingKind::kToggle);
+  EXPECT_EQ(Find("assets.overlay").default_value, "true");
   EXPECT_EQ(Find("asset_folder").kind, SettingKind::kFolder);
-  EXPECT_EQ(Find("textures_folder").kind, SettingKind::kFolder);
   EXPECT_EQ(Find("sky_library").kind, SettingKind::kFolder);
 }
 

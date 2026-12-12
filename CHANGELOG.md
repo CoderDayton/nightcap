@@ -28,8 +28,10 @@ Release notes on GitHub are taken from the matching section here.
 
 ### Removed
 
-- Fleasion support, to keep within Roblox's Terms of Use for third-party apps, which don't allow
-  replacing in-game assets. Old `integrations.fleasion` settings are ignored.
+- Fleasion support and texture overrides, to keep within Roblox's Terms of Use for third-party apps,
+  which don't allow replacing in-game assets. Old `integrations.fleasion` and `assets.texture_overrides`
+  settings are ignored. A sky picked in Settings now replaces only Roblox's default sky: games with
+  their own sky keep it.
 
 ### Fixed
 

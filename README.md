@@ -62,8 +62,7 @@ side by side.
   one from a TypeScript starter.
 - **Settings window.** Every option in one place.
 
-More: [custom textures](textures/README.md) ·
-[performance](docs/PERFORMANCE.md) · [FFlags](docs/FFLAGS.md) · [plugins](docs/plugins/README.md) ·
+More: [performance](docs/PERFORMANCE.md) · [FFlags](docs/FFLAGS.md) · [plugins](docs/plugins/README.md) ·
 [FAQ](FAQ.md) · [changelog](CHANGELOG.md)
 
 ## Install with AppImage

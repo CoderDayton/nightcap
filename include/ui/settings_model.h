@@ -33,8 +33,7 @@ enum class SettingKind {
   kDevice,
   // A row that opens the editor for fflags.json.
   kEditor,
-  // A row that opens a folder: config_folder, asset_folder or
-  // textures_folder.
+  // A row that opens a folder: config_folder, asset_folder or sky_library.
   kFolder,
   kCache,
   // This Nightcap's version and the newest release, with Check or Update.

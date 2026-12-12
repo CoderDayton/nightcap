@@ -83,7 +83,6 @@
 #include "runtime/custom_font.h"
 #include "runtime/roblox_cookie_store.h"
 #include "runtime/roblox_cursor_hook.h"
-#include "runtime/roblox_sky_hook.h"
 #include "runtime/roblox_http_failure_body_hook.h"
 #include "runtime/roblox_app_lifecycle.h"
 #include "runtime/roblox_capability_resolver.h"
@@ -2142,25 +2141,6 @@ void InstallCursorHooks(uintptr_t base) {
   }
 }
 
-// Must run before any libroblox code does: it patches the texture load.
-void InstallSkyHook(uintptr_t base) {
-  const std::filesystem::path overlay = ActiveAssetOverlayDir();
-  mocktail::runtime::SkyReplacements replace;
-  replace.faces = mocktail::runtime::OverlayHasCustomSky(overlay);
-  replace.sun = mocktail::runtime::OverlayHasSkyBody(overlay, "sun");
-  replace.moon = mocktail::runtime::OverlayHasSkyBody(overlay, "moon");
-  if (!replace.faces && !replace.sun && !replace.moon) {
-    return;
-  }
-  std::string error;
-  if (!mocktail::runtime::InstallRobloxSkyHook(base, replace, &error)) {
-    std::cerr << "  [sky] custom sky unavailable for this Roblox version, "
-                 "games keep their own skies: "
-              << error << '\n'
-              << std::flush;
-  }
-}
-
 void InstallHttpFailureBodyHook(uintptr_t base) {
   std::string error;
   if (!mocktail::runtime::InstallRobloxHttpFailureBodyHook(base, &error)) {
@@ -2180,7 +2160,6 @@ extern "C" void mocktail_before_soinfo_constructors(const char* realpath,
 
   g_libroblox_base = base;
   InstallCursorHooks(base);
-  InstallSkyHook(base);
   InstallHttpFailureBodyHook(base);
   DisableOverlaidAssetMappings(base);
   g_mocktail_abort_libroblox_base = base;

@@ -179,9 +179,8 @@ class RuntimeConfig {
   bool texture_compression() const { return texture_compression_; }
   // Budget BC encodes, switching to the fast encoder when it runs dry.
   bool smooth_texture_loading() const { return smooth_texture_loading_; }
-  // Off, the asset_overlay folder and the texture override PNGs are ignored.
+  // Off, the asset_overlay folder is ignored.
   bool asset_overlay() const { return asset_overlay_; }
-  bool texture_overrides() const { return texture_overrides_; }
   const std::string& present_mode() const { return present_mode_; }
   static bool IsValidPresentMode(std::string_view mode) {
     return mode == "auto" || mode == "fifo" || mode == "mailbox" ||
@@ -238,7 +237,6 @@ class RuntimeConfig {
   bool texture_compression_ = true;
   bool smooth_texture_loading_ = true;
   bool asset_overlay_ = true;
-  bool texture_overrides_ = true;
   std::string present_mode_ = "auto";
   PerformancePolicy performance_;
   bool mangohud_ = false;

@@ -300,7 +300,6 @@ struct SettingsWindow {
   GtkLabel* version_pill_label = nullptr;
   std::string roblox_version;
   std::filesystem::path asset_overlay_dir;
-  std::filesystem::path textures_dir;
   std::filesystem::path sky_library;
   GtkWidget* sky_import = nullptr;
   GtkWidget* sky_grid = nullptr;
@@ -1718,7 +1717,7 @@ void OnFolderLaunched(GObject* source, GAsyncResult* result,
   g_error_free(error);
 }
 
-// Shows config.yaml in the file manager, or opens the asset or textures
+// Shows config.yaml in the file manager, or opens the asset or sky library
 // folder, creating it first.
 void OnFolderActivated(AdwActionRow*, gpointer user_data) {
   const Row* row = static_cast<const Row*>(user_data);
@@ -1733,9 +1732,8 @@ void OnFolderActivated(AdwActionRow*, gpointer user_data) {
     return;
   }
   const std::filesystem::path& folder =
-      row->setting->key == "asset_folder"   ? window->asset_overlay_dir
-      : row->setting->key == "sky_library" ? window->sky_library
-                                            : window->textures_dir;
+      row->setting->key == "sky_library" ? window->sky_library
+                                          : window->asset_overlay_dir;
   std::error_code error;
   std::filesystem::create_directories(folder, error);
   if (error) {
@@ -3802,7 +3800,6 @@ int main(int argc, char* argv[]) {
       absolute_path(mocktail::runtime::kInstanceLockVariable);
   window.android_data_root = paths.android_data_root();
   window.asset_overlay_dir = paths.asset_overlay_dir();
-  window.textures_dir = paths.texture_override_dir();
   window.sky_library = paths.sky_library_dir();
   window.font_dir = paths.custom_font_dir();
   window.plugins_dir = paths.config_root() / "plugins";
