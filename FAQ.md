@@ -71,7 +71,8 @@ shown.
 
 While the ping is shown, Nightcap times a small STUN request once a second to
 Roblox's STUN server next to your game server, where the datacentre has one.
-Elsewhere it times the game's own traffic and sends nothing.
+Elsewhere it reads the game's own packets and sends nothing; if they don't
+show the round trip, no ping is shown.
 
 ## Play on roblox.com only says to download Roblox
 

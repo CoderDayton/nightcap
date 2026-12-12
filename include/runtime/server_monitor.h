@@ -67,7 +67,7 @@ class ServerMonitor final {
   void SetListener(Listener listener);
 
   void NoteJoin(const std::string& address, std::uint16_t port);
-  void NotePacket(bool outgoing, std::size_t bytes, std::int64_t now_us);
+  void NotePacket(bool outgoing, std::int64_t now_us, int first_byte = -1);
   void Tick(std::int64_t now_us);
 
  private:
@@ -97,8 +97,6 @@ class ServerMonitor final {
   std::int64_t logged_at_ = 0;
   bool was_in_game_ = false;
   PingEstimator ping_;
-  // Only for the packet estimate; STUN round trips are already a median.
-  SteadyPing steady_;
   // Network byte order; the joined server, and the STUN server that answered.
   std::uint32_t server_address_ = 0;
   std::uint32_t responder_ = 0;

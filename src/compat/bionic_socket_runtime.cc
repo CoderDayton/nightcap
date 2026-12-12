@@ -383,21 +383,38 @@ namespace {
 
 std::atomic<MocktailDatagramObserver> g_datagram_observer{nullptr};
 
+int FirstByte(const void *data, ssize_t bytes) {
+  if (data == nullptr || bytes <= 0) return -1;
+  return *static_cast<const unsigned char *>(data);
+}
+
+int MessageFirstByte(const msghdr *message, ssize_t bytes) {
+  if (bytes <= 0 || message->msg_iov == nullptr) return -1;
+  for (std::size_t index = 0; index < message->msg_iovlen; ++index) {
+    const iovec &part = message->msg_iov[index];
+    if (part.iov_len != 0 && part.iov_base != nullptr) {
+      return *static_cast<const unsigned char *>(part.iov_base);
+    }
+  }
+  return -1;
+}
+
 void NotifyDatagram(bool outgoing, const struct sockaddr *peer,
-                    socklen_t peer_length, ssize_t bytes, const char *call) {
+                    socklen_t peer_length, ssize_t bytes, const char *call,
+                    int first_byte) {
   const MocktailDatagramObserver observer =
       g_datagram_observer.load(std::memory_order_acquire);
   if (observer == nullptr || bytes < 0 || peer == nullptr) {
     return;
   }
   const int saved_errno = errno;
-  observer(outgoing, peer, peer_length, bytes, call);
+  observer(outgoing, peer, peer_length, bytes, call, first_byte);
   errno = saved_errno;
 }
 
 // SO_TYPE first: a TCP read stops after one syscall.
 void NotifyConnected(bool outgoing, int socket, ssize_t bytes,
-                     const char *call) {
+                     const char *call, int first_byte) {
   if (bytes < 0 ||
       g_datagram_observer.load(std::memory_order_acquire) == nullptr) {
     return;
@@ -415,17 +432,22 @@ void NotifyConnected(bool outgoing, int socket, ssize_t bytes,
   errno = saved_errno;
   if (datagram) {
     NotifyDatagram(outgoing, reinterpret_cast<sockaddr *>(&peer), peer_length,
-                   bytes, call);
+                   bytes, call, first_byte);
   }
 }
 
 void NotifyMessage(bool outgoing, int socket, const msghdr *message,
                    ssize_t bytes, const char *call) {
+  if (bytes < 0 ||
+      g_datagram_observer.load(std::memory_order_acquire) == nullptr) {
+    return;
+  }
+  const int first_byte = MessageFirstByte(message, bytes);
   if (message->msg_name != nullptr && message->msg_namelen != 0) {
     NotifyDatagram(outgoing, static_cast<const sockaddr *>(message->msg_name),
-                   message->msg_namelen, bytes, call);
+                   message->msg_namelen, bytes, call, first_byte);
   } else {
-    NotifyConnected(outgoing, socket, bytes, call);
+    NotifyConnected(outgoing, socket, bytes, call, first_byte);
   }
 }
 
@@ -451,9 +473,10 @@ extern "C" ssize_t mocktail_bionic_sendto(int socket, const void *buffer,
   const ssize_t sent = ::sendto(socket, buffer, length, flags, destination,
                                 destination_length);
   if (destination != nullptr) {
-    NotifyDatagram(true, destination, destination_length, sent, "sendto");
+    NotifyDatagram(true, destination, destination_length, sent, "sendto",
+                   FirstByte(buffer, sent));
   } else {
-    NotifyConnected(true, socket, sent, "sendto");
+    NotifyConnected(true, socket, sent, "sendto", FirstByte(buffer, sent));
   }
   return sent;
 }
@@ -478,10 +501,12 @@ extern "C" ssize_t mocktail_bionic_recvfrom(int socket, void *buffer,
       ::recvfrom(socket, buffer, length, flags, source, source_length);
   if (source != nullptr && source_length != nullptr) {
     if (received >= 0) {
-      NotifyDatagram(false, source, *source_length, received, "recvfrom");
+      NotifyDatagram(false, source, *source_length, received, "recvfrom",
+                     FirstByte(buffer, received));
     }
   } else {
-    NotifyConnected(false, socket, received, "recvfrom");
+    NotifyConnected(false, socket, received, "recvfrom",
+                    FirstByte(buffer, received));
   }
   return received;
 }

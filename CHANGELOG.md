@@ -29,8 +29,8 @@ Release notes on GitHub are taken from the matching section here.
 - The server notice and the ping on screen show again. Nightcap missed game traffic that Roblox sends in
   batches or over a connected socket, so it never saw you join a game. While the ping is shown, it times
   a STUN request once a second to Roblox's STUN server next to the game server, where there is one.
-  Elsewhere it times the server's acknowledgments again, now in the size Roblox's newer transport uses,
-  and one bad reading no longer jumps the number, nor a short stall blank it.
+  Elsewhere it reads the round trip from the spin bit in the game's own packets, and where neither is
+  available it shows no ping instead of a guess.
 
 ## [0.6.1] - 2026-12-08
 

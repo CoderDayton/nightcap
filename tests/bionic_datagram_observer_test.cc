@@ -18,16 +18,18 @@ struct Observed {
   std::uint16_t peer_port = 0;
   ssize_t bytes = 0;
   std::string call;
+  int first_byte = -2;
 };
 
 std::vector<Observed>* g_observed = nullptr;
 
 void Record(bool outgoing, const sockaddr* peer, socklen_t peer_length,
-            ssize_t bytes, const char* call) {
+            ssize_t bytes, const char* call, int first_byte) {
   Observed observed;
   observed.outgoing = outgoing;
   observed.bytes = bytes;
   observed.call = call;
+  observed.first_byte = first_byte;
   if (peer != nullptr && peer_length >= sizeof(sockaddr_in) &&
       peer->sa_family == AF_INET) {
     observed.peer_port =
@@ -281,6 +283,62 @@ TEST_F(Observing, AConnectedUdpSocketReportsItsPeer) {
   EXPECT_EQ(observed_[2].call, "recvfrom");
   EXPECT_FALSE(observed_[2].outgoing);
   EXPECT_EQ(observed_[3].call, "recvmsg");
+}
+
+TEST_F(Observing, EachPacketsFirstByteReachesTheObserver) {
+  Pair pair;
+  unsigned char payload[24] = {0x5A};
+  iovec out{payload, sizeof(payload)};
+  msghdr send_message{};
+  send_message.msg_name = &pair.server_address;
+  send_message.msg_namelen = sizeof(pair.server_address);
+  send_message.msg_iov = &out;
+  send_message.msg_iovlen = 1;
+  ASSERT_EQ(mocktail_bionic_sendmsg(pair.client, &send_message, 0), 24);
+  ASSERT_EQ(mocktail_bionic_sendto(
+                pair.client, "\x61rest", 5, 0,
+                reinterpret_cast<const sockaddr*>(&pair.server_address),
+                sizeof(pair.server_address)),
+            5);
+  const unsigned char reply[3] = {0x41, 1, 2};
+  for (int i = 0; i < 2; ++i) {
+    ASSERT_EQ(sendto(pair.server, reply, sizeof(reply), 0,
+                     reinterpret_cast<sockaddr*>(&pair.client_address),
+                     sizeof(pair.client_address)),
+              3);
+  }
+  ASSERT_EQ(sendto(pair.server, reply, 0, 0,
+                   reinterpret_cast<sockaddr*>(&pair.client_address),
+                   sizeof(pair.client_address)),
+            0);
+
+  char buffer[64];
+  sockaddr_in from{};
+  socklen_t from_length = sizeof(from);
+  ASSERT_EQ(mocktail_bionic_recvfrom(pair.client, buffer, sizeof(buffer), 0,
+                                     reinterpret_cast<sockaddr*>(&from), &from_length),
+            3);
+  iovec in{buffer, sizeof(buffer)};
+  mmsghdr receives[2] = {};
+  sockaddr_in names[2] = {};
+  char second[64];
+  iovec in_second{second, sizeof(second)};
+  receives[0].msg_hdr.msg_name = &names[0];
+  receives[0].msg_hdr.msg_namelen = sizeof(names[0]);
+  receives[0].msg_hdr.msg_iov = &in;
+  receives[0].msg_hdr.msg_iovlen = 1;
+  receives[1].msg_hdr.msg_name = &names[1];
+  receives[1].msg_hdr.msg_namelen = sizeof(names[1]);
+  receives[1].msg_hdr.msg_iov = &in_second;
+  receives[1].msg_hdr.msg_iovlen = 1;
+  ASSERT_EQ(mocktail_bionic_recvmmsg(pair.client, receives, 2, MSG_WAITFORONE, nullptr), 2);
+
+  ASSERT_EQ(observed_.size(), 5U);
+  EXPECT_EQ(observed_[0].first_byte, 0x5A);
+  EXPECT_EQ(observed_[1].first_byte, 0x61);
+  EXPECT_EQ(observed_[2].first_byte, 0x41);
+  EXPECT_EQ(observed_[3].first_byte, 0x41);
+  EXPECT_EQ(observed_[4].first_byte, -1) << "an empty datagram has no first byte";
 }
 
 TEST_F(Observing, AConnectedTcpSocketIsNotReported) {

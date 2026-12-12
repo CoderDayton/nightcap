@@ -53,100 +53,82 @@ TEST(ServerInfoTest, NamesThePlaceByCityAndCountry) {
   EXPECT_EQ(place("[1,2]"), "");
 }
 
-TEST(ServerInfoTest, PingFollowsTheDelayToTheServersAcknowledgments) {
-  AckPingEstimator estimator;
-  std::mt19937 random(7);
-  std::uniform_int_distribution<int> jitter(0, 6);
-  std::int64_t now = 0;
-  std::deque<std::int64_t> acks;
-  for (int index = 0; index < 400; ++index) {
-    const std::int64_t next = now + (8 + jitter(random)) * kMs;
-    while (!acks.empty() && acks.front() < next) {
-      estimator.OnReceive(acks.front(), 54);
-      estimator.OnReceive(acks.front() + 1 * kMs, 1134);
-      acks.pop_front();
+int ShortHeader(int spin) { return 0x40 | (spin << 5); }
+
+// A QUIC connection with the spin bit on, per RFC 9000 17.4: the server
+// echoes the client's last spin, the client inverts the server's. Both send
+// every 13 to 19 ms, as Roblox does at 60 Hz, and each way takes half the RTT.
+void Simulate(SpinPingEstimator* estimator, std::int64_t rtt, int seconds,
+              int (*client_bit)(int reflected, std::mt19937&) = nullptr) {
+  std::mt19937 random(3);
+  std::uniform_int_distribution<int> gap(13, 19);
+  std::deque<std::pair<std::int64_t, int>> to_server;
+  std::deque<std::pair<std::int64_t, int>> to_client;
+  int server_last = 0;
+  int client_last = 0;
+  std::int64_t client_next = 0;
+  std::int64_t server_next = 5 * kMs;
+  for (std::int64_t now = 0; now < seconds * 1000 * kMs; now += kMs) {
+    while (!to_server.empty() && to_server.front().first <= now) {
+      server_last = to_server.front().second;
+      to_server.pop_front();
     }
-    now = next;
-    estimator.OnSend(now);
-    if (index % 3 == 0) {
-      acks.push_back(now + 38 * kMs);
+    while (!to_client.empty() && to_client.front().first <= now) {
+      client_last = to_client.front().second;
+      estimator->OnPacket(false, ShortHeader(client_last), now);
+      to_client.pop_front();
+    }
+    if (now >= client_next) {
+      const int spin = client_bit ? client_bit(client_last, random) : 1 - client_last;
+      estimator->OnPacket(true, ShortHeader(spin), now);
+      to_server.push_back({now + rtt / 2, spin});
+      client_next = now + gap(random) * kMs;
+    }
+    if (now >= server_next) {
+      to_client.push_back({now + rtt / 2, server_last});
+      server_next = now + gap(random) * kMs;
     }
   }
-  const std::optional<int> ping = estimator.EstimateMs(now);
-  ASSERT_TRUE(ping.has_value());
-  EXPECT_NEAR(*ping, 38, 2);
 }
 
-// Roblox's newer transport acknowledges in packets of another size, and a far
-// server can take longer than 400 ms.
-TEST(ServerInfoTest, PingLearnsTheAcknowledgmentSizeAndReachesFarServers) {
-  AckPingEstimator estimator;
-  std::mt19937 random(11);
-  std::uniform_int_distribution<int> jitter(0, 6);
-  std::int64_t now = 0;
-  std::deque<std::int64_t> acks;
-  for (int index = 0; index < 600; ++index) {
-    const std::int64_t next = now + (8 + jitter(random)) * kMs;
-    while (!acks.empty() && acks.front() < next) {
-      estimator.OnReceive(acks.front(), 41);
-      estimator.OnReceive(acks.front() + 1 * kMs, 1134);
-      acks.pop_front();
-    }
-    now = next;
-    estimator.OnSend(now);
-    if (index % 3 == 0) acks.push_back(now + 520 * kMs);
-    if (index % 7 == 0) estimator.OnReceive(now + 3 * kMs, 97);
-  }
-  const std::optional<int> ping = estimator.EstimateMs(now);
-  ASSERT_TRUE(ping.has_value());
-  EXPECT_NEAR(*ping, 520, 3);
-}
-
-TEST(ServerInfoTest, PingIsUnknownWithoutRecentAcknowledgments) {
-  AckPingEstimator estimator;
+TEST(ServerInfoTest, SpinPingTimesTheSpinBitsRoundTrip) {
+  SpinPingEstimator estimator;
   EXPECT_FALSE(estimator.EstimateMs(0).has_value());
-  for (int index = 0; index < 200; ++index) {
-    estimator.OnSend(index * 10 * kMs);
-    estimator.OnReceive(index * 10 * kMs + 20 * kMs, 1134);
-  }
-  EXPECT_FALSE(estimator.EstimateMs(2000 * kMs).has_value());
+  Simulate(&estimator, 230 * kMs, 10);
+  const std::optional<int> ping = estimator.EstimateMs(10000 * kMs);
+  ASSERT_TRUE(ping.has_value());
+  // Each side waits for its next send to pass the flip on: about 16 ms more.
+  EXPECT_NEAR(*ping, 246, 12);
+  EXPECT_GE(estimator.AgreementPercent(), 95);
+}
 
-  for (int index = 0; index < 200; ++index) {
-    estimator.OnSend(index * 10 * kMs);
-    estimator.OnReceive(index * 10 * kMs + 20 * kMs, 41);
+TEST(ServerInfoTest, SpinPingIgnoresARandomOrFixedSpinBit) {
+  SpinPingEstimator random_bits;
+  Simulate(&random_bits, 230 * kMs, 10,
+           [](int, std::mt19937& random) { return static_cast<int>(random() & 1); });
+  EXPECT_FALSE(random_bits.EstimateMs(10000 * kMs).has_value());
+  EXPECT_LT(random_bits.AgreementPercent(), 90);
+
+  SpinPingEstimator fixed_bit;
+  Simulate(&fixed_bit, 230 * kMs, 10, [](int, std::mt19937&) { return 1; });
+  EXPECT_FALSE(fixed_bit.EstimateMs(10000 * kMs).has_value());
+}
+
+TEST(ServerInfoTest, SpinPingSkipsLongHeadersAndGoesStale) {
+  SpinPingEstimator estimator;
+  for (int i = 0; i < 400; ++i) {
+    estimator.OnPacket(i % 2 == 0, 0xC0 | ((i / 20) % 2) << 5, i * 10 * kMs);
+    estimator.OnPacket(true, -1, i * 10 * kMs);
   }
-  EXPECT_TRUE(estimator.EstimateMs(2000 * kMs).has_value());
+  EXPECT_FALSE(estimator.EstimateMs(4000 * kMs).has_value());
+
+  Simulate(&estimator, 100 * kMs, 5);
+  EXPECT_TRUE(estimator.EstimateMs(5000 * kMs).has_value());
   EXPECT_FALSE(estimator.EstimateMs(9000 * kMs).has_value());
-}
-
-TEST(ServerInfoTest, ResetForgetsThePreviousServer) {
-  AckPingEstimator estimator;
-  for (int index = 0; index < 200; ++index) {
-    estimator.OnSend(index * 10 * kMs);
-    estimator.OnReceive(index * 10 * kMs + 20 * kMs, 41);
-  }
+  Simulate(&estimator, 100 * kMs, 5);
   estimator.Reset();
-  EXPECT_FALSE(estimator.EstimateMs(2000 * kMs).has_value());
-}
-
-TEST(ServerInfoTest, SteadyPingHidesOneBadReadingAndHoldsThroughAGap) {
-  SteadyPing steady;
-  std::int64_t now = 10000 * kMs;
-  EXPECT_FALSE(steady.Feed(now, std::nullopt).has_value());
-  for (int step = 0; step < 8; ++step) {
-    EXPECT_EQ(steady.Feed(now += 250 * kMs, 50), 50);
-  }
-  EXPECT_EQ(steady.Feed(now += 250 * kMs, 400), 50);
-  // Readings faster than a step don't crowd out the window.
-  for (int i = 0; i < 20; ++i) steady.Feed(now += 10 * kMs, 400);
-  EXPECT_EQ(steady.Feed(now, std::nullopt), 50);
-  // The estimate stalls: the last value holds for 5 s, then goes.
-  EXPECT_EQ(steady.Feed(now += 4000 * kMs, std::nullopt), 50);
-  EXPECT_FALSE(steady.Feed(now += 2000 * kMs, std::nullopt).has_value());
-
-  steady.Feed(now += 250 * kMs, 80);
-  steady.Reset();
-  EXPECT_FALSE(steady.Feed(now, std::nullopt).has_value());
+  EXPECT_FALSE(estimator.EstimateMs(5000 * kMs).has_value());
+  EXPECT_EQ(estimator.AgreementPercent(), -1);
 }
 
 TEST(ServerInfoTest, RatesPingForTheSignalBars) {

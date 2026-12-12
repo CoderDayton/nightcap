@@ -74,119 +74,68 @@ std::string ParseIpInfoPlace(const nlohmann::json& document) {
   return country.empty() ? place : place + ", " + country;
 }
 
-void AckPingEstimator::OnSend(std::int64_t now_us) {
+void SpinPingEstimator::OnPacket(bool outgoing, int first_byte, std::int64_t now_us) {
+  // Short header: form bit clear, fixed bit set.
+  if (first_byte < 0 || (first_byte & 0x80) != 0 || (first_byte & 0x40) == 0) return;
+  const int spin = (first_byte >> 5) & 1;
   std::lock_guard<std::mutex> lock(mutex_);
-  sends_[send_next_] = now_us;
-  send_next_ = (send_next_ + 1) % kSendHistory;
-  send_count_ = std::min(send_count_ + 1, kSendHistory);
-}
-
-void AckPingEstimator::OnReceive(std::int64_t now_us, std::size_t bytes) {
-  if (bytes == 0 || bytes > kLargestAck) {
+  if (!outgoing) {
+    server_spin_ = spin;
     return;
   }
-  constexpr std::int64_t kBinUs = kBinMs * 1000;
-  const std::int64_t index = now_us / 1000000;
+  if (server_spin_ >= 0) {
+    agreed_[agreed_next_] = spin != server_spin_;
+    agreed_next_ = (agreed_next_ + 1) % kAgreementWindow;
+    agreed_count_ = std::min(agreed_count_ + 1, kAgreementWindow);
+  }
+  if (client_spin_ >= 0 && spin != client_spin_) {
+    const std::int64_t round_trip = now_us - edge_us_;
+    if (edge_us_ != 0 && round_trip >= kShortestUs && round_trip <= kLongestUs &&
+        agreed_count_ >= kMinimumAgreementPackets &&
+        AgreementPercentLocked() >= kMinimumAgreementPercent) {
+      samples_[sample_next_] = round_trip;
+      sample_next_ = (sample_next_ + 1) % kSamples;
+      sample_count_ = std::min(sample_count_ + 1, kSamples);
+      sampled_at_us_ = now_us;
+    }
+    edge_us_ = now_us;
+  }
+  client_spin_ = spin;
+}
+
+std::optional<int> SpinPingEstimator::EstimateMs(std::int64_t now_us) const {
   std::lock_guard<std::mutex> lock(mutex_);
-  ++sizes_[bytes];
-  if (++sized_ >= kSizesBeforeHalving) {
-    for (std::uint32_t& count : sizes_) count /= 2;
-    sized_ /= 2;
-  }
-  const auto common = std::max_element(sizes_.begin() + 1, sizes_.end());
-  if (*common < kMinimumAckCount ||
-      static_cast<std::size_t>(common - sizes_.begin()) != bytes) {
-    return;
-  }
-  Second& second = seconds_[static_cast<std::size_t>(index % kWindowSeconds)];
-  if (second.index != index) {
-    second.index = index;
-    second.bins.fill(0);
-  }
-  for (std::size_t slot = 0; slot < send_count_; ++slot) {
-    const std::int64_t delay = now_us - sends_[slot];
-    if (delay <= 0 || delay >= kBins * kBinUs) {
-      continue;
-    }
-    std::uint16_t& bin = second.bins[static_cast<std::size_t>(delay / kBinUs)];
-    if (bin != UINT16_MAX) {
-      ++bin;
-    }
-  }
+  if (sample_count_ == 0 || now_us - sampled_at_us_ >= kStaleUs) return std::nullopt;
+  std::array<std::int64_t, kSamples> sorted = samples_;
+  const auto end = sorted.begin() + static_cast<std::ptrdiff_t>(sample_count_);
+  const auto middle = sorted.begin() + static_cast<std::ptrdiff_t>(sample_count_ / 2);
+  std::nth_element(sorted.begin(), middle, end);
+  return static_cast<int>((*middle + 500) / 1000);
 }
 
-std::optional<int> AckPingEstimator::EstimateMs(std::int64_t now_us) const {
-  const std::int64_t current = now_us / 1000000;
-  std::array<int, kBins> totals{};
-  {
-    std::lock_guard<std::mutex> lock(mutex_);
-    for (const Second& second : seconds_) {
-      if (second.index < 0 || second.index > current ||
-          second.index <= current - kWindowSeconds) {
-        continue;
-      }
-      for (int bin = 0; bin < kBins; ++bin) {
-        totals[bin] += second.bins[bin];
-      }
-    }
-  }
-  int best = 0;
-  int best_total = 0;
-  for (int bin = 1; bin + 1 < kBins; ++bin) {
-    const int total = totals[bin - 1] + totals[bin] + totals[bin + 1];
-    if (total > best_total) {
-      best = bin;
-      best_total = total;
-    }
-  }
-  if (best_total < kMinimumPeak) {
-    return std::nullopt;
-  }
-  double weighted = 0.0;
-  for (int bin = best - 1; bin <= best + 1; ++bin) {
-    weighted += static_cast<double>(totals[bin]) * (bin * kBinMs + kBinMs / 2.0);
-  }
-  return static_cast<int>(weighted / best_total + 0.5);
-}
-
-std::optional<std::size_t> AckPingEstimator::AckBytes() const {
+int SpinPingEstimator::AgreementPercent() const {
   std::lock_guard<std::mutex> lock(mutex_);
-  const auto common = std::max_element(sizes_.begin() + 1, sizes_.end());
-  if (*common < kMinimumAckCount) return std::nullopt;
-  return static_cast<std::size_t>(common - sizes_.begin());
+  return AgreementPercentLocked();
 }
 
-void AckPingEstimator::Reset() {
+int SpinPingEstimator::AgreementPercentLocked() const {
+  if (agreed_count_ == 0) return -1;
+  const auto agreeing = std::count(agreed_.begin(),
+                                   agreed_.begin() + static_cast<std::ptrdiff_t>(agreed_count_), true);
+  return static_cast<int>(agreeing * 100 / static_cast<std::ptrdiff_t>(agreed_count_));
+}
+
+void SpinPingEstimator::Reset() {
   std::lock_guard<std::mutex> lock(mutex_);
-  send_count_ = 0;
-  send_next_ = 0;
-  sizes_.fill(0);
-  sized_ = 0;
-  for (Second& second : seconds_) {
-    second.index = -1;
-    second.bins.fill(0);
-  }
+  server_spin_ = -1;
+  client_spin_ = -1;
+  edge_us_ = 0;
+  agreed_count_ = 0;
+  agreed_next_ = 0;
+  sample_count_ = 0;
+  sample_next_ = 0;
+  sampled_at_us_ = 0;
 }
-
-std::optional<int> SteadyPing::Feed(std::int64_t now_us, std::optional<int> ms) {
-  if (ms.has_value() && (count_ == 0 || now_us - last_at_us_ >= kStepUs)) {
-    readings_[next_] = Reading{now_us, *ms};
-    next_ = (next_ + 1) % kWindow;
-    count_ = std::min(count_ + 1, kWindow);
-    last_at_us_ = now_us;
-  }
-  std::array<int, kWindow> recent{};
-  std::size_t live = 0;
-  for (std::size_t index = 0; index < count_; ++index) {
-    if (now_us - readings_[index].at_us <= kHoldUs) recent[live++] = readings_[index].ms;
-  }
-  if (live == 0) return std::nullopt;
-  const auto middle = recent.begin() + static_cast<std::ptrdiff_t>(live / 2);
-  std::nth_element(recent.begin(), middle, recent.begin() + static_cast<std::ptrdiff_t>(live));
-  return *middle;
-}
-
-void SteadyPing::Reset() { *this = SteadyPing(); }
 
 PingRating RatePing(int ping_ms) {
   if (ping_ms < 80) {

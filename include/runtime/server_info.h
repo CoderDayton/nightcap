@@ -25,61 +25,40 @@ std::optional<GameServerEndpoint> ParseGameServerLog(std::string_view message);
 
 std::string ParseIpInfoPlace(const nlohmann::json& document);
 
-// The server's acknowledgments are its most common small packet; their size
-// differs between Roblox's transports, so it is learned.
-class AckPingEstimator {
+// Ping from the QUIC spin bit (RFC 9000 17.4) in the game's own packets: the
+// client's spin flips once per round trip. Connections that turn it off send
+// a random or fixed bit, which fails the agreement check and gives nothing.
+class SpinPingEstimator {
  public:
-  void OnSend(std::int64_t now_us);
-  void OnReceive(std::int64_t now_us, std::size_t bytes);
+  void OnPacket(bool outgoing, int first_byte, std::int64_t now_us);
   std::optional<int> EstimateMs(std::int64_t now_us) const;
-  std::optional<std::size_t> AckBytes() const;
+  // How often our spin was the inverse of the server's last, of the recent
+  // short-header packets sent; -1 before any.
+  int AgreementPercent() const;
   void Reset();
 
  private:
-  static constexpr int kBinMs = 2;
-  static constexpr int kBins = 500;
-  static constexpr int kWindowSeconds = 3;
-  static constexpr std::size_t kSendHistory = 512;
-  static constexpr int kMinimumPeak = 12;
-  static constexpr std::size_t kLargestAck = 128;
-  static constexpr std::uint32_t kMinimumAckCount = 8;
-  static constexpr std::uint32_t kSizesBeforeHalving = 1024;
+  static constexpr std::size_t kAgreementWindow = 64;
+  static constexpr std::size_t kMinimumAgreementPackets = 32;
+  static constexpr int kMinimumAgreementPercent = 90;
+  static constexpr std::size_t kSamples = 7;
+  static constexpr std::int64_t kShortestUs = 1000;
+  static constexpr std::int64_t kLongestUs = 2000000;
+  static constexpr std::int64_t kStaleUs = 3000000;
 
-  struct Second {
-    std::int64_t index = -1;
-    std::array<std::uint16_t, kBins> bins{};
-  };
+  int AgreementPercentLocked() const;
 
   mutable std::mutex mutex_;
-  std::array<std::int64_t, kSendHistory> sends_{};
-  std::size_t send_count_ = 0;
-  std::size_t send_next_ = 0;
-  std::array<Second, kWindowSeconds> seconds_{};
-  std::array<std::uint32_t, kLargestAck + 1> sizes_{};
-  std::uint32_t sized_ = 0;
-};
-
-// Steadies a noisy estimate: the median of about the last 2 s of readings,
-// held through a gap of up to 5 s.
-class SteadyPing {
- public:
-  static constexpr std::size_t kWindow = 8;
-  static constexpr std::int64_t kStepUs = 250000;
-  static constexpr std::int64_t kHoldUs = 5000000;
-
-  std::optional<int> Feed(std::int64_t now_us, std::optional<int> ms);
-  void Reset();
-
- private:
-  struct Reading {
-    std::int64_t at_us = 0;
-    int ms = 0;
-  };
-
-  std::array<Reading, kWindow> readings_{};
-  std::size_t count_ = 0;
-  std::size_t next_ = 0;
-  std::int64_t last_at_us_ = 0;
+  int server_spin_ = -1;
+  int client_spin_ = -1;
+  std::int64_t edge_us_ = 0;
+  std::array<bool, kAgreementWindow> agreed_{};
+  std::size_t agreed_count_ = 0;
+  std::size_t agreed_next_ = 0;
+  std::array<std::int64_t, kSamples> samples_{};
+  std::size_t sample_count_ = 0;
+  std::size_t sample_next_ = 0;
+  std::int64_t sampled_at_us_ = 0;
 };
 
 enum class PingRating { kGood, kFair, kPoor };
