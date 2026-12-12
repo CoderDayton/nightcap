@@ -21,7 +21,7 @@ constexpr std::array<std::string_view, 2> kNotQuickSettings = {
 
 constexpr std::array<std::string_view, kQuickSettingsMax> kDefaultQuickSettings =
     {"graphics.frame_rate_limit", "overlay.fps",
-     "integrations.discord_rpc.enabled", "integrations.fleasion.enabled"};
+     "integrations.discord_rpc.enabled", "input.raw_mouse"};
 
 const Setting* Candidate(std::string_view key) {
   for (const QuickSettingCandidate& candidate : QuickSettingCandidates()) {

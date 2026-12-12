@@ -26,6 +26,11 @@ Release notes on GitHub are taken from the matching section here.
   code, and game sound now plays through OpenSL ES. A microphone picked in Roblox's menu is now saved to
   your settings.
 
+### Removed
+
+- Fleasion support, to keep within Roblox's Terms of Use for third-party apps, which don't allow
+  replacing in-game assets. Old `integrations.fleasion` settings are ignored.
+
 ### Fixed
 
 - Enabling lsfg-vk frame generation no longer leaves Roblox with no window. The frame generator's own

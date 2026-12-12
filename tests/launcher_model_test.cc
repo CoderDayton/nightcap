@@ -48,7 +48,12 @@ TEST(LauncherModelTest, DefaultsToFourUsefulSettings) {
             (std::vector<std::string>{"graphics.frame_rate_limit",
                                       "overlay.fps",
                                       "integrations.discord_rpc.enabled",
-                                      "integrations.fleasion.enabled"}));
+                                      "input.raw_mouse"}));
+}
+
+TEST(LauncherModelTest, DropsTheRetiredFleasionTile) {
+  EXPECT_EQ(Keys(ChosenQuickSettings("overlay.fps,integrations.fleasion.enabled")),
+            (std::vector<std::string>{"overlay.fps"}));
 }
 
 TEST(LauncherModelTest, KeepsTheSavedOrderAndDropsWhatItCannotShow) {
@@ -59,7 +64,7 @@ TEST(LauncherModelTest, KeepsTheSavedOrderAndDropsWhatItCannotShow) {
 
 TEST(LauncherModelTest, ShowsAtMostFour) {
   EXPECT_EQ(ChosenQuickSettings("overlay.fps,overlay.ping,"
-                                "integrations.fleasion.enabled,"
+                                "input.raw_mouse,"
                                 "integrations.discord_rpc.enabled,"
                                 "graphics.frame_rate_limit")
                 .size(),
@@ -166,7 +171,7 @@ TEST(LauncherModelTest, FormatsWhatItParses) {
   const std::string saved = FormatQuickSettings(ChosenQuickSettings(""));
   EXPECT_EQ(saved,
             "graphics.frame_rate_limit,overlay.fps,"
-            "integrations.discord_rpc.enabled,integrations.fleasion.enabled");
+            "integrations.discord_rpc.enabled,input.raw_mouse");
   EXPECT_EQ(Keys(ChosenQuickSettings(saved)),
             Keys(ChosenQuickSettings("")));
 }

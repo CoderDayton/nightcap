@@ -32,7 +32,6 @@
 #include "runtime/server_history.h"
 #include "runtime/environment.h"
 #include "runtime/payload_update_preflight.h"
-#include "runtime/fleasion.h"
 #include "runtime/roblox_launch_uri.h"
 #include "runtime/session_log.h"
 #include "runtime/roblox_cache.h"
@@ -60,7 +59,6 @@ using mocktail::ui::ThemedIconName;
 using mocktail::ui::NewNumberRow;
 using mocktail::ui::SetAccessibleLabel;
 using mocktail::ui::SpinOf;
-using mocktail::ui::FleasionState;
 using mocktail::ui::FrameRate;
 using mocktail::ui::FrameRateMode;
 using mocktail::ui::kNoChoice;
@@ -240,8 +238,6 @@ struct Row {
   // The text a kText row was last filled with. A field that holds anything
   // else has an edit that is not saved yet.
   std::string shown;
-  // The badge on an expander row that shows a status, such as Fleasion's.
-  GtkWidget* badge = nullptr;
   GtkWidget* sound_play = nullptr;
   GtkWidget* sound_clear = nullptr;
   bool sound_shown = false;
@@ -286,12 +282,9 @@ struct SettingsWindow {
   bool refreshing = false;
   Row* stepped = nullptr;
   guint stepped_timer = 0;
-  guint fleasion_timer = 0;
   // Hides the saved notice when nothing is left to do about it.
   guint notice_timer = 0;
   bool notice_hovered = false;
-  // Set while a probe of Fleasion's proxy is running.
-  bool fleasion_probing = false;
   std::filesystem::path android_data_root;
   std::filesystem::path roblox_data_lock;
   Row* cache = nullptr;
@@ -940,131 +933,6 @@ void ShowChanged(SettingsWindow* window) {
   }
 }
 
-// The file's value for `key`, or the setting's default when the file has none.
-std::string ValueOrDefault(SettingsWindow* window, std::string_view key) {
-  std::string value = window->document.Value(key);
-  if (!value.empty()) return value;
-  for (const Row& row : window->rows) {
-    if (row.setting->key == key) return Text(row.setting->default_value);
-  }
-  return value;
-}
-
-int FleasionPort(SettingsWindow* window) {
-  return static_cast<int>(g_ascii_strtod(
-      ValueOrDefault(window, "integrations.fleasion.proxy_port").c_str(),
-      nullptr));
-}
-
-void ShowFleasionState(const Row& row, FleasionState state, int port) {
-  const std::string badge = mocktail::ui::FleasionBadge(state);
-  const std::string status = mocktail::ui::FleasionStatus(state, port);
-  // The timer shows the same state again and again; leave the widgets alone.
-  const char* tooltip = gtk_widget_get_tooltip_text(row.badge);
-  if (gtk_widget_get_visible(row.badge) == (state != FleasionState::kOff) &&
-      badge == gtk_label_get_text(GTK_LABEL(row.badge)) &&
-      status == (tooltip != nullptr ? tooltip : "")) {
-    return;
-  }
-  gtk_label_set_text(GTK_LABEL(row.badge), badge.c_str());
-  gtk_widget_set_tooltip_text(row.badge,
-                              status.empty() ? nullptr : status.c_str());
-  gtk_widget_set_visible(row.badge, state != FleasionState::kOff);
-  gtk_widget_remove_css_class(row.badge, "ok");
-  gtk_widget_remove_css_class(row.badge, "warn");
-  if (state == FleasionState::kRunning) {
-    gtk_widget_add_css_class(row.badge, "ok");
-  } else if (state == FleasionState::kNotRunning ||
-             state == FleasionState::kNeedsSober) {
-    gtk_widget_add_css_class(row.badge, "warn");
-  }
-}
-
-void RefreshFleasionStatus(SettingsWindow* window);
-
-// A connect to Fleasion's proxy port, made off the main thread.
-struct FleasionProbe {
-  SettingsWindow* window = nullptr;
-  Row* row = nullptr;
-  int port = 0;
-  bool reachable = false;
-  bool sober_missing = false;
-};
-
-void ProbeFleasion(GTask* task, gpointer, gpointer data, GCancellable*) {
-  auto* probe = static_cast<FleasionProbe*>(data);
-  probe->reachable =
-      mocktail::runtime::FleasionProxyReachable(probe->port, 100);
-  if (!probe->reachable) {
-    const mocktail::runtime::ProcessEnvironment environment;
-    probe->sober_missing =
-        mocktail::runtime::SoberInstalled(
-            environment,
-            mocktail::runtime::RuntimePaths::FromEnvironment(environment).home()) ==
-        std::optional<bool>(false);
-  }
-  g_task_return_boolean(task, TRUE);
-}
-
-void OnFleasionProbed(GObject*, GAsyncResult* result, gpointer) {
-  auto* probe = static_cast<FleasionProbe*>(
-      g_task_get_task_data(G_TASK(result)));
-  probe->window->fleasion_probing = false;
-  if (probe->window->closed) return;
-  // The port changed while this probe ran, so its answer is for another port.
-  if (FleasionPort(probe->window) != probe->port) {
-    RefreshFleasionStatus(probe->window);
-    return;
-  }
-  ShowFleasionState(
-      *probe->row,
-      mocktail::ui::GetFleasionState(true, "env", probe->reachable,
-                                     probe->sober_missing),
-      probe->port);
-}
-
-// Puts whether Fleasion's proxy answers under its switch. Only Proxy routing
-// is probed, and only while the Fleasion page is showing.
-void RefreshFleasionStatus(SettingsWindow* window) {
-  for (Row& row : window->rows) {
-    if (row.setting->key != "integrations.fleasion.enabled" ||
-        row.badge == nullptr) {
-      continue;
-    }
-    const bool enabled = mocktail::ui::ToggleState(
-        *row.setting, window->document.Value(row.setting->key));
-    const std::string mode =
-        ValueOrDefault(window, "integrations.fleasion.proxy_mode");
-    const int port = FleasionPort(window);
-    // Showing the page triggers a refresh, so a hidden page does no work.
-    if (!gtk_widget_get_mapped(row.widget)) continue;
-    if (!enabled || mode != "env") {
-      ShowFleasionState(row, mocktail::ui::GetFleasionState(enabled, mode, false),
-                        port);
-    } else if (!window->fleasion_probing) {
-      window->fleasion_probing = true;
-      auto* probe = new FleasionProbe{window, &row, port, false};
-      GTask* task = g_task_new(nullptr, nullptr, OnFleasionProbed, nullptr);
-      g_task_set_task_data(task, probe, [](gpointer data) {
-        delete static_cast<FleasionProbe*>(data);
-      });
-      g_task_run_in_thread(task, ProbeFleasion);
-      g_object_unref(task);
-    }
-  }
-}
-
-void OnFleasionPageMapped(GtkWidget*, gpointer user_data) {
-  RefreshFleasionStatus(static_cast<SettingsWindow*>(user_data));
-}
-
-gboolean OnFleasionTimer(gpointer user_data) {
-  auto* window = static_cast<SettingsWindow*>(user_data);
-  if (window->closed) return G_SOURCE_REMOVE;
-  RefreshFleasionStatus(window);
-  return G_SOURCE_CONTINUE;
-}
-
 // Only the window's own fills turn translucent; text, controls, popovers and
 // dialogs stay solid.
 void ApplyWindowOpacity(SettingsWindow* window) {
@@ -1106,7 +974,6 @@ void RefreshRows(SettingsWindow* window, const Row* saved_row = nullptr) {
   }
   window->refreshing = false;
   ShowChanged(window);
-  RefreshFleasionStatus(window);
   ApplyWindowOpacity(window);
   if (window->launcher_refresh) window->launcher_refresh();
 }
@@ -3681,16 +3548,6 @@ GtkWidget* BuildPages(SettingsWindow* window) {
           adw_expander_row_set_show_enable_switch(ADW_EXPANDER_ROW(container),
                                                   TRUE);
           AddRow(window, container, group.settings.front(), true);
-          if (group.settings.front().key == "integrations.fleasion.enabled") {
-            GtkWidget* badge = gtk_label_new("");
-            gtk_widget_add_css_class(badge, "status-badge");
-            gtk_widget_set_valign(badge, GTK_ALIGN_CENTER);
-            gtk_widget_set_visible(badge, FALSE);
-            adw_expander_row_add_suffix(ADW_EXPANDER_ROW(container), badge);
-            window->rows.back().badge = badge;
-            g_signal_connect(container, "map",
-                             G_CALLBACK(OnFleasionPageMapped), window);
-          }
           first = 1;
         }
         adw_preferences_group_add(ADW_PREFERENCES_GROUP(group_widget),
@@ -3863,10 +3720,6 @@ gboolean OnCloseRequest(GtkWindow*, gpointer user_data) {
 void OnWindowDestroy(GtkWidget*, gpointer user_data) {
   auto* window = static_cast<SettingsWindow*>(user_data);
   window->closed = true;
-  if (window->fleasion_timer != 0) {
-    g_source_remove(window->fleasion_timer);
-    window->fleasion_timer = 0;
-  }
   StopNoticeTimer(window);
   if (window->game_timer != 0) {
     g_source_remove(window->game_timer);
@@ -3914,7 +3767,6 @@ void OnActivate(GtkApplication* application, gpointer user_data) {
     FindAudioDevices(window);
     content = BuildSplitView(window, ADW_APPLICATION_WINDOW(window_widget));
     RefreshRows(window);
-    window->fleasion_timer = g_timeout_add_seconds(2, OnFleasionTimer, window);
   } else {
     content = adw_toolbar_view_new();
     adw_toolbar_view_add_top_bar(ADW_TOOLBAR_VIEW(content),

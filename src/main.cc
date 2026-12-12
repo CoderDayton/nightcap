@@ -41,7 +41,7 @@
 #include "runtime/environment.h"
 #include "runtime/external_launch_broker.h"
 #include "runtime/failure_dialog.h"
-#include "runtime/fleasion.h"
+#include "runtime/ca_bundle_client_settings.h"
 #include "runtime/game_mode.h"
 #include "runtime/graphics_launch_policy.h"
 #include "runtime/launcher.h"
@@ -604,8 +604,7 @@ NightcapGate RequireNightcapThatCanJoin(
     return NightcapGate::kFailed;
   }
   // Same path, new file. The launch as it was started, read from /proc, so
-  // this session's own setenv choices (Fleasion off while its proxy was
-  // down, say) do not carry over.
+  // this session's own setenv choices do not carry over.
   const auto appimage = environment.Get("APPIMAGE");
   const std::optional<mocktail::runtime::LaunchCommand> launch =
       mocktail::runtime::ReadLaunchCommand(getpid());
@@ -847,31 +846,6 @@ int main(int argc, char* argv[]) {
     instance_lock.emplace(
         mocktail::runtime::SingleInstanceLock::AcquireForLaunch(environment,
                                                                 paths));
-    if (!isolated_canary && !instance_lock->acquired() &&
-        instance_lock->already_running() &&
-        external_launch_request.has_value()) {
-      const mocktail::runtime::RuntimeConfigLoadResult saved =
-          mocktail::runtime::LoadRuntimeConfig(environment,
-                                               paths.config_file());
-      if (saved && mocktail::runtime::WebsiteJoinNeedsFreshLaunch(saved.config)) {
-        std::cout << "  [launch] closing the running Nightcap so the Roblox "
-                     "cache clears before this join\n"
-                  << std::flush;
-        std::string stop_error;
-        if (mocktail::runtime::StopRunningInstance(
-                mocktail::runtime::CurrentUserInstanceLockPath(),
-                std::chrono::minutes(2), &stop_error)) {
-          instance_lock.reset();
-          instance_lock.emplace(
-              mocktail::runtime::SingleInstanceLock::AcquireForLaunch(
-                  environment, paths));
-        } else {
-          std::cerr << "  [launch] cannot close the running Nightcap, so the "
-                       "join goes to it: "
-                    << stop_error << '\n';
-        }
-      }
-    }
     if (!instance_lock->acquired()) {
       if (!isolated_canary && instance_lock->already_running() &&
           external_launch_request.has_value()) {
@@ -1069,89 +1043,10 @@ int main(int argc, char* argv[]) {
       (void)mocktail::runtime::StartLaunchProgram(environment);
     }
   }
-  if (command_line.options.mode == mocktail::runtime::CommandMode::kRun &&
-      runtime_config.config.fleasion_enabled() &&
-      runtime_config.config.fleasion_proxy_mode() == "env" &&
-      !mocktail::runtime::FleasionProxyReachable(
-          runtime_config.config.fleasion_proxy_port(), 250)) {
-    std::cerr << "  [fleasion] nothing is listening on 127.0.0.1:"
-              << runtime_config.config.fleasion_proxy_port()
-              << "; running without Fleasion this session. Start Fleasion, or"
-                 " set its routing mode (env or hosts) to match Nightcap's\n";
-    if (mocktail::runtime::SoberInstalled(environment, paths.home()) ==
-        std::optional<bool>(false)) {
-      std::cerr << "  [fleasion] Sober (org.vinegarhq.Sober) is not installed."
-                   " On Linux, Fleasion's Env Proxy mode only starts when"
-                   " Sober is installed\n";
-    }
-    // The env override also reaches the updater and canary children, and the
-    // reload drops the proxy that Fleasion's env mode would have forced on.
-    setenv("MOCKTAIL_FLEASION_ENABLED", "0", 1);
-    runtime_config = mocktail::runtime::LoadRuntimeConfig(environment, paths.config_file());
-    if (!runtime_config) {
-      std::cerr << "[FATAL] Cannot apply Fleasion: " << runtime_config.error << '\n';
-      return EXIT_FAILURE;
-    }
-  }
-  // Before Fleasion and the CA bundle add theirs: what is here is the user's.
+  // Before the CA bundle adds its own: what is here is the user's.
   const std::string user_env_fflags =
       environment.GetOr("MOCKTAIL_CLIENT_SETTINGS_OVERRIDES_JSON", "{}");
-  if (runtime_config.config.fleasion_enabled()) {
-    const auto fleasion = mocktail::runtime::PrepareFleasion(
-        runtime_config.config, environment, paths);
-    if (!fleasion ||
-        setenv("MOCKTAIL_CA_BUNDLE", fleasion.bundle.c_str(), 1) != 0 ||
-        setenv("MOCKTAIL_FLEASION_BASE_CA_BUNDLE", fleasion.base_bundle.c_str(), 1) != 0 ||
-        setenv("MOCKTAIL_FLEASION_GENERATED_BUNDLE", fleasion.bundle.c_str(), 1) != 0 ||
-        setenv("MOCKTAIL_FLEASION_CA_CERTIFICATE", fleasion.certificate.c_str(), 1) != 0) {
-      std::cerr << "[FATAL] Cannot prepare Fleasion: "
-                << (!fleasion ? fleasion.error : "cannot export certificate paths") << '\n';
-      return EXIT_FAILURE;
-    }
-    if (const auto& proxy = runtime_config.config.network_proxy(); proxy &&
-        (setenv("MOCKTAIL_HTTP_PROXY_HOST", proxy->host.c_str(), 1) != 0 ||
-         setenv("MOCKTAIL_HTTP_PROXY_PORT", std::to_string(proxy->port).c_str(), 1) != 0 ||
-         setenv("MOCKTAIL_HTTP_PROXY_SCHEME", proxy->scheme.c_str(), 1) != 0)) {
-      std::cerr << "[FATAL] Cannot export Fleasion proxy\n";
-      return EXIT_FAILURE;
-    }
-    runtime_config = mocktail::runtime::LoadRuntimeConfig(environment, paths.config_file());
-    if (!runtime_config) {
-      std::cerr << "[FATAL] Cannot apply Fleasion: " << runtime_config.error << '\n';
-      return EXIT_FAILURE;
-    }
-    std::cout << "  [fleasion] mode=" << runtime_config.config.fleasion_proxy_mode()
-              << " certificate=" << fleasion.certificate
-              << " trust_bundle=" << fleasion.bundle
-              << " base=" << fleasion.base_bundle << " ("
-              << fleasion.base_certificates << " certificates)\n";
-    if (runtime_config.config.network_proxy()) {
-      std::cout << "  [fleasion] proxy=" << mocktail::runtime::BuildNetworkProxyUrl(
-          *runtime_config.config.network_proxy()) << "; start Fleasion before Roblox\n";
-    }
-    if (command_line.options.mode == mocktail::runtime::CommandMode::kRun &&
-        runtime_config.config.fleasion_clear_cache_on_launch()) {
-      const mocktail::runtime::RobloxCacheClear cleared =
-          mocktail::runtime::ClearRobloxCache(paths.android_data_root());
-      if (cleared) {
-        std::cout << "  [fleasion] cleared Roblox cache: " << cleared.bytes
-                  << " bytes\n";
-      } else {
-        std::cerr << "  [fleasion] cannot clear Roblox cache: " << cleared.error
-                  << '\n';
-      }
-    }
-    std::string fleasion_overrides;
-    if (!mocktail::runtime::MergeFleasionClientSettingsOverrides(
-            environment.GetOr("MOCKTAIL_CLIENT_SETTINGS_OVERRIDES_JSON", "{}"),
-            &fleasion_overrides, &command_line_error) ||
-        setenv("MOCKTAIL_CLIENT_SETTINGS_OVERRIDES_JSON",
-               fleasion_overrides.c_str(), 1) != 0) {
-      std::cerr << "[FATAL] Cannot apply Fleasion client settings: "
-                << command_line_error << '\n';
-      return EXIT_FAILURE;
-    }
-  } else if (runtime_config.config.ca_bundle()) {
+  if (runtime_config.config.ca_bundle()) {
     std::string ca_bundle_overrides;
     if (!mocktail::runtime::MergeCaBundleClientSettingsOverrides(
             environment.GetOr("MOCKTAIL_CLIENT_SETTINGS_OVERRIDES_JSON", "{}"),
@@ -1487,7 +1382,7 @@ int main(int argc, char* argv[]) {
     }
     // Plugin flags go under the user's and over Nightcap's defaults, which
     // the merges below fill in only where nothing is set.
-    // Only what Fleasion and the CA bundle added: nothing may change those.
+    // Only what the CA bundle added: nothing may change that.
     const nlohmann::json fixed = nightcap::plugins::AddedFlags(
         nlohmann::json::parse(user_env_fflags, nullptr, false, true),
         nlohmann::json::parse(env_fflags, nullptr, false, true));

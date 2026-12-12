@@ -1131,41 +1131,6 @@ const std::vector<SettingsPage>& SettingsPages() {
             "experience's icon. The text shows on hover and can use "
             "{place_name}."},
        }},
-      {"fleasion",
-       "Fleasion",
-       "application-x-addon-symbolic",
-       "Integrations",
-       {
-           {"Connection",
-            {
-                {"integrations.fleasion.enabled", "Use Fleasion", "",
-                 SettingKind::kToggle, {}, "false", {}},
-                {"integrations.fleasion.proxy_mode",
-                 "Routing",
-                 "Match the mode set in Fleasion.",
-                 SettingKind::kChoice,
-                 {
-                     {"env", "Proxy"},
-                     {"hosts", "Hosts file"},
-                 },
-                 "env",
-                 {}},
-                {"integrations.fleasion.proxy_port", "Proxy port",
-                 "Fleasion's local proxy port, used by Proxy routing.",
-                 SettingKind::kNumber, {}, "58443", {}, 1, 65535, 1},
-                {"integrations.fleasion.ca_certificate", "CA certificate",
-                 "", SettingKind::kFile, {}, "", {}},
-                {"integrations.fleasion.clear_cache_on_launch",
-                 "Clear Roblox cache on launch",
-                 "Loads new replacements. Roblox downloads assets again.",
-                 SettingKind::kToggle, {}, "false", {}},
-            },
-            "Use Fleasion",
-            "Trust Fleasion's certificate without editing Roblox files.",
-            true,
-            "Empty CA certificate uses Fleasion's own, in "
-            "~/.config/Fleasion/proxy_ca."},
-       }},
       // Built by plugins_page.cc from plugins/, not from config.yaml.
       {"plugins", "Plugins", "view-app-grid-symbolic", "Integrations", {}},
       {"advanced",
@@ -1406,51 +1371,6 @@ std::vector<DeviceChoice> DeviceChoices(const Setting& setting,
   return choices;
 }
 
-FleasionState GetFleasionState(bool enabled, std::string_view mode,
-                               bool proxy_reachable, bool sober_missing) {
-  if (!enabled) return FleasionState::kOff;
-  if (mode == "hosts") return FleasionState::kNotChecked;
-  if (mode != "env") return FleasionState::kOff;
-  if (proxy_reachable) return FleasionState::kRunning;
-  return sober_missing ? FleasionState::kNeedsSober : FleasionState::kNotRunning;
-}
-
-std::string FleasionBadge(FleasionState state) {
-  switch (state) {
-    case FleasionState::kRunning:
-      return "Running";
-    case FleasionState::kNotRunning:
-      return "Not running";
-    case FleasionState::kNeedsSober:
-      return "Needs Sober";
-    case FleasionState::kNotChecked:
-      return "Not checked";
-    case FleasionState::kOff:
-      break;
-  }
-  return {};
-}
-
-std::string FleasionStatus(FleasionState state, int port) {
-  const std::string where = "on port " + std::to_string(port) + ".";
-  switch (state) {
-    case FleasionState::kRunning:
-      return "Fleasion's proxy is running " + where;
-    case FleasionState::kNotRunning:
-      return "Fleasion's proxy is not running " + where +
-             " Start Fleasion first.";
-    case FleasionState::kNeedsSober:
-      return "Fleasion's proxy is not running " + where +
-             " On Linux, Fleasion's Proxy mode only starts when Sober is "
-             "installed.";
-    case FleasionState::kNotChecked:
-      return "Hosts routing can't be checked from here.";
-    case FleasionState::kOff:
-      break;
-  }
-  return {};
-}
-
 bool ToggleState(const Setting& setting, std::string_view value) {
   return (value.empty() ? setting.default_value : value) == "true";
 }
@@ -1620,10 +1540,6 @@ bool SettingsDocument::IsActive(std::string_view key) const {
   }
   if (key == "overlay.position" && !IsSwitchedOn("overlay.fps") &&
       !IsSwitchedOn("overlay.ping")) {
-    return false;
-  }
-  if (key == "integrations.fleasion.proxy_port" &&
-      Value("integrations.fleasion.proxy_mode") == "hosts") {
     return false;
   }
   if (key == "graphics.present_mode" &&
