@@ -14,6 +14,7 @@
 #include <thread>
 #include <vector>
 
+#include "runtime/server_info.h"
 #include "runtime/stun_ping.h"
 
 namespace mocktail::runtime {
@@ -96,6 +97,8 @@ class ServerMonitor final {
   std::int64_t logged_at_ = 0;
   bool was_in_game_ = false;
   PingEstimator ping_;
+  // Only for the packet estimate; STUN round trips are already a median.
+  SteadyPing steady_;
   // Network byte order; the joined server, and the STUN server that answered.
   std::uint32_t server_address_ = 0;
   std::uint32_t responder_ = 0;

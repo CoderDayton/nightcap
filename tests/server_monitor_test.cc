@@ -6,6 +6,8 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <deque>
+#include <random>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -151,6 +153,40 @@ TEST(ServerMonitorTest, PingsTheFirstStunServerToAnswerBesideTheGame) {
                       Host(65)),
             sent_to.end());
   EXPECT_EQ(monitor.Snapshot().ping_ms, 39) << "now .72, which still answers";
+}
+
+TEST(ServerMonitorTest, HoldsThePacketPingThroughAShortStall) {
+  Fakes fakes;
+  ServerMonitor monitor(fakes.Options());
+  std::int64_t now = 10 * kSecond;
+  monitor.NoteJoin("128.116.1.2", 50000);
+  std::mt19937 random(5);
+  std::uniform_int_distribution<int> jitter(8, 14);
+  std::deque<std::int64_t> acks;
+  std::int64_t next_tick = now;
+  for (int step = 0; step < 400; ++step) {
+    const std::int64_t next = now + jitter(random) * 1000;
+    while (!acks.empty() && acks.front() < next) {
+      monitor.NotePacket(false, 41, acks.front());
+      acks.pop_front();
+    }
+    now = next;
+    monitor.NotePacket(true, 300, now);
+    if (step % 3 == 0) acks.push_back(now + 40000);
+    if (now >= next_tick) {
+      monitor.Tick(now);
+      next_tick = now + kSecond / 4;
+    }
+  }
+  ASSERT_TRUE(monitor.Snapshot().ping_ms.has_value());
+  EXPECT_NEAR(*monitor.Snapshot().ping_ms, 40, 2);
+  for (int tick = 0; tick < 16; ++tick) {
+    now += kSecond / 4;
+    monitor.NotePacket(false, 1100, now);
+    monitor.Tick(now);
+  }
+  ASSERT_TRUE(monitor.Snapshot().ping_ms.has_value()) << "4 s without acknowledgments";
+  EXPECT_NEAR(*monitor.Snapshot().ping_ms, 40, 2);
 }
 
 TEST(ServerMonitorTest, GivesUpOnABlockWithNoStunServer) {

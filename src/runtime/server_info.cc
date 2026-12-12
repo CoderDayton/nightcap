@@ -168,6 +168,26 @@ void AckPingEstimator::Reset() {
   }
 }
 
+std::optional<int> SteadyPing::Feed(std::int64_t now_us, std::optional<int> ms) {
+  if (ms.has_value() && (count_ == 0 || now_us - last_at_us_ >= kStepUs)) {
+    readings_[next_] = Reading{now_us, *ms};
+    next_ = (next_ + 1) % kWindow;
+    count_ = std::min(count_ + 1, kWindow);
+    last_at_us_ = now_us;
+  }
+  std::array<int, kWindow> recent{};
+  std::size_t live = 0;
+  for (std::size_t index = 0; index < count_; ++index) {
+    if (now_us - readings_[index].at_us <= kHoldUs) recent[live++] = readings_[index].ms;
+  }
+  if (live == 0) return std::nullopt;
+  const auto middle = recent.begin() + static_cast<std::ptrdiff_t>(live / 2);
+  std::nth_element(recent.begin(), middle, recent.begin() + static_cast<std::ptrdiff_t>(live));
+  return *middle;
+}
+
+void SteadyPing::Reset() { *this = SteadyPing(); }
+
 PingRating RatePing(int ping_ms) {
   if (ping_ms < 80) {
     return PingRating::kGood;

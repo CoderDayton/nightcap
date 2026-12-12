@@ -129,6 +129,26 @@ TEST(ServerInfoTest, ResetForgetsThePreviousServer) {
   EXPECT_FALSE(estimator.EstimateMs(2000 * kMs).has_value());
 }
 
+TEST(ServerInfoTest, SteadyPingHidesOneBadReadingAndHoldsThroughAGap) {
+  SteadyPing steady;
+  std::int64_t now = 10000 * kMs;
+  EXPECT_FALSE(steady.Feed(now, std::nullopt).has_value());
+  for (int step = 0; step < 8; ++step) {
+    EXPECT_EQ(steady.Feed(now += 250 * kMs, 50), 50);
+  }
+  EXPECT_EQ(steady.Feed(now += 250 * kMs, 400), 50);
+  // Readings faster than a step don't crowd out the window.
+  for (int i = 0; i < 20; ++i) steady.Feed(now += 10 * kMs, 400);
+  EXPECT_EQ(steady.Feed(now, std::nullopt), 50);
+  // The estimate stalls: the last value holds for 5 s, then goes.
+  EXPECT_EQ(steady.Feed(now += 4000 * kMs, std::nullopt), 50);
+  EXPECT_FALSE(steady.Feed(now += 2000 * kMs, std::nullopt).has_value());
+
+  steady.Feed(now += 250 * kMs, 80);
+  steady.Reset();
+  EXPECT_FALSE(steady.Feed(now, std::nullopt).has_value());
+}
+
 TEST(ServerInfoTest, RatesPingForTheSignalBars) {
   EXPECT_EQ(RatePing(38), PingRating::kGood);
   EXPECT_EQ(RatePing(79), PingRating::kGood);

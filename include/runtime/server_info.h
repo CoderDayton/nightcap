@@ -59,6 +59,29 @@ class AckPingEstimator {
   std::uint32_t sized_ = 0;
 };
 
+// Steadies a noisy estimate: the median of about the last 2 s of readings,
+// held through a gap of up to 5 s.
+class SteadyPing {
+ public:
+  static constexpr std::size_t kWindow = 8;
+  static constexpr std::int64_t kStepUs = 250000;
+  static constexpr std::int64_t kHoldUs = 5000000;
+
+  std::optional<int> Feed(std::int64_t now_us, std::optional<int> ms);
+  void Reset();
+
+ private:
+  struct Reading {
+    std::int64_t at_us = 0;
+    int ms = 0;
+  };
+
+  std::array<Reading, kWindow> readings_{};
+  std::size_t count_ = 0;
+  std::size_t next_ = 0;
+  std::int64_t last_at_us_ = 0;
+};
+
 enum class PingRating { kGood, kFair, kPoor };
 PingRating RatePing(int ping_ms);
 

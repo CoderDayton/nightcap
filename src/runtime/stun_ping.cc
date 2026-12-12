@@ -20,9 +20,9 @@ constexpr std::uint16_t kBindingSuccess = 0x0101;
 constexpr std::uint32_t kMagicCookie = 0x2112A442;
 constexpr int kMaxRepliesPerDrain = 64;
 
-std::int64_t RealtimeMicros() {
+std::int64_t ClockMicros(clockid_t clock) {
   timespec now{};
-  clock_gettime(CLOCK_REALTIME, &now);
+  clock_gettime(clock, &now);
   return static_cast<std::int64_t>(now.tv_sec) * 1000000 + now.tv_nsec / 1000;
 }
 
@@ -87,7 +87,8 @@ StunSocket::StunSocket(std::uint16_t port) : port_(port) {
   // Replies are told apart from stray ones by this per-socket prefix.
   if (::getrandom(id_prefix_.data(), id_prefix_.size(), 0) !=
       static_cast<ssize_t>(id_prefix_.size())) {
-    const std::int64_t seed = RealtimeMicros() ^ (static_cast<std::int64_t>(::getpid()) << 32);
+    const std::int64_t seed =
+        ClockMicros(CLOCK_REALTIME) ^ (static_cast<std::int64_t>(::getpid()) << 32);
     std::memcpy(id_prefix_.data(), &seed, sizeof(seed));
   }
 }
@@ -112,7 +113,7 @@ std::optional<std::int64_t> StunSocket::Send(std::uint32_t address, std::uint16_
   to.sin_family = AF_INET;
   to.sin_port = htons(port_);
   to.sin_addr.s_addr = address;
-  const std::int64_t stamp = RealtimeMicros();
+  const std::int64_t stamp = ClockMicros(CLOCK_MONOTONIC);
   const ssize_t sent = ::sendto(fd_, request.data(), request.size(), MSG_DONTWAIT,
                                 reinterpret_cast<const sockaddr*>(&to), sizeof(to));
   if (sent != static_cast<ssize_t>(request.size())) return std::nullopt;
@@ -122,6 +123,9 @@ std::optional<std::int64_t> StunSocket::Send(std::uint32_t address, std::uint16_
 std::vector<PingReply> StunSocket::Drain() {
   std::vector<PingReply> replies;
   if (fd_ < 0) return replies;
+  // The kernel stamps arrivals on the wall clock; this moves them to the
+  // monotonic one, so only a step while a reply waits here can skew it.
+  const std::int64_t wall_ahead = ClockMicros(CLOCK_REALTIME) - ClockMicros(CLOCK_MONOTONIC);
   for (int i = 0; i < kMaxRepliesPerDrain; ++i) {
     unsigned char packet[512];
     alignas(cmsghdr) unsigned char control[CMSG_SPACE(sizeof(timespec))];
@@ -147,11 +151,13 @@ std::vector<PingReply> StunSocket::Drain() {
       if (header->cmsg_level == SOL_SOCKET && header->cmsg_type == SCM_TIMESTAMPNS) {
         timespec stamp{};
         std::memcpy(&stamp, CMSG_DATA(header), sizeof(stamp));
-        arrived = static_cast<std::int64_t>(stamp.tv_sec) * 1000000 + stamp.tv_nsec / 1000;
+        arrived = static_cast<std::int64_t>(stamp.tv_sec) * 1000000 + stamp.tv_nsec / 1000 -
+                  wall_ahead;
       }
     }
     replies.push_back(
-        {from.sin_addr.s_addr, ReadBig16(packet + 18), arrived != 0 ? arrived : RealtimeMicros()});
+        {from.sin_addr.s_addr, ReadBig16(packet + 18),
+         arrived != 0 ? arrived : ClockMicros(CLOCK_MONOTONIC)});
   }
   return replies;
 }

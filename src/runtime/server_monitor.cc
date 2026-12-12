@@ -229,6 +229,7 @@ void ServerMonitor::Tick(std::int64_t now) {
       server_address_ =
           inet_pton(AF_INET, next.address.c_str(), &parsed) == 1 ? parsed.s_addr : 0;
       ping_.Reset();
+      steady_.Reset();
       responder_ = 0;
       searched_at_ = 0;
       searches_ = 0;
@@ -274,7 +275,7 @@ void ServerMonitor::Tick(std::int64_t now) {
   Ping(now, next.in_game);
   next.ping_ms = ping_.EstimateMs(now);
   const bool echoed = next.ping_ms.has_value();
-  if (!echoed) next.ping_ms = shared.ping.EstimateMs(now);
+  if (!echoed) next.ping_ms = steady_.Feed(now, shared.ping.EstimateMs(now));
   if (next.in_game && now - logged_at_ >= kStatsLogUs) {
     logged_at_ = now;
     const std::optional<std::size_t> ack_bytes = shared.ping.AckBytes();

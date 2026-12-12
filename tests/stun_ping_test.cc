@@ -6,7 +6,10 @@
 #include <sys/socket.h>
 #include <unistd.h>
 
+#include <time.h>
+
 #include <chrono>
+#include <cstdlib>
 #include <cstring>
 #include <thread>
 
@@ -88,6 +91,12 @@ TEST(StunSocketTest, ReadsTheAnswerToItsBindingRequest) {
   ASSERT_TRUE(stun.open()) << stun.open_error();
   const std::optional<std::int64_t> sent = stun.Send(htonl(INADDR_LOOPBACK), 77);
   ASSERT_TRUE(sent.has_value());
+  // Stamps are on the monotonic clock, so a wall-clock step can't skew them.
+  timespec monotonic{};
+  clock_gettime(CLOCK_MONOTONIC, &monotonic);
+  const std::int64_t monotonic_us =
+      static_cast<std::int64_t>(monotonic.tv_sec) * kSecond + monotonic.tv_nsec / 1000;
+  EXPECT_LT(std::llabs(monotonic_us - *sent), kSecond);
 
   unsigned char request[64];
   sockaddr_in client{};
