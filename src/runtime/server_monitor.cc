@@ -7,6 +7,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 
 #include "compat/bionic_socket_runtime.h"
 #include "mocktail/platform/android_log_observer.h"
@@ -20,6 +21,8 @@ namespace {
 constexpr std::int64_t kSecondUs = 1000000;
 constexpr std::int64_t kInGameSilenceUs = 5 * kSecondUs;
 constexpr std::int64_t kStatsLogUs = 30 * kSecondUs;
+// Echoes start at the join, before the first game packet is seen.
+constexpr std::int64_t kEchoAfterJoinUs = 15 * kSecondUs;
 constexpr auto kTick = std::chrono::milliseconds(250);
 
 std::int64_t MonotonicMicros() {
@@ -34,6 +37,8 @@ struct Shared {
   std::atomic<std::uint64_t> target{0};
   std::atomic<std::int64_t> last_packet_us{0};
   AckPingEstimator ping;
+  std::atomic<bool> told_sent{false};
+  std::atomic<bool> told_received{false};
   std::mutex join_mutex;
   std::string join_address;
   std::uint16_t join_port = 0;
@@ -53,6 +58,8 @@ void Join(const std::string& text_address, std::uint16_t port, std::uint32_t key
   Shared& shared = State();
   shared.ping.Reset();
   shared.last_packet_us.store(0, std::memory_order_relaxed);
+  shared.told_sent.store(false, std::memory_order_relaxed);
+  shared.told_received.store(false, std::memory_order_relaxed);
   shared.target.store(TargetKey(key_address, port), std::memory_order_release);
   std::lock_guard<std::mutex> lock(shared.join_mutex);
   shared.join_address = text_address;
@@ -80,13 +87,19 @@ void ObserveLog(int, const char*, const char* message) {
 }
 
 void ObserveDatagram(bool outgoing, const sockaddr* peer, socklen_t peer_length,
-                     ssize_t bytes) {
+                     ssize_t bytes, const char* call) {
   if (peer->sa_family != AF_INET || peer_length < sizeof(sockaddr_in)) return;
-  const std::uint64_t target = State().target.load(std::memory_order_acquire);
+  Shared& shared = State();
+  const std::uint64_t target = shared.target.load(std::memory_order_acquire);
   const auto* address = reinterpret_cast<const sockaddr_in*>(peer);
   if (target == 0 ||
       TargetKey(address->sin_addr.s_addr, ntohs(address->sin_port)) != target) {
     return;
+  }
+  std::atomic<bool>& told = outgoing ? shared.told_sent : shared.told_received;
+  if (!told.exchange(true, std::memory_order_relaxed)) {
+    std::fprintf(stderr, "  [server-info] first game packet %s through %s\n",
+                 outgoing ? "sent" : "received", call);
   }
   Packet(outgoing, static_cast<std::size_t>(bytes), MonotonicMicros());
 }
@@ -125,6 +138,21 @@ void ServerMonitor::Start() {
   if (options_.hook) {
     (void)mocktail_android_log_add_observer(&ObserveLog);
     mocktail_bionic_set_datagram_observer(&ObserveDatagram);
+  }
+  if (options_.hook && !options_.echo_send) {
+    echo_socket_ = std::make_unique<IcmpEchoSocket>();
+    if (echo_socket_->open()) {
+      IcmpEchoSocket* echo = echo_socket_.get();
+      options_.echo_send = [echo](std::uint32_t address, std::uint16_t sequence) {
+        return echo->Send(address, sequence);
+      };
+      options_.echo_drain = [echo](std::uint32_t address) { return echo->Drain(address); };
+    } else {
+      std::fprintf(stderr,
+                   "  [server-info] echo ping unavailable (%s); ping comes from packet timing\n",
+                   std::strerror(echo_socket_->open_error()));
+      echo_socket_.reset();
+    }
   }
   worker_ = std::thread(&ServerMonitor::Run, this);
 }
@@ -185,6 +213,11 @@ void ServerMonitor::Tick(std::int64_t now) {
       next.port = shared.join_port;
       next.location.clear();
       looked_up_ = false;
+      in_addr parsed{};
+      echo_address_ =
+          inet_pton(AF_INET, next.address.c_str(), &parsed) == 1 ? parsed.s_addr : 0;
+      echo_.Reset();
+      joined_at_ = now;
     }
   }
   if (lookup_.valid() &&
@@ -223,11 +256,14 @@ void ServerMonitor::Tick(std::int64_t now) {
   }
   const std::int64_t last_packet = shared.last_packet_us.load(std::memory_order_relaxed);
   next.in_game = last_packet != 0 && now - last_packet < kInGameSilenceUs;
-  next.ping_ms = shared.ping.EstimateMs(now);
+  Echo(now, next.in_game);
+  next.ping_ms = echo_.EstimateMs(now);
+  const bool echoed = next.ping_ms.has_value();
+  if (!echoed) next.ping_ms = shared.ping.EstimateMs(now);
   if (next.in_game && now - logged_at_ >= kStatsLogUs) {
     logged_at_ = now;
-    std::fprintf(stderr, "  [server-info] ping=%d ms fps=%d\n", next.ping_ms.value_or(-1),
-                 next.fps);
+    std::fprintf(stderr, "  [server-info] ping=%d ms (%s) fps=%d\n", next.ping_ms.value_or(-1),
+                 echoed ? "echo" : "packets", next.fps);
   }
   {
     std::lock_guard<std::mutex> lock(snapshot_mutex_);
@@ -239,6 +275,16 @@ void ServerMonitor::Tick(std::int64_t now) {
     std::lock_guard<std::mutex> lock(listener_mutex_);
     if (listener_) listener_(next);
   }
+}
+
+void ServerMonitor::Echo(std::int64_t now, bool in_game) {
+  if (!options_.echo_send || echo_address_ == 0) return;
+  for (const EchoReply& reply : options_.echo_drain(echo_address_)) echo_.OnReply(reply, now);
+  if (!in_game && now - joined_at_ >= kEchoAfterJoinUs) return;
+  const std::optional<std::uint16_t> sequence = echo_.Due(now);
+  if (!sequence.has_value()) return;
+  const std::optional<std::int64_t> sent = options_.echo_send(echo_address_, *sequence);
+  if (sent.has_value()) echo_.OnSent(*sequence, *sent);
 }
 
 void ServerMonitor::Run() {

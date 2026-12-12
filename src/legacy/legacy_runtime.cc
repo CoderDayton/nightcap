@@ -5926,6 +5926,12 @@ int mocktail::legacy::Run(const runtime::CommandLineOptions& options,
                          reinterpret_cast<void*>(mocktail_bionic_sendto_chk));
   linker::RegisterSymbol("recvfrom",
                          reinterpret_cast<void*>(mocktail_bionic_recvfrom));
+  linker::RegisterSymbol("recvmsg",
+                         reinterpret_cast<void*>(mocktail_bionic_recvmsg));
+  linker::RegisterSymbol("sendmmsg",
+                         reinterpret_cast<void*>(mocktail_bionic_sendmmsg));
+  linker::RegisterSymbol("recvmmsg",
+                         reinterpret_cast<void*>(mocktail_bionic_recvmmsg));
   linker::RegisterSymbol("mprotect", reinterpret_cast<void*>(mocktail_mprotect));
   linker::RegisterSymbol("pthread_condattr_init",
                          reinterpret_cast<void*>(mocktail_pthread_condattr_init));

@@ -379,26 +379,54 @@ extern "C" int mocktail_bionic_setsockopt(int socket, int level,
                                             option_value, option_length);
 }
 
-extern "C" ssize_t mocktail_bionic_sendmsg(int socket,
-                                            const struct msghdr *message,
-                                            int flags) {
-  return mocktail::compat::BionicSendmsg(socket, message, flags);
-}
-
 namespace {
 
 std::atomic<MocktailDatagramObserver> g_datagram_observer{nullptr};
 
 void NotifyDatagram(bool outgoing, const struct sockaddr *peer,
-                    socklen_t peer_length, ssize_t bytes) {
+                    socklen_t peer_length, ssize_t bytes, const char *call) {
   const MocktailDatagramObserver observer =
       g_datagram_observer.load(std::memory_order_acquire);
   if (observer == nullptr || bytes < 0 || peer == nullptr) {
     return;
   }
   const int saved_errno = errno;
-  observer(outgoing, peer, peer_length, bytes);
+  observer(outgoing, peer, peer_length, bytes, call);
   errno = saved_errno;
+}
+
+// SO_TYPE first: a TCP read stops after one syscall.
+void NotifyConnected(bool outgoing, int socket, ssize_t bytes,
+                     const char *call) {
+  if (bytes < 0 ||
+      g_datagram_observer.load(std::memory_order_acquire) == nullptr) {
+    return;
+  }
+  const int saved_errno = errno;
+  int type = 0;
+  socklen_t type_length = sizeof(type);
+  sockaddr_storage peer{};
+  socklen_t peer_length = sizeof(peer);
+  const bool datagram =
+      ::getsockopt(socket, SOL_SOCKET, SO_TYPE, &type, &type_length) == 0 &&
+      type == SOCK_DGRAM &&
+      ::getpeername(socket, reinterpret_cast<sockaddr *>(&peer),
+                    &peer_length) == 0;
+  errno = saved_errno;
+  if (datagram) {
+    NotifyDatagram(outgoing, reinterpret_cast<sockaddr *>(&peer), peer_length,
+                   bytes, call);
+  }
+}
+
+void NotifyMessage(bool outgoing, int socket, const msghdr *message,
+                   ssize_t bytes, const char *call) {
+  if (message->msg_name != nullptr && message->msg_namelen != 0) {
+    NotifyDatagram(outgoing, static_cast<const sockaddr *>(message->msg_name),
+                   message->msg_namelen, bytes, call);
+  } else {
+    NotifyConnected(outgoing, socket, bytes, call);
+  }
 }
 
 }
@@ -408,13 +436,25 @@ extern "C" void mocktail_bionic_set_datagram_observer(
   g_datagram_observer.store(observer, std::memory_order_release);
 }
 
+extern "C" ssize_t mocktail_bionic_sendmsg(int socket,
+                                            const struct msghdr *message,
+                                            int flags) {
+  const ssize_t sent = mocktail::compat::BionicSendmsg(socket, message, flags);
+  if (sent >= 0) NotifyMessage(true, socket, message, sent, "sendmsg");
+  return sent;
+}
+
 extern "C" ssize_t mocktail_bionic_sendto(int socket, const void *buffer,
                                            size_t length, int flags,
                                            const struct sockaddr *destination,
                                            socklen_t destination_length) {
   const ssize_t sent = ::sendto(socket, buffer, length, flags, destination,
                                 destination_length);
-  NotifyDatagram(true, destination, destination_length, sent);
+  if (destination != nullptr) {
+    NotifyDatagram(true, destination, destination_length, sent, "sendto");
+  } else {
+    NotifyConnected(true, socket, sent, "sendto");
+  }
   return sent;
 }
 
@@ -436,8 +476,41 @@ extern "C" ssize_t mocktail_bionic_recvfrom(int socket, void *buffer,
                                              socklen_t *source_length) {
   const ssize_t received =
       ::recvfrom(socket, buffer, length, flags, source, source_length);
-  if (received >= 0 && source_length != nullptr) {
-    NotifyDatagram(false, source, *source_length, received);
+  if (source != nullptr && source_length != nullptr) {
+    if (received >= 0) {
+      NotifyDatagram(false, source, *source_length, received, "recvfrom");
+    }
+  } else {
+    NotifyConnected(false, socket, received, "recvfrom");
+  }
+  return received;
+}
+
+extern "C" ssize_t mocktail_bionic_recvmsg(int socket, struct msghdr *message,
+                                            int flags) {
+  const ssize_t received = ::recvmsg(socket, message, flags);
+  if (received >= 0) NotifyMessage(false, socket, message, received, "recvmsg");
+  return received;
+}
+
+extern "C" int mocktail_bionic_sendmmsg(int socket, struct mmsghdr *messages,
+                                        unsigned int count, int flags) {
+  const int sent = ::sendmmsg(socket, messages, count, flags);
+  for (int index = 0; index < sent; ++index) {
+    NotifyMessage(true, socket, &messages[index].msg_hdr,
+                  messages[index].msg_len, "sendmmsg");
+  }
+  return sent;
+}
+
+extern "C" int mocktail_bionic_recvmmsg(int socket, struct mmsghdr *messages,
+                                        unsigned int count, int flags,
+                                        const struct timespec *timeout) {
+  const int received = ::recvmmsg(socket, messages, count, flags,
+                                  const_cast<struct timespec *>(timeout));
+  for (int index = 0; index < received; ++index) {
+    NotifyMessage(false, socket, &messages[index].msg_hdr,
+                  messages[index].msg_len, "recvmmsg");
   }
   return received;
 }

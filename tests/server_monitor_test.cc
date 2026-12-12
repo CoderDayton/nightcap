@@ -5,6 +5,7 @@
 #include <atomic>
 #include <chrono>
 #include <thread>
+#include <utility>
 #include <vector>
 
 namespace mocktail::runtime {
@@ -100,6 +101,60 @@ TEST(ServerMonitorTest, TellsTheListenerEachSecondAndOnceWhenTheGameIsLeft) {
   const std::size_t after_leaving = heard.size();
   for (int tick = 0; tick < 12; ++tick) monitor.Tick(now += kSecond / 4);
   EXPECT_EQ(heard.size(), after_leaving) << "nothing more until the next game";
+}
+
+TEST(ServerMonitorTest, PrefersTheEchoPingAndFallsBackToPacketTiming) {
+  Fakes fakes;
+  ServerMonitor::Options options = fakes.Options();
+  std::uint32_t pinged = 0;
+  std::vector<EchoReply> waiting;
+  bool answering = true;
+  options.echo_send = [&](std::uint32_t address,
+                          std::uint16_t sequence) -> std::optional<std::int64_t> {
+    pinged = address;
+    if (answering) waiting.push_back({sequence, 1000 * kSecond + 37000});
+    return 1000 * kSecond;
+  };
+  options.echo_drain = [&](std::uint32_t) { return std::exchange(waiting, {}); };
+  ServerMonitor monitor(options);
+  std::int64_t now = 10 * kSecond;
+  monitor.NoteJoin("128.116.1.2", 50000);
+  for (int tick = 0; tick < 8; ++tick) {
+    now += kSecond / 4;
+    monitor.NotePacket(false, 100, now);
+    monitor.Tick(now);
+  }
+  EXPECT_EQ(pinged, 0x02017480u) << "128.116.1.2 in network order";
+  EXPECT_EQ(monitor.Snapshot().ping_ms, 37);
+
+  // The server stops answering: back to packet timing, which has nothing here.
+  answering = false;
+  for (int tick = 0; tick < 28; ++tick) {
+    now += kSecond / 4;
+    monitor.NotePacket(false, 100, now);
+    monitor.Tick(now);
+  }
+  EXPECT_FALSE(monitor.Snapshot().ping_ms.has_value());
+}
+
+TEST(ServerMonitorTest, StopsPingingOnceTheGameIsLeft) {
+  Fakes fakes;
+  ServerMonitor::Options options = fakes.Options();
+  int sends = 0;
+  options.echo_send = [&](std::uint32_t, std::uint16_t) -> std::optional<std::int64_t> {
+    ++sends;
+    return 0;
+  };
+  options.echo_drain = [](std::uint32_t) { return std::vector<EchoReply>(); };
+  ServerMonitor monitor(options);
+  std::int64_t now = 10 * kSecond;
+  monitor.NoteJoin("128.116.1.2", 50000);
+  monitor.NotePacket(false, 100, now);
+  for (int tick = 0; tick < 120; ++tick) monitor.Tick(now += kSecond / 4);
+  const int after_leaving = sends;
+  EXPECT_GT(after_leaving, 0);
+  for (int tick = 0; tick < 40; ++tick) monitor.Tick(now += kSecond / 4);
+  EXPECT_EQ(sends, after_leaving);
 }
 
 }  // namespace
