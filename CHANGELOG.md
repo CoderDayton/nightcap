@@ -25,6 +25,8 @@ Release notes on GitHub are taken from the matching section here.
 - Voice chat records through an Android recorder Nightcap provides, without patching Roblox's microphone
   code, and game sound now plays through OpenSL ES. A microphone picked in Roblox's menu is now saved to
   your settings.
+- Roblox updates install one build, the newest available, for everyone. A failed test launch no longer
+  keeps an older Roblox: the build is installed and the failure is noted in the log.
 
 ### Removed
 

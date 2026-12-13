@@ -614,20 +614,16 @@ UpdateResult RunUnsafeLatest(
   return result;
 }
 
-bool RunCandidateCanaries(const UpdatePaths& paths, const Candidate& candidate,
+// A build that fails its test launch is installed all the same: an older one
+// cannot play either. *problem says why a run did not pass; logs holds the
+// passing runs only.
+void RunCandidateCanaries(const UpdatePaths& paths, const Candidate& candidate,
                           bool run_canary,
                           CanaryGraphicsBackend graphics_backend,
                           int progress_fd, const CanarySpawn& spawn,
                           std::array<std::filesystem::path, 2>* logs,
-                          std::string* error, bool* retryable) {
-  *retryable = false;
-  if (!run_canary) {
-    if (!candidate.exact_supported) {
-      *error = "latest candidate cannot be activated without Tier C probation";
-      return false;
-    }
-    return true;
-  }
+                          std::string* problem) {
+  if (!run_canary) return;
   const std::size_t runs = candidate.exact_supported ? 1 : 2;
   for (std::size_t index = 0; index < runs; ++index) {
     Progress(progress_fd, candidate.exact_supported
@@ -653,30 +649,30 @@ bool RunCandidateCanaries(const UpdatePaths& paths, const Candidate& candidate,
       return RunReadinessCanary(canary);
     }();
     if (!canary_result) {
-      *retryable = canary_result.spawn_error == EAGAIN;
-      *error = canary_result.error;
+      *problem = (canary_result.spawn_error == EAGAIN
+                      ? "could not be tested: "
+                      : "failed its test launch: ") +
+                 canary_result.error;
       if (!canary_result.log_path.empty()) {
-        *error += "; log: " + canary_result.log_path.string();
+        *problem += "; log: " + canary_result.log_path.string();
       }
-      return false;
+      std::fprintf(stderr, "[native-updater] warning: Roblox %s %s\n",
+                   candidate.staged.version_name.c_str(), problem->c_str());
+      return;
     }
     (*logs)[index] = canary_result.log_path;
   }
-  return true;
 }
 
 PayloadStoreResult PromoteCandidate(const UpdatePaths& paths,
                                     const UpdateRequest& request,
                                     const Candidate& candidate,
                                     PayloadStore* store, std::string* error,
-                                    bool* retryable) {
-  *retryable = false;
+                                    std::string* problem) {
   std::array<std::filesystem::path, 2> logs;
-  if (!RunCandidateCanaries(
-          paths, candidate, request.run_canary, request.canary_graphics_backend,
-          request.progress_fd, request.canary_spawn, &logs, error, retryable)) {
-    return {};
-  }
+  RunCandidateCanaries(paths, candidate, request.run_canary,
+                       request.canary_graphics_backend, request.progress_fd,
+                       request.canary_spawn, &logs, problem);
   Progress(request.progress_fd, "Installing Roblox...");
   StageTimer promote_timer("promote");
   PayloadStoreResult promoted =
@@ -759,11 +755,13 @@ std::vector<UpdateCandidatePlan> PlanUpdateCandidates(
     const std::vector<SupportedPayloadProfile>& profiles,
     const SupportedPayloadProfile& preferred, const ProviderVersion* latest,
     const PayloadStoreResult& current, const PayloadStoreResult& installed) {
+  // One build for everyone, the newest known; no older build stands behind it.
   std::vector<UpdateCandidatePlan> plans;
   const bool runnable = static_cast<bool>(current);
   const std::uint64_t runnable_code = runnable ? current.version_code : 0;
-  if (latest != nullptr && *latest &&
-      (!runnable || latest->version_code > runnable_code)) {
+  const bool latest_known = latest != nullptr && *latest &&
+                            latest->version_code >= preferred.version_code;
+  if (latest_known && (!runnable || latest->version_code > runnable_code)) {
     UpdateCandidatePlan plan;
     plan.identity.version_name = latest->version_name;
     plan.identity.version_code = latest->version_code;
@@ -778,30 +776,10 @@ std::vector<UpdateCandidatePlan> PlanUpdateCandidates(
                            !installed.compatibility_manifest.empty();
     plan.origin = "provider latest";
     plans.push_back(std::move(plan));
-  }
-  // Without these a rejected latest candidate leaves the user on whatever
-  // ancient payload they had, fixable only by deleting the store by hand.
-  // Older supported builds follow the preferred one, so a pin the download
-  // mirror does not carry yet still has a fallback.
-  std::vector<SupportedPayloadProfile> supported;
-  for (const SupportedPayloadProfile& profile : profiles) {
-    if (profile.version_code <= preferred.version_code) {
-      supported.push_back(profile);
-    }
-  }
-  std::sort(supported.begin(), supported.end(),
-            [](const auto& left, const auto& right) {
-              return left.version_code > right.version_code;
-            });
-  for (const SupportedPayloadProfile& profile : supported) {
-    if (runnable && profile.version_code <= runnable_code) break;
-    const bool planned = std::any_of(
-        plans.begin(), plans.end(), [&](const UpdateCandidatePlan& plan) {
-          return plan.identity.version_code == profile.version_code;
-        });
-    if (planned) continue;
+  } else if (!latest_known &&
+             (!runnable || preferred.version_code > runnable_code)) {
     UpdateCandidatePlan plan;
-    plan.identity = ExactPayloadIdentity(profile);
+    plan.identity = ExactPayloadIdentity(preferred);
     plan.exact_supported = true;
     plan.origin = "supported catalog";
     plans.push_back(std::move(plan));
@@ -1178,7 +1156,7 @@ UpdateResult RunUpdate(const UpdatePaths& paths, const UpdateRequest& request,
     const compat::BuildIdResult runtime =
         compat::ReadElfBuildId(paths.runtime_binary.string());
     if (!runtime) return;
-    // An older fallback rejected later in the same pass must not hide it.
+    // An older build's record must not hide a newer one's.
     const auto previous = state.find("latest_rejected");
     if (previous != state.end() && previous->is_object() &&
         previous->value("runtime_build_id", nlohmann::json()) ==
@@ -1284,14 +1262,14 @@ UpdateResult RunUpdate(const UpdatePaths& paths, const UpdateRequest& request,
     }
     if (rejected) {
       note_rejected(candidate);
-      block(description + " already failed probation with this runtime");
+      block(description + " cannot run with this Nightcap");
       continue;
     }
 
     save_phase("verifying");
     std::string candidate_error;
+    // Only a build Nightcap cannot run at all; a failed test launch is not.
     bool candidate_rejected = false;
-    bool retryable = false;
     const auto check_libraries = [&](const std::filesystem::path& reference) {
       const std::vector<std::string> added = NewNativeLibraries(
           reference, candidate.staged.payload_directory, &candidate_error);
@@ -1345,27 +1323,36 @@ UpdateResult RunUpdate(const UpdatePaths& paths, const UpdateRequest& request,
       }
     }
     PayloadStoreResult promoted;
+    std::string test_problem;
     if (candidate_error.empty()) {
       promoted = PromoteCandidate(paths, request, candidate, &store,
-                                  &candidate_error, &retryable);
-      candidate_rejected = !candidate_error.empty() && !retryable;
+                                  &candidate_error, &test_problem);
     }
     if (candidate_error.empty() && promoted) {
-      if (StoredVersion(state["latest_rejected"]).version_code <=
-          promoted.version_code) {
+      // Only a test that ran and passed clears an earlier failure.
+      const bool passed = request.run_canary && test_problem.empty();
+      if (!test_problem.empty()) {
+        note_rejected(candidate);
+      } else if (passed && StoredVersion(state["latest_rejected"]).version_code <=
+                               promoted.version_code) {
         state.erase("latest_rejected");
       }
       result.changed = !current || current.payload_id != promoted.payload_id;
       result.payload_id = promoted.payload_id;
-      result.message =
-          candidate.exact_supported
-              ? "installed exact-supported Roblox " + promoted.version_name +
-                    " (" + std::to_string(promoted.version_code) + ")"
-              : "Roblox " + promoted.version_name + " (" +
-                    std::to_string(promoted.version_code) + ") passed two " +
-                    std::string(CanaryGraphicsBackendName(
-                        request.canary_graphics_backend)) +
-                    " graphics canaries and is current";
+      const std::string label = "Roblox " + promoted.version_name + " (" +
+                                std::to_string(promoted.version_code) + ")";
+      if (candidate.exact_supported) {
+        result.message = "installed exact-supported " + label;
+      } else if (passed) {
+        result.message = label + " passed two " +
+                         std::string(CanaryGraphicsBackendName(
+                             request.canary_graphics_backend)) +
+                         " graphics canaries and is current";
+      } else {
+        result.message = "installed " + label +
+                         (request.run_canary ? "" : " without a test launch");
+      }
+      if (!test_problem.empty()) result.message += "; " + test_problem;
       if (!blocked.empty()) result.message += "; " + blocked;
       result.message += CollectSupersededPayloads(&store, examined);
       cleanup();

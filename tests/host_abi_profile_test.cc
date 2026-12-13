@@ -241,6 +241,8 @@ class ExternalHostAbiProfileLoaderTest : public ::testing::Test {
             {"5", Hex(SymbolRva("MocktailFixtureConstructorFive"))}};
   }
   // A derived suite swaps these before calling SetUpTestSuite.
+  // Runs past this count are recorded as not passed, as the updater does.
+  inline static std::size_t passed_runs_ = 2;
   inline static nlohmann::json (*constructor_anchors_)() =
       DefaultConstructorAnchors;
   inline static const char* fixture_path_ = MOCKTAIL_HOST_ABI_FIXTURE_PATH;
@@ -560,7 +562,7 @@ class ExternalHostAbiProfileLoaderTest : public ::testing::Test {
       const std::size_t run = index + 1;
       const nlohmann::json attestation = {
           {"schema_version", 1},
-          {"status", "passed"},
+          {"status", index < passed_runs_ ? "passed" : "not-passed"},
           {"canary_tier", "C"},
           {"run", run},
           {"run_id", payload_id_ + "-" + std::to_string(run) + "-100-200"},
@@ -570,7 +572,9 @@ class ExternalHostAbiProfileLoaderTest : public ::testing::Test {
           {"compatibility_manifest_sha256", manifest_sha256_},
           {"runtime_sha256", runtime_sha256_},
           {"runtime_build_id", runtime_build_id_},
-          {"readiness_log_sha256", std::string(64, 'c' + index)},
+          {"readiness_log_sha256", index < passed_runs_
+                                        ? std::string(64, 'c' + index)
+                                        : std::string()},
       };
       WriteJson(staged_canaries[index], attestation, 0444);
       const FileSha256Result canary_hash =
@@ -630,7 +634,7 @@ class ExternalHostAbiProfileLoaderTest : public ::testing::Test {
         {"runtime_sha256", runtime_sha256_},
         {"runtime_build_id", runtime_build_id_},
         {"canary_tier", "C"},
-        {"successful_runs", 2},
+        {"successful_runs", passed_runs_},
         {"canary_attestation_sha256", canary_hashes},
     };
     receipt_path_ = temporary_root_ / "approvals" / approval_filename;
@@ -770,6 +774,37 @@ TEST_F(ExternalHostAbiProfileLoaderTest, AcceptsExactRepeatedTierCReceipt) {
 
   ASSERT_TRUE(result) << result.error;
   EXPECT_EQ(result.profile, FindHostAbiProfile(build_id_));
+}
+
+// A build whose second test run did not pass is installed and must load.
+class ExternalHostAbiProfilePartlyPassedTest
+    : public ExternalHostAbiProfileLoaderTest {
+ protected:
+  static void SetUpTestSuite() {
+    passed_runs_ = 1;
+    ExternalHostAbiProfileLoaderTest::SetUpTestSuite();
+  }
+  static void TearDownTestSuite() {
+    ExternalHostAbiProfileLoaderTest::TearDownTestSuite();
+    passed_runs_ = 2;
+  }
+};
+
+TEST_F(ExternalHostAbiProfilePartlyPassedTest, LoadsAndBindsTheRunCount) {
+  ExternalHostAbiProfileRequest request = BaseRequest();
+  request.approval_receipt_path = receipt_path_.string();
+  const ExternalHostAbiProfileResult result =
+      LoadExternalHostAbiProfile(request);
+  ASSERT_TRUE(result) << result.error;
+
+  std::filesystem::path receipt;
+  CopyApprovalSet(temporary_root_ / "claims-two", &receipt);
+  nlohmann::json claimed = ReadJson(receipt);
+  claimed["successful_runs"] = 2;
+  ASSERT_EQ(chmod(receipt.c_str(), 0600), 0);
+  WriteJson(receipt, claimed, 0444);
+  request.approval_receipt_path = receipt.string();
+  EXPECT_FALSE(LoadExternalHostAbiProfile(request));
 }
 
 // The 2.746 layout: an added constructor at 5 moves an anchor to 6.
