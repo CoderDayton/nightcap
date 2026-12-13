@@ -501,6 +501,51 @@ TEST(PayloadUpdatePreflightTest, RunsNativeUpdater) {
   EXPECT_TRUE(result.attempted);
 }
 
+TEST(PayloadUpdatePreflightTest, AsksStartupToInstallTheWaitingBuild) {
+  TemporaryDirectory temporary;
+  const std::filesystem::path capture = temporary.root() / "argument";
+  ScopedVariable capture_variable("MOCKTAIL_TEST_UPDATE_ARGUMENT_CAPTURE",
+                                  capture.string());
+  const MapEnvironment environment = NativeEnvironment();
+  const RuntimePaths paths = RuntimePaths::FromEnvironment(environment);
+  ASSERT_TRUE(RunPayloadUpdatePreflight(environment, paths));
+  EXPECT_EQ(ReadLines(capture),
+            std::vector<std::string>({"--startup-preflight"}));
+  ASSERT_TRUE(RunPayloadUpdatePreflight(environment, paths, false, true));
+  EXPECT_EQ(ReadLines(capture),
+            std::vector<std::string>({"--startup-preflight", "--install-waiting"}));
+}
+
+TEST(PayloadUpdatePreflightTest, HomesUpdateRunsAFullUpdate) {
+  TemporaryDirectory temporary;
+  const std::filesystem::path capture = temporary.root() / "argument";
+  ScopedVariable capture_variable("MOCKTAIL_TEST_UPDATE_ARGUMENT_CAPTURE",
+                                  capture.string());
+  const MapEnvironment environment = NativeEnvironment();
+  const RuntimePaths paths = RuntimePaths::FromEnvironment(environment);
+  const auto result = RunRobloxUpdate(environment, paths);
+  ASSERT_TRUE(result) << result.error;
+  EXPECT_TRUE(result.attempted);
+  EXPECT_TRUE(std::filesystem::exists(capture));
+  EXPECT_TRUE(ReadLines(capture).empty());
+}
+
+// The window is opened before the game exports its backend, so the test
+// launch must take it from the config.
+TEST(PayloadUpdatePreflightTest, HomesUpdateTestsWithTheConfiguredBackend) {
+  TemporaryDirectory temporary;
+  const std::filesystem::path capture = temporary.root() / "backend";
+  ScopedVariable capture_variable("MOCKTAIL_TEST_UPDATE_BACKEND_CAPTURE",
+                                  capture.string());
+  std::ofstream(temporary.root() / "config.yaml")
+      << "version: 1\ngraphics:\n  backend: gles\n";
+  const MapEnvironment environment =
+      NativeEnvironment({{"MOCKTAIL_CONFIG_ROOT", temporary.root().string()}});
+  const RuntimePaths paths = RuntimePaths::FromEnvironment(environment);
+  ASSERT_TRUE(RunRobloxUpdate(environment, paths));
+  EXPECT_EQ(ReadLines(capture), std::vector<std::string>({"gles"}));
+}
+
 TEST(PayloadUpdatePreflightTest, RunsForceLatestThroughNativeUpdater) {
   TemporaryDirectory temporary;
   const std::filesystem::path capture = temporary.root() / "argument";

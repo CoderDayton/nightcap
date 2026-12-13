@@ -65,6 +65,7 @@ struct Launcher {
   GtkWidget* skip = nullptr;
   GtkWidget* play = nullptr;
   bool game_running = false;
+  bool updating = false;
   bool hovered = false;
   bool filling = false;
   guint refresh_source = 0;
@@ -890,9 +891,9 @@ void FillBackground(Launcher* launcher) {
 
 void FillStatus(Launcher* launcher) {
   const bool ready = !launcher->host.roblox_version.empty();
-  const std::string text = launcher->game_running ? "Nightcap is running"
-                           : ready ? "Ready · Roblox " + launcher->host.roblox_version
-                                   : "Roblox downloads when you play";
+  const std::string text =
+      HomeStatusText(launcher->game_running, launcher->host.roblox_version,
+                     launcher->host.roblox_download_bytes);
   gtk_label_set_text(GTK_LABEL(launcher->status_title), text.c_str());
   gtk_widget_remove_css_class(launcher->status_dot, ready ? "warn" : "ok");
   gtk_widget_add_css_class(launcher->status_dot, ready ? "ok" : "warn");
@@ -1502,13 +1503,28 @@ LauncherPages BuildLauncherPages(LauncherHost host) {
       launcher->refresh_source = g_idle_add(OnRefreshIdle, launcher);
     }
   };
-  pages.set_game_running = [launcher](bool running) {
+  const auto fill_play = [launcher] {
+    gtk_widget_set_sensitive(launcher->play,
+                             !launcher->game_running && !launcher->updating);
+    gtk_widget_set_tooltip_text(launcher->play,
+                                launcher->game_running ? "Nightcap is already running"
+                                : launcher->updating   ? "Roblox is updating"
+                                                       : nullptr);
+  };
+  pages.set_game_running = [launcher, fill_play](bool running) {
     if (launcher->game_running == running) return;
     launcher->game_running = running;
     FillStatus(launcher);
-    gtk_widget_set_sensitive(launcher->play, !running);
-    gtk_widget_set_tooltip_text(launcher->play,
-                                running ? "Nightcap is already running" : nullptr);
+    fill_play();
+  };
+  pages.set_updating = [launcher, fill_play](bool updating) {
+    launcher->updating = updating;
+    fill_play();
+  };
+  pages.set_roblox_version = [launcher](const std::string& version) {
+    launcher->host.roblox_version = version;
+    if (!version.empty()) launcher->host.roblox_download_bytes = 0;
+    FillStatus(launcher);
   };
   return pages;
 }

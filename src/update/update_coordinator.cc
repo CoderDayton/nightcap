@@ -1043,8 +1043,14 @@ UpdateResult RunUpdate(const UpdatePaths& paths, const UpdateRequest& request,
     return finish();
   }
   std::optional<ProviderVersion> latest_version;
-  if (request.startup_preflight) state["metadata_status"] = "deferred";
-  if (request.check_latest && !request.startup_preflight) {
+  // Startup skips discovery unless Roblox refuses the installed build.
+  const bool check_latest =
+      request.check_latest &&
+      (!request.startup_preflight || request.install_waiting);
+  if (request.startup_preflight && !check_latest) {
+    state["metadata_status"] = "deferred";
+  }
+  if (check_latest) {
     Progress(request.progress_fd, "Checking Roblox...");
     const ProviderVersion latest = [&] {
       StageTimer timer("check-latest");
@@ -1114,6 +1120,14 @@ UpdateResult RunUpdate(const UpdatePaths& paths, const UpdateRequest& request,
       }
       result.message += CollectSupersededPayloads(&store, keep);
     }
+    return finish();
+  }
+  // A working Roblox starts at once; Home's Update installs the newer one.
+  if (request.startup_preflight && !request.install_waiting && current &&
+      !repair) {
+    result.payload_id = current.payload_id;
+    result.message = "Roblox " + current.version_name +
+                     " is installed; a newer Roblox waits for Update";
     return finish();
   }
   std::vector<UpdateCandidatePlan> plans;
@@ -1255,7 +1269,7 @@ UpdateResult RunUpdate(const UpdatePaths& paths, const UpdateRequest& request,
     if (request.download_only && !rejected) {
       result.payload_id = current.payload_id;
       result.message = "Roblox " + candidate.staged.version_name +
-                       " is downloaded for the next launch";
+                       " is downloaded; Update on Home installs it";
       save_phase("ready");
       cleanup();
       return finish();

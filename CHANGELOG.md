@@ -27,6 +27,11 @@ Release notes on GitHub are taken from the matching section here.
   your settings.
 - Roblox updates install one build, the newest available, for everyone. A failed test launch no longer
   keeps an older Roblox: the build is installed and the failure is noted in the log.
+- Starting Nightcap no longer waits for a Roblox update while the installed Roblox still runs. A strip
+  across the top of Home shows a newer Roblox or Nightcap with an Update button; the update installs
+  at startup only once Roblox stops letting the installed build join.
+- Nightcap checks for its own updates every time the launcher opens and when a game closes.
+- Home shows the Roblox download size while Roblox isn't installed.
 
 ### Removed
 

@@ -215,6 +215,7 @@ add_library(mocktail_update STATIC
   src/update/payload_store.cc
   src/update/pinned_apk_provider.cc
   src/update/readiness_canary.cc
+  src/update/roblox_update_offer.cc
   src/update/state_file.cc
   src/update/unsafe_latest_runner.cc
   src/update/update_config.cc
@@ -520,6 +521,9 @@ add_executable(mocktail_settings
 )
 target_include_directories(mocktail_settings PRIVATE
   ${MOCKTAIL_PLATFORM_GENERATED_INCLUDE_DIR}
+)
+target_compile_definitions(mocktail_settings PRIVATE
+  "MOCKTAIL_DEFAULT_COMPATIBILITY_MANIFEST=\"${MOCKTAIL_DEFAULT_COMPATIBILITY_MANIFEST}\""
 )
 target_link_libraries(mocktail_settings PRIVATE
   Mocktail::SettingsModel

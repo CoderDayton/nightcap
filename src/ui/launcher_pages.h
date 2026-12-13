@@ -4,6 +4,7 @@
 
 #include <gtk/gtk.h>
 
+#include <cstdint>
 #include <filesystem>
 #include <functional>
 #include <string>
@@ -22,6 +23,8 @@ struct LauncherHost {
   // Names and icons fetched for the places in the history.
   std::filesystem::path place_cache;
   std::string roblox_version;
+  // What Play downloads while Roblox is missing.
+  std::uint64_t roblox_download_bytes = 0;
   std::string nightcap_version;
   std::function<std::string(std::string_view key)> value;
   std::function<bool(std::string_view key)> active;
@@ -48,6 +51,9 @@ struct LauncherPages {
   std::function<void()> refresh;
   // Grays Play while the game is open.
   std::function<void(bool running)> set_game_running;
+  // Grays Play while Home's Update installs Roblox.
+  std::function<void(bool updating)> set_updating;
+  std::function<void(const std::string& version)> set_roblox_version;
 };
 
 LauncherPages BuildLauncherPages(LauncherHost host);

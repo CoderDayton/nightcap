@@ -31,7 +31,9 @@
 #include "runtime/place_cache.h"
 #include "runtime/server_history.h"
 #include "runtime/environment.h"
+#include "compat/elf_build_id.h"
 #include "runtime/payload_update_preflight.h"
+#include "update/roblox_update_offer.h"
 #include "runtime/roblox_launch_uri.h"
 #include "runtime/session_log.h"
 #include "runtime/roblox_cache.h"
@@ -119,6 +121,9 @@ list.boxed-list, .card, .shelf-empty {
 .notice-bar {
   min-height: 54px; padding-right: 6px; background-color: var(--window-bg-color);
   box-shadow: inset 0 1px alpha(@window_fg_color, 0.1);
+}
+banner.update-strip.urgent > revealer > widget {
+  background-color: color-mix(in srgb, var(--error-bg-color) 35%, transparent);
 }
 .status-badge {
   border-radius: 99px; padding: 2px 10px; font-weight: bold;
@@ -350,7 +355,16 @@ struct SettingsWindow {
   AdwHeaderBar* content_header = nullptr;
   std::function<void()> launcher_refresh;
   std::function<void(bool running)> launcher_game_running;
+  std::function<void(bool updating)> launcher_updating;
+  std::function<void(const std::string& version)> launcher_roblox_version;
   guint game_timer = 0;
+  // Over Home while Roblox or Nightcap is out of date.
+  AdwBanner* update_strip = nullptr;
+  nightcap::ui::UpdateStripFacts strip_facts;
+  nightcap::ui::UpdateStripAction strip_action = nightcap::ui::UpdateStripAction::kNone;
+  std::filesystem::path catalog;
+  std::string runtime_build_id;
+  std::uint64_t roblox_download_bytes = 0;
 };
 
 std::string Text(std::string_view text) { return std::string(text); }
@@ -2486,8 +2500,9 @@ void RunNightcapJob(GTask* task, gpointer, gpointer task_data, GCancellable*) {
   const mocktail::runtime::ProcessEnvironment environment;
   const auto paths = mocktail::runtime::RuntimePaths::FromEnvironment(environment);
   using mocktail::runtime::NightcapCheck;
+  // Every launcher start and game close asks GitHub, unless that is off.
   NightcapCheck check = job->mode == "off" ? NightcapCheck::kOffline
-                                           : NightcapCheck::kCached;
+                                           : NightcapCheck::kForce;
   if (job->action == NightcapJob::kCheck) check = NightcapCheck::kForce;
   if (job->action == NightcapJob::kInstall) {
     const auto installed = mocktail::runtime::RunNightcapInstall(environment, paths);
@@ -2518,6 +2533,118 @@ std::string NightcapSubtitle(const mocktail::runtime::NightcapUpdaterStatus& sta
 }
 
 void StartNightcapJob(SettingsWindow* window, NightcapJob::Action action);
+void OpenPage(SettingsWindow* window, std::string_view name);
+
+void ShowUpdateStrip(SettingsWindow* window) {
+  if (window->update_strip == nullptr) return;
+  const nightcap::ui::UpdateStrip strip =
+      nightcap::ui::DescribeUpdateStrip(window->strip_facts);
+  window->strip_action = strip.action;
+  adw_banner_set_title(window->update_strip, strip.title.c_str());
+  adw_banner_set_button_label(
+      window->update_strip,
+      strip.button_enabled && !strip.button.empty() ? strip.button.c_str() : nullptr);
+  if (strip.urgent) {
+    gtk_widget_add_css_class(GTK_WIDGET(window->update_strip), "urgent");
+  } else {
+    gtk_widget_remove_css_class(GTK_WIDGET(window->update_strip), "urgent");
+  }
+  const bool home =
+      g_strcmp0(gtk_stack_get_visible_child_name(window->stack), "home") == 0;
+  adw_banner_set_revealed(window->update_strip, home && !strip.title.empty());
+}
+
+struct RobloxJob {
+  bool install = false;
+  std::filesystem::path catalog;
+  std::string runtime_build_id;
+  mocktail::update::RobloxUpdateOffer offer;
+  bool refused = false;
+  std::string error;
+};
+
+void RunRobloxJob(GTask* task, gpointer, gpointer task_data, GCancellable*) {
+  auto* job = static_cast<RobloxJob*>(task_data);
+  const mocktail::runtime::ProcessEnvironment environment;
+  const auto paths = mocktail::runtime::RuntimePaths::FromEnvironment(environment);
+  if (job->install) {
+    const auto updated = mocktail::runtime::RunRobloxUpdate(environment, paths);
+    if (!updated) {
+      job->error = updated.details.empty() ? updated.error : updated.details;
+    }
+  }
+  job->offer = mocktail::update::ReadRobloxUpdateOffer(
+      paths.data_root(), job->catalog, job->runtime_build_id);
+  job->refused = !job->offer.installed_name.empty() && !job->offer.newer_name.empty() &&
+                 mocktail::runtime::QueryRobloxUpgradeAction(
+                     job->offer.installed_name, nullptr) == "Required";
+  g_task_return_boolean(task, TRUE);
+}
+
+void OnRobloxJobDone(GObject*, GAsyncResult* result, gpointer user_data) {
+  auto* window = static_cast<SettingsWindow*>(user_data);
+  GTask* task = G_TASK(result);
+  const auto* job = static_cast<const RobloxJob*>(g_task_get_task_data(task));
+  (void)g_task_propagate_boolean(task, nullptr);
+  if (job->install) g_application_release(g_application_get_default());
+  if (window->closed) return;
+  nightcap::ui::UpdateStripFacts& facts = window->strip_facts;
+  if (job->install) {
+    facts.roblox_updating = false;
+    if (window->launcher_updating) window->launcher_updating(false);
+  }
+  facts.roblox_installed = job->offer.installed_name;
+  facts.roblox_newer = job->offer.newer_name;
+  facts.roblox_refused = job->refused;
+  if (job->offer.installed_name != window->roblox_version) {
+    window->roblox_version = job->offer.installed_name;
+    if (window->launcher_roblox_version) {
+      window->launcher_roblox_version(window->roblox_version);
+    }
+  }
+  if (!job->error.empty()) {
+    ShowError(window, "Roblox could not update: " + job->error);
+  } else if (job->install) {
+    Toast(window, "Roblox " + job->offer.installed_name + " is installed.");
+  }
+  ShowUpdateStrip(window);
+}
+
+void StartRobloxJob(SettingsWindow* window, bool install) {
+  if (window->strip_facts.roblox_updating) return;
+  if (install) {
+    g_application_hold(g_application_get_default());
+    window->strip_facts.roblox_updating = true;
+    if (window->launcher_updating) window->launcher_updating(true);
+    ShowUpdateStrip(window);
+  }
+  auto* job = new RobloxJob;
+  job->install = install;
+  job->catalog = window->catalog;
+  job->runtime_build_id = window->runtime_build_id;
+  GTask* task = g_task_new(nullptr, nullptr, OnRobloxJobDone, window);
+  g_task_set_task_data(task, job,
+                       [](gpointer data) { delete static_cast<RobloxJob*>(data); });
+  g_task_run_in_thread(task, RunRobloxJob);
+  g_object_unref(task);
+}
+
+void OnUpdateStripClicked(AdwBanner*, gpointer user_data) {
+  auto* window = static_cast<SettingsWindow*>(user_data);
+  switch (window->strip_action) {
+    case nightcap::ui::UpdateStripAction::kRoblox:
+      StartRobloxJob(window, true);
+      break;
+    case nightcap::ui::UpdateStripAction::kNightcap:
+      StartNightcapJob(window, NightcapJob::kInstall);
+      break;
+    case nightcap::ui::UpdateStripAction::kNightcapHowTo:
+      OpenPage(window, "about");
+      break;
+    case nightcap::ui::UpdateStripAction::kNone:
+      break;
+  }
+}
 
 // Beside Home's wordmark: this version, or the release waiting for the user.
 void ShowVersionPill(SettingsWindow* window,
@@ -2574,6 +2701,15 @@ void OnNightcapJobDone(GObject*, GAsyncResult* result, gpointer user_data) {
   adw_action_row_set_subtitle(ADW_ACTION_ROW(window->nightcap_command),
                               status.command.c_str());
   gtk_widget_set_visible(window->nightcap_command, show_command);
+  if (job->action == NightcapJob::kInstall) {
+    window->strip_facts.nightcap_installing = false;
+  }
+  window->strip_facts.nightcap_latest =
+      status.error.empty() && status.newer && status.installed_pending.empty()
+          ? status.latest
+          : std::string();
+  window->strip_facts.nightcap_can_install = window->nightcap_can_install;
+  ShowUpdateStrip(window);
   if (!job->install_error.empty()) {
     ShowError(window, "Nightcap could not update itself: " + job->install_error);
   } else if (job->action == NightcapJob::kInstall) {
@@ -2587,6 +2723,8 @@ void StartNightcapJob(SettingsWindow* window, NightcapJob::Action action) {
   gtk_widget_set_sensitive(window->nightcap_button, FALSE);
   if (action == NightcapJob::kInstall) {
     g_application_hold(g_application_get_default());
+    window->strip_facts.nightcap_installing = true;
+    ShowUpdateStrip(window);
   }
   auto* job = new NightcapJob;
   job->action = action;
@@ -3392,7 +3530,21 @@ bool UpdateGameRunning(SettingsWindow* window) {
 }
 
 gboolean OnGameTimer(gpointer user_data) {
-  UpdateGameRunning(static_cast<SettingsWindow*>(user_data));
+  auto* window = static_cast<SettingsWindow*>(user_data);
+  const bool running = UpdateGameRunning(window);
+  if (running != window->strip_facts.game_running) {
+    const bool closed = window->strip_facts.game_running && !running;
+    window->strip_facts.game_running = running;
+    // What came out while it ran.
+    if (closed) {
+      // A check finishing first would offer the install again.
+      if (!window->strip_facts.nightcap_installing) {
+        StartNightcapJob(window, NightcapJob::kShow);
+      }
+      StartRobloxJob(window, false);
+    }
+    ShowUpdateStrip(window);
+  }
   return G_SOURCE_CONTINUE;
 }
 
@@ -3427,6 +3579,10 @@ void LaunchGame(SettingsWindow* window, const std::string& link) {
   // The game may have opened since the last check. A join while it runs is
   // sent to it by the `mocktail` started below.
   if (UpdateGameRunning(window) && link.empty()) return;
+  if (window->strip_facts.roblox_updating) {
+    Toast(window, "Roblox is updating. Play once it is done.");
+    return;
+  }
   // Mid-restart there is no game holding the lock to send a join to yet.
   if (window->restarting) {
     Toast(window, "Nightcap is restarting. Join once it is back.");
@@ -3447,6 +3603,7 @@ void AddLauncherPages(SettingsWindow* window, GtkWidget* stack) {
   host.servers_file = window->servers_file;
   host.place_cache = window->place_cache;
   host.roblox_version = window->roblox_version;
+  host.roblox_download_bytes = window->roblox_download_bytes;
   host.nightcap_version =
       mocktail::runtime::CurrentSessionBuildInformation().version;
   host.value = [window](std::string_view key) {
@@ -3487,7 +3644,9 @@ void AddLauncherPages(SettingsWindow* window, GtkWidget* stack) {
   window->tile_rows = pages.tile_rows;
   window->launcher_refresh = std::move(pages.refresh);
   window->launcher_game_running = std::move(pages.set_game_running);
-  UpdateGameRunning(window);
+  window->launcher_updating = std::move(pages.set_updating);
+  window->launcher_roblox_version = std::move(pages.set_roblox_version);
+  window->strip_facts.game_running = UpdateGameRunning(window);
   if (!window->instance_lock.empty()) {
     window->game_timer = g_timeout_add_seconds(1, OnGameTimer, window);
   }
@@ -3593,6 +3752,7 @@ void OnVisiblePage(GObject*, GParamSpec*, gpointer user_data) {
   } else {
     gtk_widget_remove_css_class(GTK_WIDGET(window->content_header), "over-banner");
   }
+  ShowUpdateStrip(window);
 }
 
 // The sidebar of pages beside the settings of the chosen one.
@@ -3611,9 +3771,16 @@ GtkWidget* BuildSplitView(SettingsWindow* window,
   window->content_toolbar = ADW_TOOLBAR_VIEW(toolbar);
   window->content_header = ADW_HEADER_BAR(header);
   adw_toolbar_view_add_top_bar(ADW_TOOLBAR_VIEW(toolbar), header);
+  // A top bar, so Home's banner runs under it and nothing on the page moves.
+  GtkWidget* strip = adw_banner_new("");
+  gtk_widget_add_css_class(strip, "update-strip");
+  window->update_strip = ADW_BANNER(strip);
+  g_signal_connect(strip, "button-clicked", G_CALLBACK(OnUpdateStripClicked), window);
+  adw_toolbar_view_add_top_bar(ADW_TOOLBAR_VIEW(toolbar), strip);
   g_signal_connect(window->stack, "notify::visible-child-name",
                    G_CALLBACK(OnVisiblePage), window);
   OnVisiblePage(nullptr, nullptr, window);
+  StartRobloxJob(window, false);
   adw_toolbar_view_add_bottom_bar(ADW_TOOLBAR_VIEW(toolbar),
                                   BuildNotice(window));
   if (window->launch_bar != nullptr) {
@@ -3814,6 +3981,27 @@ int main(int argc, char* argv[]) {
   window.links_marker = nightcap::ui::LinksAskedMarker(paths.state_root());
   window.place_cache = nightcap::places::PlaceCacheDir(paths.cache_root());
   window.play_program = absolute_path(nightcap::launcher::kPlayProgramVariable);
+  {
+    std::error_code error;
+    window.catalog = mocktail::update::RobloxCatalogPath(
+        std::filesystem::read_symlink("/proc/self/exe", error),
+        MOCKTAIL_DEFAULT_COMPATIBILITY_MANIFEST);
+  }
+  // The updater records a failed build against the game's binary.
+  const std::filesystem::path runtime_binary =
+      absolute_path("MOCKTAIL_UPDATE_RUNTIME_BINARY");
+  if (const mocktail::compat::BuildIdResult runtime = mocktail::compat::ReadElfBuildId(
+          (runtime_binary.empty() ? window.play_program : runtime_binary).string());
+      runtime) {
+    window.runtime_build_id = runtime.build_id;
+  }
+  const mocktail::update::RobloxUpdateOffer offer = mocktail::update::ReadRobloxUpdateOffer(
+      paths.data_root(), window.catalog, window.runtime_build_id);
+  window.roblox_download_bytes = offer.download_bytes;
+  window.strip_facts.roblox_installed = offer.installed_name;
+  window.strip_facts.roblox_newer = offer.newer_name;
+  window.strip_facts.nightcap_version =
+      mocktail::runtime::CurrentSessionBuildInformation().version;
   // `mocktail` passes these; GApplication must not see them.
   int options = 1;
   if (argc >= 3 && std::string_view(argv[1]) == "--page" &&

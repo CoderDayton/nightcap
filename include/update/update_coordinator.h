@@ -28,6 +28,8 @@ struct UpdatePaths {
 
 struct UpdateRequest {
   bool startup_preflight = false;
+  // Startup otherwise keeps a runnable Roblox and installs nothing.
+  bool install_waiting = false;
   bool check_latest = true;
   bool run_canary = true;
   bool download_only = false;

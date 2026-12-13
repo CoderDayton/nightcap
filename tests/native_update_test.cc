@@ -1173,8 +1173,48 @@ TEST_F(UpdateCoordinatorDownloadTest,
   EXPECT_EQ(state["active"]["version_code"], 100);
 }
 
+// A working Roblox starts at once; Home's Update installs the newer one.
+TEST_F(UpdateCoordinatorDownloadTest, StartupKeepsAWorkingRobloxUntilAsked) {
+  const auto original = ReadFile(paths.data_root / "current.json");
+  const auto attempts = temporary.root() / "attempts";
+  paths.runtime_binary = std::filesystem::read_symlink("/proc/self/exe");
+  paths.runtime_launcher = temporary.root() / "canary.sh";
+  Write(paths.runtime_launcher,
+        "#!/bin/sh\nprintf x >> '" + attempts.string() + "'\nexit 0\n");
+  ASSERT_EQ(chmod(paths.runtime_launcher.c_str(), 0700), 0);
+  UpdateRequest request;
+  request.startup_preflight = true;
+  const auto kept = RunUpdate(paths, request, &provider);
+  ASSERT_TRUE(kept) << kept.error;
+  EXPECT_FALSE(kept.changed);
+  EXPECT_EQ(ReadFile(paths.data_root / "current.json"), original);
+  EXPECT_EQ(provider.downloads, 0);
+  EXPECT_FALSE(std::filesystem::exists(attempts));
+
+  request.install_waiting = true;
+  const auto installed = RunUpdate(paths, request, &provider);
+  ASSERT_TRUE(installed) << installed.error;
+  EXPECT_TRUE(installed.changed);
+  EXPECT_NE(ReadFile(paths.data_root / "current.json"), original);
+}
+
+// Roblox refuses the installed build: startup looks for the newest even when
+// the background run never downloaded it.
+TEST_F(UpdateCoordinatorDownloadTest, InstallWaitingFetchesTheNewestRelease) {
+  PayloadStore store(paths.data_root, paths.compatibility_manifest);
+  ASSERT_TRUE(store.Promote("200-" + std::string(40, 'b')));
+  provider.latest = {"2.300.0", 300, {}};
+  UpdateRequest request;
+  request.startup_preflight = true;
+  request.install_waiting = true;
+  const auto result = RunUpdate(paths, request, &provider);
+  ASSERT_TRUE(result) << result.error;
+  EXPECT_EQ(provider.checks, 1);
+  EXPECT_EQ(provider.requested_versions, std::vector<std::uint64_t>({300}));
+}
+
 // A staged update whose test launch fails is installed all the same, tested
-// once, and startup never asks the provider for the latest version.
+// once, and an ordinary startup never asks the provider for the latest version.
 TEST_F(UpdateCoordinatorDownloadTest,
        StartupInstallsAStagedUpdateEvenWhenItsTestFails) {
   const auto original = ReadFile(paths.data_root / "current.json");
@@ -1186,6 +1226,7 @@ TEST_F(UpdateCoordinatorDownloadTest,
   ASSERT_EQ(chmod(paths.runtime_launcher.c_str(), 0700), 0);
   UpdateRequest request;
   request.startup_preflight = true;
+  request.install_waiting = true;
   const auto first = RunUpdate(paths, request, &provider);
   ASSERT_TRUE(first) << first.error;
   EXPECT_TRUE(first.changed);
@@ -1193,10 +1234,12 @@ TEST_F(UpdateCoordinatorDownloadTest,
   EXPECT_NE(first.message.find("failed its test launch"), std::string::npos)
       << first.message;
   EXPECT_NE(ReadFile(paths.data_root / "current.json"), original);
+  const int checks = provider.checks;
+  request.install_waiting = false;
   const auto second = RunUpdate(paths, request, &provider);
   ASSERT_TRUE(second) << second.error;
   EXPECT_FALSE(second.changed);
-  EXPECT_EQ(provider.checks, 0);
+  EXPECT_EQ(provider.checks, checks);
   EXPECT_EQ(ReadFile(attempts), "x");
   EXPECT_EQ(RetryKeys(paths.data_root, "rejected:").size(), 0U);
   const auto state = ReadStateFile(paths.data_root / "update.json");
@@ -1303,6 +1346,7 @@ TEST_F(UpdateCoordinatorDownloadTest, StartupBacksOffAPinThatCannotBeDownloaded)
   ASSERT_TRUE(store.Promote("200-" + std::string(40, 'b')));
   UpdateRequest startup;
   startup.startup_preflight = true;
+  startup.install_waiting = true;
   for (int launch = 1; launch <= 2; ++launch) {
     const auto result = RunUpdate(paths, startup, &provider);
     ASSERT_TRUE(result) << result.error;
@@ -1345,6 +1389,7 @@ TEST_F(UpdateCoordinatorDownloadTest, ReadsTheStableBuildsBackoffsAndKeepsThem) 
 
   UpdateRequest startup;
   startup.startup_preflight = true;
+  startup.install_waiting = true;
   ASSERT_TRUE(RunUpdate(paths, startup, &provider));
 
   state = ReadStateFile(paths.data_root / "update.json");
@@ -2729,6 +2774,7 @@ class UpdateCoordinatorTest : public PayloadStorePromotionTest {
     paths.compatibility_manifest = compatibility;
     paths.runtime_binary = runtime;
     request.startup_preflight = true;
+    request.install_waiting = true;
     request.check_latest = false;
     request.run_canary = true;
     script = temporary.root() / "canary.sh";

@@ -49,6 +49,7 @@
 #include "runtime/memory_limit.h"
 #include "runtime/owned_pthread.h"
 #include "runtime/payload_update_preflight.h"
+#include "update/roblox_update_offer.h"
 #include "runtime/performance_policy.h"
 #include "runtime/platform_cache_migration.h"
 #include "runtime/process_diagnostics.h"
@@ -528,17 +529,49 @@ void UpdateAppImageMenu(const mocktail::runtime::Environment& environment,
 
 enum class NightcapGate { kPlay, kExit, kFailed };
 
+mocktail::compat::BuildIdResult RuntimeBuildId(
+    const mocktail::runtime::Environment& environment) {
+  // The updater records rejections against this binary; under the AppImage's
+  // sharun loader /proc/self/exe is the ELF interpreter instead.
+  const auto runtime_binary = environment.Get("MOCKTAIL_UPDATE_RUNTIME_BINARY");
+  return mocktail::compat::ReadElfBuildId(
+      runtime_binary && !runtime_binary->empty() ? *runtime_binary
+                                                 : "/proc/self/exe");
+}
+
+// Only a newer build waiting costs a question to Roblox (3.5 s at most).
+bool InstalledRobloxIsRefused(const mocktail::runtime::Environment& environment,
+                              const mocktail::runtime::RuntimePaths& paths) {
+  // The preflight runs nothing then, so the answer is never used.
+  const auto skip = environment.Get("MOCKTAIL_SKIP_UPDATE_CHECK");
+  if ((skip && !skip->empty() && *skip != "0") ||
+      environment.HasNonEmpty("ROBLOX_LIB_PATH")) {
+    return false;
+  }
+  const mocktail::compat::BuildIdResult self = RuntimeBuildId(environment);
+  std::error_code error;
+  const std::filesystem::path catalog = mocktail::update::RobloxCatalogPath(
+      std::filesystem::read_symlink("/proc/self/exe", error),
+      MOCKTAIL_DEFAULT_COMPATIBILITY_MANIFEST);
+  const mocktail::update::RobloxUpdateOffer offer =
+      mocktail::update::ReadRobloxUpdateOffer(paths.data_root(), catalog,
+                                              self ? self.build_id : "");
+  if (offer.installed_name.empty() || offer.newer_name.empty()) return false;
+  const bool refused = mocktail::runtime::QueryRobloxUpgradeAction(
+                           offer.installed_name, nullptr) == "Required";
+  if (refused) {
+    std::cerr << "  [update] Roblox refuses " << offer.installed_name
+              << "; installing " << offer.newer_name << " before starting\n";
+  }
+  return refused;
+}
+
 // Roblox stops old builds from joining. When the newest one also failed its
 // test launch with this Nightcap, only a Nightcap update lets the user play.
 NightcapGate RequireNightcapThatCanJoin(
     const mocktail::runtime::Environment& environment,
     const mocktail::runtime::RuntimePaths& paths) {
-  // The updater records rejections against this binary; under the AppImage's
-  // sharun loader /proc/self/exe is the ELF interpreter instead.
-  const auto runtime_binary = environment.Get("MOCKTAIL_UPDATE_RUNTIME_BINARY");
-  const mocktail::compat::BuildIdResult self = mocktail::compat::ReadElfBuildId(
-      runtime_binary && !runtime_binary->empty() ? *runtime_binary
-                                                 : "/proc/self/exe");
+  const mocktail::compat::BuildIdResult self = RuntimeBuildId(environment);
   if (!self) return NightcapGate::kPlay;
   const mocktail::runtime::NightcapUpdateNeed need =
       mocktail::runtime::AssessNightcapUpdateNeed(
@@ -1204,7 +1237,9 @@ int main(int argc, char* argv[]) {
     failure_dialog.SetMessage(
         "Nightcap could not update or verify the Roblox installation.");
     const mocktail::runtime::PayloadUpdatePreflightResult update_preflight =
-        mocktail::runtime::RunPayloadUpdatePreflight(environment, paths);
+        mocktail::runtime::RunPayloadUpdatePreflight(
+            environment, paths, false,
+            InstalledRobloxIsRefused(environment, paths));
     if (!update_preflight) {
       std::cerr << "[FATAL] " << update_preflight.error;
       if (!update_preflight.details.empty()) {
