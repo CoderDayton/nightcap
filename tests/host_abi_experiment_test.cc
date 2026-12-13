@@ -1,5 +1,9 @@
 #include "compat/host_abi_experiment.h"
 
+#include <sys/mman.h>
+#include <unistd.h>
+
+#include <algorithm>
 #include <array>
 
 #include <gtest/gtest.h>
@@ -17,17 +21,22 @@ int g_thread_initializations = 0;
 
 void InitializeTestThread() { ++g_thread_initializations; }
 
-TEST(HostAbiExperimentTest, NativeOnlyProfileRejectsHostActionsBeforeWriting) {
+TEST(HostAbiExperimentTest, InstallNeverWritesIntoTheLibrary) {
+  const long page = sysconf(_SC_PAGESIZE);
+  void *image = mmap(nullptr, static_cast<size_t>(page), PROT_READ | PROT_WRITE,
+                     MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+  ASSERT_NE(image, MAP_FAILED);
   HostAbiProfile profile =
       *FindHostAbiProfile("00ce2627eafafafe6257fdf5a544879fa2da7424");
-  profile.host_allocator_bridges_supported = false;
-  const HostAbiBridgeTargets targets;
-  const auto rejected = InstallHostAbiExperiment(1, profile, targets, {});
-  EXPECT_FALSE(rejected);
-  EXPECT_STREQ(rejected.error,
-               "this host ABI profile only supports native mimalloc");
-  const HostAbiExperimentOptions native{false, false, false, false, false};
-  EXPECT_TRUE(InstallHostAbiExperiment(1, profile, targets, native));
+  profile.host_allocator_bridges_supported = true;
+  profile.bridge_entry_count = 1;
+  profile.bridge_entries[0] = {64, HostBridgeKind::kAllocate, "allocate"};
+  EXPECT_TRUE(InstallHostAbiExperiment(reinterpret_cast<uintptr_t>(image), profile));
+  const auto *bytes = static_cast<const unsigned char *>(image);
+  EXPECT_TRUE(std::all_of(bytes, bytes + page, [](unsigned char b) { return b == 0; }))
+      << "the library image was patched";
+  munmap(image, static_cast<size_t>(page));
+  EXPECT_FALSE(InstallHostAbiExperiment(0, profile));
 }
 
 TEST(HostAbiExperimentTest, InitializesThreadAtRelocatedAllocatorConstructor) {
@@ -45,22 +54,6 @@ TEST(HostAbiExperimentTest, InitializesThreadAtRelocatedAllocatorConstructor) {
                          : NativeMimallocBootstrapStatus::kNotRequired);
   }
   EXPECT_EQ(g_thread_initializations, 1);
-}
-
-TEST(HostAbiExperimentTest, NativeMimallocModeDoesNotInstallHostTrampolines) {
-  const HostAbiProfile *profile =
-      FindHostAbiProfile("00ce2627eafafafe6257fdf5a544879fa2da7424");
-  ASSERT_NE(profile, nullptr);
-
-  const HostAbiBridgeTargets no_host_targets;
-  const HostAbiExperimentOptions native_mimalloc_options{false, false, false,
-                                                         false, false};
-  const HostAbiExperimentResult result = InstallHostAbiExperiment(
-      1, *profile, no_host_targets, native_mimalloc_options);
-
-  EXPECT_TRUE(result);
-  EXPECT_TRUE(result.uses_native_mimalloc);
-  EXPECT_EQ(result.bridge_entries_installed, 0U);
 }
 
 TEST(HostAbiExperimentTest, NativePreJniRegistryUsesPayloadInitializerOnce) {

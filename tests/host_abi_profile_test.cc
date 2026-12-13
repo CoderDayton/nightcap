@@ -114,24 +114,6 @@ TEST(HostAbiProfileTest, Payload24086HasDerivedBringupBoundaries) {
   EXPECT_FALSE(profile->host_allocator_bridges_supported);
   EXPECT_EQ(profile->default_allocator_strategy,
             HostAllocatorStrategy::kNativeMimalloc);
-  EXPECT_EQ(profile->ResolveAllocatorStrategy(false, false),
-            HostAllocatorStrategy::kNativeMimalloc);
-  EXPECT_EQ(profile->ResolveAllocatorStrategy(true, false),
-            HostAllocatorStrategy::kNativeMimalloc);
-}
-
-TEST(HostAbiProfileTest, AllocatorOverrideReplacesProfileDefault) {
-  HostAbiProfile profile;
-  profile.default_allocator_strategy = HostAllocatorStrategy::kHostBridges;
-  EXPECT_EQ(profile.ResolveAllocatorStrategy(false, false),
-            HostAllocatorStrategy::kHostBridges);
-  EXPECT_EQ(profile.ResolveAllocatorStrategy(true, false),
-            HostAllocatorStrategy::kNativeMimalloc);
-  profile.default_allocator_strategy = HostAllocatorStrategy::kNativeMimalloc;
-  EXPECT_EQ(profile.ResolveAllocatorStrategy(false, true),
-            HostAllocatorStrategy::kNativeMimalloc);
-  EXPECT_EQ(profile.ResolveAllocatorStrategy(true, true),
-            HostAllocatorStrategy::kHostBridges);
 }
 
 // A profile of 100 constructors whose native replay starts at index 2.
@@ -227,7 +209,7 @@ TEST(HostAbiProfileTest, Arm64Roblox2748InitializesThreadAfterAddedConstructor) 
   ASSERT_NE(profile, nullptr);
   EXPECT_EQ(profile->init_array_offset, 0x66e6840u);
   EXPECT_EQ(profile->init_array_count, 2353u);
-  EXPECT_EQ(profile->ResolveAllocatorStrategy(false, false),
+  EXPECT_EQ(profile->default_allocator_strategy,
             HostAllocatorStrategy::kNativeMimalloc);
   EXPECT_FALSE(profile->host_allocator_bridges_supported);
   ASSERT_TRUE(profile->HasValidNativeMimallocConstructorRanges());

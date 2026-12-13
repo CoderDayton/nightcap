@@ -133,7 +133,6 @@ bool ApplySupportedLaunchPolicy(bool interactive, std::string* error) {
       {"MOCKTAIL_CALL_REAL_APP_BRIDGE_INIT", "1"},
       {"MOCKTAIL_CALL_REAL_APP_BRIDGE_INIT_THREAD", "0"},
       {"MOCKTAIL_SKIP_LIBROBLOX_CTORS", "0"},
-      {"MOCKTAIL_HOST_JNI_SINGLETON_SEED", "0"},
       {"MOCKTAIL_INIT_CLIENT_SETTINGS", "1"},
       {"MOCKTAIL_HEADLESS", "0"},
       {"MOCKTAIL_STARTUP_THREAD_TIMEOUT_MS", "120000"},

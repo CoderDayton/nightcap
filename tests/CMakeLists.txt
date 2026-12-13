@@ -1480,12 +1480,6 @@ target_link_libraries(host_abi_experiment_test PRIVATE
   GTest::gtest_main
 )
 
-add_executable(host_allocator_bridge_test host_allocator_bridge_test.cc)
-target_link_libraries(host_allocator_bridge_test PRIVATE
-  Mocktail::Compat
-  GTest::gtest_main
-)
-
 add_executable(bionic_pthread_key_runtime_test
   bionic_pthread_key_runtime_test.cc
 )
@@ -1827,7 +1821,6 @@ gtest_discover_tests(build_profile_test)
 gtest_discover_tests(host_abi_profile_test)
 gtest_discover_tests(payload_compatibility_host_abi_gate_test)
 gtest_discover_tests(host_abi_experiment_test)
-gtest_discover_tests(host_allocator_bridge_test)
 gtest_discover_tests(bionic_pthread_key_runtime_test)
 gtest_discover_tests(bionic_atfork_runtime_test)
 gtest_discover_tests(bionic_dns_runtime_test)

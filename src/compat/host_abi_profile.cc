@@ -198,15 +198,4 @@ bool HostAbiProfile::HasValidNativePreJniBootstrap() const noexcept {
   return native_pre_jni_bootstrap.IsValid();
 }
 
-HostAllocatorStrategy HostAbiProfile::ResolveAllocatorStrategy(
-    bool host_bridges_override_present,
-    bool host_bridges_override_enabled) const noexcept {
-  if (!host_bridges_override_present) {
-    return default_allocator_strategy;
-  }
-  return host_bridges_override_enabled
-             ? HostAllocatorStrategy::kHostBridges
-             : HostAllocatorStrategy::kNativeMimalloc;
-}
-
 } // namespace mocktail::compat
