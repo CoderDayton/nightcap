@@ -34,6 +34,9 @@ Release notes on GitHub are taken from the matching section here.
 - Home shows the Roblox download size while Roblox isn't installed.
 - Letting go of right-click while moving the camera keeps the mouse captured for 50 ms more, so the
   cursor no longer jumps when the drag ends mid-motion.
+- The launcher draws its own icons, the same set as the Mac edition, so they look the same on every
+  desktop instead of following the icon theme. The logo lines up with the sidebar icons.
+- Window opacity changes as you type a number, without pressing Enter.
 
 ### Removed
 

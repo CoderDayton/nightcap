@@ -439,7 +439,7 @@ void FillList(Page* page) {
     Titled(row, entry.name(), subtitle);
     adw_action_row_set_subtitle_lines(ADW_ACTION_ROW(row), 1);
     adw_action_row_add_suffix(ADW_ACTION_ROW(row), Chip(entry.status));
-    adw_action_row_add_suffix(ADW_ACTION_ROW(row), gtk_image_new_from_icon_name("go-next-symbolic"));
+    adw_action_row_add_suffix(ADW_ACTION_ROW(row), gtk_image_new_from_icon_name("nightcap-go-next-symbolic"));
     gtk_list_box_row_set_activatable(GTK_LIST_BOX_ROW(row), TRUE);
     Attach(row, {page, entry.id});
     g_signal_connect(row, "activated", G_CALLBACK(OnPluginActivated), nullptr);
@@ -778,7 +778,7 @@ void FillDetail(Page* page) {
 
   GtkWidget* back = gtk_button_new();
   GtkWidget* back_content = adw_button_content_new();
-  adw_button_content_set_icon_name(ADW_BUTTON_CONTENT(back_content), "go-previous-symbolic");
+  adw_button_content_set_icon_name(ADW_BUTTON_CONTENT(back_content), "nightcap-go-previous-symbolic");
   adw_button_content_set_label(ADW_BUTTON_CONTENT(back_content), "Plugins");
   gtk_button_set_child(GTK_BUTTON(back), back_content);
   gtk_widget_add_css_class(back, "flat");

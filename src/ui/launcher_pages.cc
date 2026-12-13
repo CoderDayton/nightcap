@@ -223,7 +223,7 @@ GtkWidget* ServerArt(Launcher* launcher, const PastServer& server, bool large) {
     art = frame;
   } else {
     const std::string initials = Initials(server);
-    art = initials.empty() ? gtk_image_new_from_icon_name("applications-games-symbolic")
+    art = initials.empty() ? gtk_image_new_from_icon_name("nightcap-game-symbolic")
                            : gtk_label_new(initials.c_str());
     if (initials.empty()) {
       gtk_image_set_pixel_size(GTK_IMAGE(art), large ? 40 : 18);
@@ -270,7 +270,7 @@ void OnRejoin(GtkButton* button, gpointer user_data) {
 GtkWidget* RejoinButton(Launcher* launcher, const PastServer& server,
                         bool compact) {
   GtkWidget* button =
-      compact ? gtk_button_new_from_icon_name("media-playback-start-symbolic")
+      compact ? gtk_button_new_from_icon_name("nightcap-play-symbolic")
               : gtk_button_new_with_label("Rejoin");
   if (compact) {
     gtk_widget_add_css_class(button, "circular");
@@ -902,7 +902,7 @@ void FillStatus(Launcher* launcher) {
 GtkWidget* ShelfEmpty() {
   GtkWidget* empty = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
   gtk_widget_add_css_class(empty, "shelf-empty");
-  GtkWidget* icon = gtk_image_new_from_icon_name("document-open-recent-symbolic");
+  GtkWidget* icon = gtk_image_new_from_icon_name("nightcap-history-symbolic");
   gtk_image_set_pixel_size(GTK_IMAGE(icon), 40);
   gtk_widget_add_css_class(icon, "dim-label");
   gtk_widget_set_margin_bottom(icon, 6);
@@ -1093,7 +1093,7 @@ GtkWidget* BuildBanner(Launcher* launcher) {
   launcher->edit = gtk_button_new();
   GtkWidget* edit_content = adw_button_content_new();
   adw_button_content_set_icon_name(ADW_BUTTON_CONTENT(edit_content),
-                                   "document-edit-symbolic");
+                                   "nightcap-edit-symbolic");
   adw_button_content_set_label(ADW_BUTTON_CONTENT(edit_content), "Edit");
   gtk_button_set_child(GTK_BUTTON(launcher->edit), edit_content);
   gtk_widget_add_css_class(launcher->edit, "flat");
@@ -1211,7 +1211,7 @@ void FillServers(Launcher* launcher) {
   if (days.empty()) {
     const bool off = launcher->host.value("launcher.server_history") == "0";
     GtkWidget* empty = adw_status_page_new();
-    adw_status_page_set_icon_name(ADW_STATUS_PAGE(empty), "network-server-symbolic");
+    adw_status_page_set_icon_name(ADW_STATUS_PAGE(empty), "nightcap-servers-symbolic");
     adw_status_page_set_title(ADW_STATUS_PAGE(empty),
                               off ? "Server history is off" : "No servers yet");
     adw_status_page_set_description(
@@ -1442,7 +1442,7 @@ GtkWidget* BuildBar(Launcher* launcher) {
   GtkWidget* play = gtk_button_new();
   GtkWidget* play_content = adw_button_content_new();
   adw_button_content_set_icon_name(ADW_BUTTON_CONTENT(play_content),
-                                   "media-playback-start-symbolic");
+                                   "nightcap-play-symbolic");
   adw_button_content_set_label(ADW_BUTTON_CONTENT(play_content), "Play");
   gtk_button_set_child(GTK_BUTTON(play), play_content);
   gtk_widget_add_css_class(play, "suggested-action");

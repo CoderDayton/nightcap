@@ -519,8 +519,11 @@ add_executable(mocktail_settings
   src/ui/mocktail_settings.cc
   src/ui/plugins_page.cc
 )
+include(${CMAKE_SOURCE_DIR}/cmake/NightcapIcons.cmake)
+add_dependencies(mocktail_settings nightcap_icon_resource)
 target_include_directories(mocktail_settings PRIVATE
   ${MOCKTAIL_PLATFORM_GENERATED_INCLUDE_DIR}
+  ${CMAKE_CURRENT_BINARY_DIR}/generated
 )
 target_compile_definitions(mocktail_settings PRIVATE
   "MOCKTAIL_DEFAULT_COMPATIBILITY_MANIFEST=\"${MOCKTAIL_DEFAULT_COMPATIBILITY_MANIFEST}\""

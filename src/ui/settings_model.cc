@@ -498,7 +498,7 @@ const std::vector<SettingsPage>& SettingsPages() {
   static std::vector<SettingsPage> built = {
       {"graphics",
        "Graphics",
-       "video-display-symbolic",
+       "nightcap-display-symbolic",
        "Display & input",
        {
            {"Rendering",
@@ -675,7 +675,7 @@ const std::vector<SettingsPage>& SettingsPages() {
        }},
       {"input",
        "Input",
-       "input-mouse-symbolic",
+       "nightcap-mouse-symbolic",
        "Display & input",
        {
            {"Mouse and touch",
@@ -760,7 +760,7 @@ const std::vector<SettingsPage>& SettingsPages() {
        }},
       {"appearance",
        "Appearance",
-       "applications-graphics-symbolic",
+       "nightcap-look-symbolic",
        "Customize",
        {
            {"Font",
@@ -851,7 +851,7 @@ const std::vector<SettingsPage>& SettingsPages() {
        }},
       {"sounds",
        "Sounds",
-       "audio-volume-high-symbolic",
+       "nightcap-music-symbolic",
        "Customize",
        {
            {"Character sounds",
@@ -874,7 +874,7 @@ const std::vector<SettingsPage>& SettingsPages() {
        }},
       {"files",
        "Files",
-       "folder-symbolic",
+       "nightcap-folder-symbolic",
        "Customize",
        {
            {"Custom files",
@@ -898,7 +898,7 @@ const std::vector<SettingsPage>& SettingsPages() {
        }},
       {"performance",
        "Performance",
-       "power-profile-performance-symbolic",
+       "nightcap-gauge-symbolic",
        "System",
        {
            {"Processor",
@@ -959,7 +959,7 @@ const std::vector<SettingsPage>& SettingsPages() {
        }},
       {"audio",
        "Audio",
-       "audio-speakers-symbolic",
+       "nightcap-sound-symbolic",
        "System",
        {
            {"Devices",
@@ -982,7 +982,7 @@ const std::vector<SettingsPage>& SettingsPages() {
        }},
       {"network",
        "Network",
-       "network-wired-symbolic",
+       "nightcap-network-symbolic",
        "System",
        {
            {"Proxy",
@@ -1024,7 +1024,7 @@ const std::vector<SettingsPage>& SettingsPages() {
        }},
       {"discord",
        "Discord",
-       "user-available-symbolic",
+       "nightcap-discord-symbolic",
        "Integrations",
        {
            {"Rich Presence",
@@ -1119,10 +1119,10 @@ const std::vector<SettingsPage>& SettingsPages() {
             "{place_name}."},
        }},
       // Built by plugins_page.cc from plugins/, not from config.yaml.
-      {"plugins", "Plugins", "view-app-grid-symbolic", "Integrations", {}},
+      {"plugins", "Plugins", "nightcap-addons-symbolic", "Integrations", {}},
       {"advanced",
        "Advanced",
-       "applications-engineering-symbolic",
+       "nightcap-system-symbolic",
        "Other",
        {
            {"Fast flags",
@@ -1260,7 +1260,7 @@ const std::vector<SettingsPage>& SettingsPages() {
        }},
       {"about",
        "About",
-       "help-about-symbolic",
+       "nightcap-info-symbolic",
        "Other",
        {
            {"Updates",

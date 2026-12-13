@@ -279,10 +279,10 @@ void TakeIn(Preset* preset, const std::vector<PresetFlag>& fflags) {
 
 const std::vector<FlagGroup>& FlagGroups() {
   static const std::vector<FlagGroup> groups = {
-      {"Graphics", "applications-graphics-symbolic"},
-      {"Performance", "power-profile-performance-symbolic"},
-      {"Menus and sound", "audio-speakers-symbolic"},
-      {"Usage stats", "preferences-system-privacy-symbolic"},
+      {"Graphics", "nightcap-display-symbolic"},
+      {"Performance", "nightcap-gauge-symbolic"},
+      {"Menus and sound", "nightcap-sound-symbolic"},
+      {"Usage stats", "nightcap-shield-symbolic"},
   };
   return groups;
 }

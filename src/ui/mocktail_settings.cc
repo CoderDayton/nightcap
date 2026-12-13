@@ -45,7 +45,7 @@
 #include "launcher_pages.h"
 #include "ui/launcher_model.h"
 #include "plugins_page.h"
-#include "icon_names.h"
+#include "nightcap/ui/icon_resource_data.h"
 #include "ui/cursor_slots.h"
 #include "ui/link_handler.h"
 #include "ui/settings_model.h"
@@ -57,7 +57,6 @@ namespace {
 using mocktail::ui::ChoiceIndex;
 using mocktail::ui::DeviceChoice;
 using mocktail::ui::FFlagsDocument;
-using mocktail::ui::ThemedIconName;
 using mocktail::ui::NewNumberRow;
 using mocktail::ui::SetAccessibleLabel;
 using mocktail::ui::SpinOf;
@@ -75,6 +74,9 @@ using mocktail::platform::kApplicationId;
 // Night theme: always dark, neutral greys and one muted violet accent. Dialogs
 // read the same variables, so they match.
 constexpr char kWindowStyle[] = R"(
+/* GTK sets symbolic stroke width from this weight, not the SVG; 400 reads
+   faint at 16 px next to the labels. */
+image { -gtk-icon-weight: 700; }
 :root {
   --accent-bg-color: #5b4a9c; --accent-color: #a594e0; --accent-fg-color: #ffffff;
   --window-bg-color: #1f1f23; --window-fg-color: #e6e6ea;
@@ -507,7 +509,7 @@ GtkWidget* NewSkyTile(const std::string& label, const char* icon,
                       const std::filesystem::path& preview, bool selected) {
   GtkWidget* overlay = gtk_overlay_new();
   gtk_overlay_set_child(GTK_OVERLAY(overlay), NewSkyTileImage(icon, preview));
-  GtkWidget* check = gtk_image_new_from_icon_name("object-select-symbolic");
+  GtkWidget* check = gtk_image_new_from_icon_name("nightcap-check-symbolic");
   gtk_widget_add_css_class(check, "osd");
   gtk_widget_add_css_class(check, "circular");
   gtk_widget_set_halign(check, GTK_ALIGN_END);
@@ -623,7 +625,7 @@ void RefreshSkyRow(Row* row) {
         if (HasPreview(preview)) {
           gtk_overlay_set_child(
               GTK_OVERLAY(g_object_get_data(G_OBJECT(tile), "overlay")),
-              NewSkyTileImage("weather-overcast-symbolic", preview));
+              NewSkyTileImage("nightcap-cloud-symbolic", preview));
           g_object_set_data(G_OBJECT(tile), "has-preview",
                             GINT_TO_POINTER(TRUE));
         } else if (!HasPreview(NoPreviewFile(window, choice.value))) {
@@ -657,9 +659,9 @@ void RefreshSkyRow(Row* row) {
         previews_missing = true;
       }
     }
-    const char* icon = choice.value.empty()     ? "weather-few-clouds-symbolic"
-                       : choice.value == kOtherSky ? "image-x-generic-symbolic"
-                                                   : "weather-overcast-symbolic";
+    const char* icon = choice.value.empty()     ? "nightcap-sky-symbolic"
+                       : choice.value == kOtherSky ? "nightcap-image-symbolic"
+                                                   : "nightcap-cloud-symbolic";
     GtkWidget* tile = NewSkyTile(choice.label, icon, preview, selected);
     if (library) {
       g_object_set_data_full(G_OBJECT(tile), "sky",
@@ -705,7 +707,7 @@ void RefreshSkyRow(Row* row) {
 
 void AppendImportTile(SettingsWindow* window) {
   GtkFlowBox* grid = GTK_FLOW_BOX(window->sky_grid);
-  GtkWidget* plus = gtk_image_new_from_icon_name("list-add-symbolic");
+  GtkWidget* plus = gtk_image_new_from_icon_name("nightcap-plus-symbolic");
   gtk_image_set_pixel_size(GTK_IMAGE(plus), 32);
   GtkWidget* plus_label = gtk_label_new("Import");
   GtkWidget* import_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
@@ -812,8 +814,8 @@ void RefreshCursorRow(Row* row) {
       gtk_widget_remove_css_class(image, "empty");
     } else {
       gtk_image_set_from_icon_name(GTK_IMAGE(image),
-                                   custom.empty() ? "list-add-symbolic"
-                                                  : "image-missing-symbolic");
+                                   custom.empty() ? "nightcap-plus-symbolic"
+                                                  : "nightcap-image-symbolic");
       gtk_image_set_pixel_size(GTK_IMAGE(image), kCursorTileSize / 2);
       gtk_widget_add_css_class(image, "empty");
     }
@@ -1270,6 +1272,24 @@ void OnSteppedValueChanged(GObject*, GParamSpec*, gpointer user_data) {
         return G_SOURCE_REMOVE;
       },
       window);
+}
+
+// A spin button keeps typed text until Enter or focus loss; rows that change
+// this window commit it as soon as it is a number in range.
+void OnNumberTextChanged(GtkEditable* editable, gpointer user_data) {
+  Row* row = static_cast<Row*>(user_data);
+  if (row->window->refreshing) return;
+  GtkSpinButton* spin = SpinOf(row->widget);
+  const char* text = gtk_editable_get_text(editable);
+  char* end = nullptr;
+  const double typed = std::strtod(text, &end);
+  double lower = 0, upper = 0;
+  gtk_spin_button_get_range(spin, &lower, &upper);
+  if (end == text || *end != '\0' || typed < lower || typed > upper ||
+      typed == gtk_spin_button_get_value(spin)) {
+    return;
+  }
+  gtk_spin_button_update(spin);
 }
 
 gboolean OnNumberOutput(GtkSpinButton* spin, gpointer user_data) {
@@ -2389,7 +2409,7 @@ void AddToContainer(GtkWidget* container, GtkWidget* widget) {
 }
 
 GtkWidget* NewResetButton(Row* row) {
-  GtkWidget* button = gtk_button_new_from_icon_name("edit-undo-symbolic");
+  GtkWidget* button = gtk_button_new_from_icon_name("nightcap-reset-symbolic");
   gtk_widget_set_tooltip_text(button, "Reset to default");
   SetAccessibleLabel(button, "Reset " + Text(row->setting->title));
   gtk_widget_set_valign(button, GTK_ALIGN_CENTER);
@@ -2828,6 +2848,10 @@ void AddRow(SettingsWindow* window, GtkWidget* container,
           NewNumberRow(setting.minimum, setting.maximum, setting.step);
       g_signal_connect(SpinOf(row.widget), "notify::value",
                        G_CALLBACK(OnSteppedValueChanged), &row);
+      if (setting.applies_here && setting.zero_label.empty()) {
+        g_signal_connect(SpinOf(row.widget), "changed",
+                         G_CALLBACK(OnNumberTextChanged), &row);
+      }
       if (!setting.zero_label.empty()) {
         // A numeric spin button drops the label's letters.
         GtkSpinButton* spin = SpinOf(row.widget);
@@ -2847,7 +2871,7 @@ void AddRow(SettingsWindow* window, GtkWidget* container,
       adw_entry_row_add_suffix(ADW_ENTRY_ROW(row.widget), row.reset);
       g_signal_connect(row.widget, "apply", G_CALLBACK(OnTextApplied), &row);
       if (setting.kind == SettingKind::kFile) {
-        row.pick = gtk_button_new_from_icon_name("document-open-symbolic");
+        row.pick = gtk_button_new_from_icon_name("nightcap-folder-open-symbolic");
         gtk_widget_set_tooltip_text(row.pick, "Choose a file");
         SetAccessibleLabel(row.pick, "Choose a file for " + Text(setting.title));
         gtk_widget_set_valign(row.pick, GTK_ALIGN_CENTER);
@@ -2862,7 +2886,7 @@ void AddRow(SettingsWindow* window, GtkWidget* container,
       row.widget = adw_action_row_new();
       adw_action_row_add_suffix(
           ADW_ACTION_ROW(row.widget),
-          gtk_image_new_from_icon_name("go-next-symbolic"));
+          gtk_image_new_from_icon_name("nightcap-go-next-symbolic"));
       gtk_list_box_row_set_activatable(GTK_LIST_BOX_ROW(row.widget), TRUE);
       g_signal_connect(row.widget, "activated",
                        G_CALLBACK(OnFFlagsActivated), window);
@@ -2871,7 +2895,7 @@ void AddRow(SettingsWindow* window, GtkWidget* container,
       row.widget = adw_action_row_new();
       adw_action_row_add_suffix(
           ADW_ACTION_ROW(row.widget),
-          gtk_image_new_from_icon_name("folder-open-symbolic"));
+          gtk_image_new_from_icon_name("nightcap-folder-open-symbolic"));
       gtk_list_box_row_set_activatable(GTK_LIST_BOX_ROW(row.widget), TRUE);
       g_signal_connect(row.widget, "activated",
                        G_CALLBACK(OnFolderActivated), &row);
@@ -3027,7 +3051,7 @@ void AddRow(SettingsWindow* window, GtkWidget* container,
     case SettingKind::kSound: {
       row.widget = adw_action_row_new();
       row.sound_play =
-          gtk_button_new_from_icon_name("media-playback-start-symbolic");
+          gtk_button_new_from_icon_name("nightcap-play-symbolic");
       gtk_widget_set_valign(row.sound_play, GTK_ALIGN_CENTER);
       gtk_widget_add_css_class(row.sound_play, "flat");
       gtk_widget_set_tooltip_text(row.sound_play, "Play your sound");
@@ -3063,7 +3087,7 @@ void AddRow(SettingsWindow* window, GtkWidget* container,
       gtk_list_box_row_set_activatable(GTK_LIST_BOX_ROW(row.custom), TRUE);
       gtk_widget_set_tooltip_text(row.custom, "Click to copy");
       adw_action_row_add_suffix(ADW_ACTION_ROW(row.custom),
-                                gtk_image_new_from_icon_name("edit-copy-symbolic"));
+                                gtk_image_new_from_icon_name("nightcap-copy-symbolic"));
       g_signal_connect(row.custom, "activated",
                        G_CALLBACK(OnCopyNightcapCommand), window);
       gtk_widget_set_visible(row.custom, FALSE);
@@ -3126,8 +3150,8 @@ const std::vector<SidebarEntry>& SidebarEntries() {
   }();
   static const std::vector<SidebarEntry> with_launcher = [] {
     std::vector<SidebarEntry> entries = {
-        {"home", "Home", "go-home-symbolic", "Play"},
-        {"servers", "Servers", "network-server-symbolic", "Play"}};
+        {"home", "Home", "nightcap-home-symbolic", "Play"},
+        {"servers", "Servers", "nightcap-servers-symbolic", "Play"}};
     entries.insert(entries.end(), settings.begin(), settings.end());
     return entries;
   }();
@@ -3215,6 +3239,8 @@ GtkWidget* BuildSidebarTitle() {
   // The artwork has clear space around it, so the gap to the name is small.
   GtkWidget* box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 4);
   if (GtkWidget* image = NewLogo(28, "sidebar-logo")) {
+    // Puts the artwork's left corner on the sidebar icons' left edge.
+    gtk_widget_set_margin_start(image, 10);
     gtk_box_append(GTK_BOX(box), image);
   }
   GtkWidget* label = gtk_label_new("Nightcap");
@@ -3277,8 +3303,7 @@ GtkWidget* BuildSidebar(SettingsWindow* window) {
   for (const SidebarEntry& page : SidebarEntries()) {
     GtkWidget* box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 12);
     gtk_box_append(GTK_BOX(box),
-                   gtk_image_new_from_icon_name(
-                       ThemedIconName(Text(page.icon_name)).c_str()));
+                   gtk_image_new_from_icon_name(Text(page.icon_name).c_str()));
     GtkWidget* label = gtk_label_new(Text(page.title).c_str());
     gtk_label_set_xalign(GTK_LABEL(label), 0);
     gtk_widget_set_hexpand(label, TRUE);
@@ -3319,7 +3344,7 @@ GtkWidget* BuildSidebar(SettingsWindow* window) {
 
 GtkWidget* BuildNotice(SettingsWindow* window) {
   GtkWidget* icon =
-      gtk_image_new_from_icon_name("dialog-information-symbolic");
+      gtk_image_new_from_icon_name("nightcap-info-symbolic");
   GtkWidget* label = gtk_label_new(kSavedText);
   window->notice_label = GTK_LABEL(label);
   gtk_label_set_xalign(GTK_LABEL(label), 0);
@@ -3468,7 +3493,7 @@ GtkWidget* BuildLinksGroup(SettingsWindow* window) {
     gtk_list_box_row_set_activatable(GTK_LIST_BOX_ROW(row), TRUE);
     adw_action_row_add_suffix(
         ADW_ACTION_ROW(row),
-        gtk_image_new_from_icon_name("adw-external-link-symbolic"));
+        gtk_image_new_from_icon_name("nightcap-external-symbolic"));
     g_object_set_data(G_OBJECT(row), "link", const_cast<char*>(link.link));
     g_signal_connect(row, "activated", G_CALLBACK(OnLinkActivated), window);
     adw_preferences_group_add(ADW_PREFERENCES_GROUP(group), row);
@@ -3483,7 +3508,7 @@ GtkWidget* BuildAboutGroup(SettingsWindow* window) {
   adw_preferences_row_set_title(ADW_PREFERENCES_ROW(row), "Version");
   adw_action_row_set_subtitle(ADW_ACTION_ROW(row), BuildVersionText().c_str());
   adw_action_row_set_subtitle_selectable(ADW_ACTION_ROW(row), TRUE);
-  GtkWidget* copy = gtk_button_new_from_icon_name("edit-copy-symbolic");
+  GtkWidget* copy = gtk_button_new_from_icon_name("nightcap-copy-symbolic");
   gtk_widget_set_valign(copy, GTK_ALIGN_CENTER);
   gtk_widget_set_tooltip_text(copy, "Copy for a bug report");
   SetAccessibleLabel(copy, "Copy Version");
@@ -3830,7 +3855,7 @@ GtkWidget* BuildProblemPage(const SettingsWindow& window,
                             const std::string& error) {
   GtkWidget* page = adw_status_page_new();
   adw_status_page_set_icon_name(ADW_STATUS_PAGE(page),
-                                "dialog-warning-symbolic");
+                                "nightcap-warn-symbolic");
   adw_status_page_set_title(ADW_STATUS_PAGE(page),
                             "The settings file has a problem");
   char* description = g_markup_printf_escaped(
@@ -3897,6 +3922,27 @@ void OnWindowDestroy(GtkWidget*, gpointer user_data) {
   window->stepped = nullptr;
 }
 
+// Nightcap's own icons, the same on every desktop whatever its icon theme.
+void RegisterNightcapIcons() {
+  GBytes* bytes = g_bytes_new_static(
+      nightcap::ui::internal::kNightcapIconResource,
+      nightcap::ui::internal::kNightcapIconResourceSize);
+  GError* error = nullptr;
+  GResource* resource = g_resource_new_from_data(bytes, &error);
+  g_bytes_unref(bytes);
+  if (resource == nullptr) {
+    std::cerr << "  [launcher] built-in icons failed to load: "
+              << (error != nullptr ? error->message : "unknown") << "\n";
+    g_clear_error(&error);
+    return;
+  }
+  g_resources_register(resource);
+  g_resource_unref(resource);
+  gtk_icon_theme_add_resource_path(
+      gtk_icon_theme_get_for_display(gdk_display_get_default()),
+      "/io/github/CoderDayton/nightcap/icons");
+}
+
 void OnActivate(GtkApplication* application, gpointer user_data) {
   auto* window = static_cast<SettingsWindow*>(user_data);
   if (GtkWindow* existing = gtk_application_get_active_window(application)) {
@@ -3906,6 +3952,7 @@ void OnActivate(GtkApplication* application, gpointer user_data) {
 
   adw_style_manager_set_color_scheme(adw_style_manager_get_default(),
                                      ADW_COLOR_SCHEME_FORCE_DARK);
+  RegisterNightcapIcons();
   GtkCssProvider* style = gtk_css_provider_new();
   gtk_css_provider_load_from_string(style, kWindowStyle);
   gtk_style_context_add_provider_for_display(
