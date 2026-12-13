@@ -136,10 +136,16 @@ std::optional<MemoryOperand> DecodeMemoryOperand(const std::uint8_t* code,
   return operand;
 }
 
+struct FoundOffsets {
+  MouseBehaviorOffsets offsets;
+  // Where the window load starts in the function that holds it.
+  std::size_t window_load = 0;
+};
+
 // `mov rax, [object+window]`, then either `cmp dword [rax+behavior], 1` or
 // `mov reg32, [rax+behavior]` with reg the register the compare reads.
-std::optional<MouseBehaviorOffsets> FindOffsets(const std::uint8_t* code,
-                                                std::size_t size) {
+std::optional<FoundOffsets> FindOffsets(const std::uint8_t* code,
+                                        std::size_t size) {
   const auto compare = FindLockCenterCompare(code, size);
   if (!compare.has_value()) {
     return std::nullopt;
@@ -153,8 +159,7 @@ std::optional<MouseBehaviorOffsets> FindOffsets(const std::uint8_t* code,
             DecodeMemoryOperand(code, size, window->end, 0x83);
         behavior && behavior->reg == 7 && behavior->base == 0 &&
         behavior->end == *compare) {
-      return MouseBehaviorOffsets{window->displacement,
-                                  behavior->displacement};
+      return FoundOffsets{{window->displacement, behavior->displacement}, i};
     }
     const auto behavior = DecodeMemoryOperand(code, size, window->end, 0x8b);
     if (!behavior || (behavior->rex & 0x08) != 0 || behavior->base != 0 ||
@@ -164,8 +169,7 @@ std::optional<MouseBehaviorOffsets> FindOffsets(const std::uint8_t* code,
     const bool high = *compare >= 3 && code[*compare - 3] == 0x41;
     if (code[*compare - 1] == (0xf8 | (behavior->reg & 0x07)) &&
         high == (behavior->reg >= 8)) {
-      return MouseBehaviorOffsets{window->displacement,
-                                  behavior->displacement};
+      return FoundOffsets{{window->displacement, behavior->displacement}, i};
     }
   }
   return std::nullopt;
@@ -189,6 +193,32 @@ const std::uint8_t* CallTarget(const std::uint8_t* code, std::size_t at,
   return reinterpret_cast<const std::uint8_t*>(address);
 }
 
+// The offsets, and how far into `function` the getter call may sit: before
+// the window load, or before the call into the helper that holds it.
+std::optional<FoundOffsets> LocateOffsets(void* function,
+                                          const std::uint8_t* begin,
+                                          const std::uint8_t* end) {
+  auto* code = static_cast<const std::uint8_t*>(function);
+  if (code < begin || code >= end) {
+    return std::nullopt;
+  }
+  const std::size_t size = FunctionSize(code, end);
+  if (const auto found = FindOffsets(code, size)) {
+    return found;
+  }
+  for (std::size_t i = 0; i + 5 <= size; ++i) {
+    const std::uint8_t* target = CallTarget(code, i, begin, end);
+    if (target == nullptr) {
+      continue;
+    }
+    if (auto found = FindOffsets(target, FunctionSize(target, end))) {
+      found->window_load = i;
+      return found;
+    }
+  }
+  return std::nullopt;
+}
+
 }
 
 std::optional<std::size_t> FindLockCenterCompare(const std::uint8_t* code,
@@ -204,36 +234,25 @@ std::optional<std::size_t> FindLockCenterCompare(const std::uint8_t* code,
 
 std::optional<MouseBehaviorOffsets> LocateMouseBehaviorOffsets(
     void* function, const std::uint8_t* begin, const std::uint8_t* end) {
-  auto* code = static_cast<const std::uint8_t*>(function);
-  if (code < begin || code >= end) {
+  const auto found = LocateOffsets(function, begin, end);
+  if (!found.has_value()) {
     return std::nullopt;
   }
-  const std::size_t size = FunctionSize(code, end);
-  if (const auto found = FindOffsets(code, size)) {
-    return found;
-  }
-  for (std::size_t i = 0; i + 5 <= size; ++i) {
-    const std::uint8_t* target = CallTarget(code, i, begin, end);
-    if (target == nullptr) {
-      continue;
-    }
-    if (const auto found = FindOffsets(target, FunctionSize(target, end))) {
-      return found;
-    }
-  }
-  return std::nullopt;
+  return found->offsets;
 }
 
 std::optional<MouseBehaviorRead> LocateMouseBehaviorRead(
     void* function, const std::uint8_t* begin, const std::uint8_t* end) {
-  const auto offsets = LocateMouseBehaviorOffsets(function, begin, end);
-  if (!offsets.has_value()) {
+  const auto found = LocateOffsets(function, begin, end);
+  if (!found.has_value()) {
     return std::nullopt;
   }
   auto* code = static_cast<const std::uint8_t*>(function);
-  const std::size_t size = FunctionSize(code, end);
-  for (std::size_t i = 0; i + 10 <= size; ++i) {
-    if (code[i] != 0xbf) {
+  // The nearest `mov edi, imm32; call getter` ahead of the limit; a 41 prefix
+  // makes it `mov r15d`, which is no argument.
+  for (std::size_t i = found->window_load; i-- > 0;) {
+    if (code[i] != 0xbf || i + 10 > found->window_load ||
+        (i > 0 && code[i - 1] == 0x41)) {
       continue;
     }
     const std::uint8_t* getter = CallTarget(code, i + 5, begin, end);
@@ -246,7 +265,7 @@ std::optional<MouseBehaviorRead> LocateMouseBehaviorRead(
     std::int32_t argument = 0;
     std::memcpy(&argument, code + i + 1, sizeof(argument));
     read.argument = argument;
-    read.offsets = *offsets;
+    read.offsets = found->offsets;
     return read;
   }
   return std::nullopt;

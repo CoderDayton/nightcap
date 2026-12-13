@@ -149,6 +149,60 @@ TEST(RobloxMouseBehaviorQueryTest, DecodesRoblox2749) {
   EXPECT_EQ(read->offsets.behavior, 0x90);
 }
 
+// `call helper` first, then `mov edi, 4; call f`: f's result never reaches the
+// helper, so it is not the getter.
+TEST(RobloxMouseBehaviorQueryTest, IgnoresACallAfterTheHelper) {
+  std::vector<std::uint8_t> code = {
+      0xe8, 0x00, 0x00, 0x00, 0x00,
+      0xbf, 0x04, 0x00, 0x00, 0x00,
+      0xe8, 0x00, 0x00, 0x00, 0x00,
+      0x5b, 0x5d, 0xc3};
+  const std::size_t other = code.size();
+  code.insert(code.end(), {0x31, 0xc0, 0x5d, 0xc3});
+  const std::size_t helper = code.size();
+  code.insert(code.end(), kHelperQuery.begin(), kHelperQuery.end());
+  PointCall(&code, 0, helper);
+  PointCall(&code, 10, other);
+  const std::uint8_t* end = code.data() + code.size();
+  EXPECT_TRUE(LocateMouseBehaviorOffsets(code.data(), code.data(), end));
+  EXPECT_EQ(LocateMouseBehaviorRead(code.data(), code.data(), end), std::nullopt);
+}
+
+TEST(RobloxMouseBehaviorQueryTest, RejectsAnImmediateMovedIntoR15) {
+  std::size_t getter = 0;
+  std::vector<std::uint8_t> code = ExportCallingHelper(&getter);
+  code.insert(code.begin(), 0x41);  // mov r15d, 4: not the getter's argument.
+  ++getter;
+  const std::size_t helper = code.size();
+  code.insert(code.end(), kHelperQuery.begin(), kHelperQuery.end());
+  PointCall(&code, 6, getter);
+  PointCall(&code, 14, helper);
+  const std::uint8_t* end = code.data() + code.size();
+  EXPECT_TRUE(LocateMouseBehaviorOffsets(code.data(), code.data(), end));
+  EXPECT_EQ(LocateMouseBehaviorRead(code.data(), code.data(), end), std::nullopt);
+}
+
+TEST(RobloxMouseBehaviorQueryTest, TakesTheGetterNearestTheHelper) {
+  std::size_t getter = 0;
+  std::vector<std::uint8_t> code = ExportCallingHelper(&getter);
+  // An unrelated `mov edi, 7; call f` ahead of the real getter call.
+  code.insert(code.begin(), {0xbf, 0x07, 0x00, 0x00, 0x00,
+                             0xe8, 0x00, 0x00, 0x00, 0x00});
+  getter += 10;
+  const std::size_t other = code.size();
+  code.insert(code.end(), {0x31, 0xc0, 0x5d, 0xc3});
+  const std::size_t helper = code.size();
+  code.insert(code.end(), kHelperQuery.begin(), kHelperQuery.end());
+  PointCall(&code, 5, other);
+  PointCall(&code, 15, getter);
+  PointCall(&code, 23, helper);
+  const std::uint8_t* end = code.data() + code.size();
+  const auto read = LocateMouseBehaviorRead(code.data(), code.data(), end);
+  ASSERT_TRUE(read.has_value());
+  EXPECT_EQ(read->argument, 4);
+  EXPECT_EQ(reinterpret_cast<const std::uint8_t*>(read->getter), code.data() + getter);
+}
+
 TEST(RobloxMouseBehaviorQueryTest, ReadsPastAReturnInsideACallTarget) {
   // Roblox 2.746: the first call's offset contains 5d c3.
   std::vector<std::uint8_t> code = {
