@@ -32,6 +32,8 @@ Release notes on GitHub are taken from the matching section here.
   at startup only once Roblox stops letting the installed build join.
 - Nightcap checks for its own updates every time the launcher opens and when a game closes.
 - Home shows the Roblox download size while Roblox isn't installed.
+- Letting go of right-click while moving the camera keeps the mouse captured for 50 ms more, so the
+  cursor no longer jumps when the drag ends mid-motion.
 
 ### Removed
 
