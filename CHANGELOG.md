@@ -20,6 +20,12 @@ Release notes on GitHub are taken from the matching section here.
 - Nightcap remembers the servers you join, with the code of a private server, in `servers.json` in its
   state folder. `launcher.server_history` sets how many it keeps: 20 by default, up to 100, or 0 for none.
 
+### Changed
+
+- Voice chat records through an Android recorder Nightcap provides, without patching Roblox's microphone
+  code, and game sound now plays through OpenSL ES. A microphone picked in Roblox's menu is now saved to
+  your settings.
+
 ### Fixed
 
 - Enabling lsfg-vk frame generation no longer leaves Roblox with no window. The frame generator's own

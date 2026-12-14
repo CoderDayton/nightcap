@@ -72,12 +72,14 @@ SDL_AudioFormat ToSdlFormat(PcmSampleFormat format) {
 SDL_AudioStream* OpenRecordingStream(SDL_AudioDeviceID device,
                                      const SDL_AudioSpec& spec,
                                      std::size_t frames_per_buffer,
+                                     bool short_period,
                                      SDL_AudioStreamCallback callback,
                                      void* userdata) {
   std::lock_guard<std::mutex> open_lock(SdlAudioDeviceOpenMutex());
-  const bool user_set =
-      SDL_GetHint(SDL_HINT_AUDIO_DEVICE_SAMPLE_FRAMES) != nullptr;
-  if (!user_set) {
+  const bool set_hint =
+      short_period &&
+      SDL_GetHint(SDL_HINT_AUDIO_DEVICE_SAMPLE_FRAMES) == nullptr;
+  if (set_hint) {
     const std::size_t half_frame =
         std::max<std::size_t>(frames_per_buffer / 2, 1);
     SDL_SetHint(SDL_HINT_AUDIO_DEVICE_SAMPLE_FRAMES,
@@ -85,7 +87,7 @@ SDL_AudioStream* OpenRecordingStream(SDL_AudioDeviceID device,
   }
   SDL_AudioStream* stream =
       SDL_OpenAudioDeviceStream(device, &spec, callback, userdata);
-  if (!user_set) SDL_ResetHint(SDL_HINT_AUDIO_DEVICE_SAMPLE_FRAMES);
+  if (set_hint) SDL_ResetHint(SDL_HINT_AUDIO_DEVICE_SAMPLE_FRAMES);
   return stream;
 }
 
@@ -229,9 +231,11 @@ class SdlAudioCapture final : public AudioCapture {
  public:
   SdlAudioCapture(PcmSpec spec, std::size_t frames_per_buffer,
                   std::vector<std::uint8_t> buffer, SDL_AudioStream* stream,
-                  AudioCaptureDataCallback callback, void* callback_context)
+                  AudioCaptureDataCallback callback, void* callback_context,
+                  bool short_period)
       : output_spec_(spec),
         frames_per_buffer_(frames_per_buffer),
+        short_period_(short_period),
         delivery_(std::make_shared<CaptureDelivery>(buffer.size(), callback,
                                                     callback_context)),
         stream_(stream) {}
@@ -338,7 +342,7 @@ class SdlAudioCapture final : public AudioCapture {
     spec.freq = output_spec_.sample_rate_hz;
     replacement_ = OpenRecordingStream(
         id == 0 ? SDL_AUDIO_DEVICE_DEFAULT_RECORDING : id, spec,
-        frames_per_buffer_, &OnAudioAvailable, this);
+        frames_per_buffer_, short_period_, &OnAudioAvailable, this);
     return replacement_ ? Status::Ok()
                         : SdlError("open replacement microphone");
   }
@@ -409,6 +413,7 @@ class SdlAudioCapture final : public AudioCapture {
  private:
   PcmSpec output_spec_;
   std::size_t frames_per_buffer_ = 0;
+  const bool short_period_;
   std::shared_ptr<CaptureDelivery> delivery_;
   pthread_t delivery_thread_{};
   bool delivery_started_ = false;
@@ -621,7 +626,8 @@ Status CreateSdlAudioCapture(const SdlAudioCaptureOptions& options,
   std::vector<std::uint8_t> buffer(static_cast<std::size_t>(buffer_bytes));
   auto* implementation = new (std::nothrow) SdlAudioCapture(
       options.output_spec, static_cast<std::size_t>(frames), std::move(buffer),
-      nullptr, options.data_callback, options.data_context);
+      nullptr, options.data_callback, options.data_context,
+      options.short_device_period);
   if (implementation == nullptr) {
     return Status::Error(StatusCode::kUnavailable,
                          "unable to allocate SDL audio capture");
@@ -634,6 +640,7 @@ Status CreateSdlAudioCapture(const SdlAudioCaptureOptions& options,
   }
   SDL_AudioStream* stream =
       OpenRecordingStream(device, spec, static_cast<std::size_t>(frames),
+                          options.short_device_period,
                           &SdlAudioCapture::OnAudioAvailable, implementation);
   if (stream == nullptr) {
     registry_lock.unlock();

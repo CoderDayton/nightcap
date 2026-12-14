@@ -21,7 +21,6 @@
 #include <vector>
 
 #include "audio/roblox_output_device_bridge_internal.h"
-#include "audio/native_input_capture.h"
 #include "linker/linker.h"
 #include "mocktail/audio/sdl_audio_capture.h"
 #include "mocktail/audio/sdl_audio_sink.h"
@@ -38,6 +37,7 @@ constexpr std::size_t kMaximumMenuDevices = 128;
 constexpr std::size_t kMaximumDeviceNameBytes = 512;
 
 std::atomic<RobloxOutputDeviceBridge*> g_active_bridge{nullptr};
+std::atomic<void (*)(const std::string&)> g_input_pick_observer{nullptr};
 
 Status InvalidArgument(std::string message) {
   return Status::Error(StatusCode::kInvalidArgument, std::move(message));
@@ -243,11 +243,6 @@ void RobloxOutputDeviceBridge::Shutdown() {
                    "  [audio-menu] failed to restore FmodAudioDevice "
                    "vtable protection\n");
     }
-    std::atomic_store_explicit(&g_native_capture,
-                              std::shared_ptr<NativeInputCapture>{},
-                              std::memory_order_release);
-    if (capture_) capture_->Shutdown();
-    capture_.reset();
     active_ = false;
     devices_.clear();
     input_devices_.clear();
@@ -410,7 +405,6 @@ Status RobloxOutputDeviceBridge::Activate(std::uintptr_t image_base) {
 Status RobloxOutputDeviceBridge::PatchVtableLocked() {
   const std::size_t kCurrentOutputVtableIndex = profile_.current_vtable_index();
   const std::size_t kSelectOutputVtableIndex = profile_.select_vtable_index();
-  const auto capture_indexes = profile_.capture_vtable_indexes();
   if (profile_.vtable_rva >
       std::numeric_limits<std::uintptr_t>::max() -
           (kSelectOutputVtableIndex + 1) * sizeof(std::uintptr_t)) {
@@ -453,28 +447,6 @@ Status RobloxOutputDeviceBridge::PatchVtableLocked() {
         "FmodAudioDevice string ABI contract validation failed");
   }
 
-  if (profile_.has_input_devices()) {
-    for (std::size_t i = 0; i < capture_indexes.size(); ++i) {
-      const auto method = vtable_[capture_indexes[i]];
-      if (method < library_base_ ||
-          !IsExecutableImageRange(library_base_, method - library_base_, 1) ||
-          std::find(profile_.input_method_rvas.begin(),
-                    profile_.input_method_rvas.end(), method - library_base_) !=
-              profile_.input_method_rvas.end() ||
-          std::find(original_capture_methods_.begin(),
-                    original_capture_methods_.begin() + i, method) !=
-              original_capture_methods_.begin() + i)
-        return FailedPrecondition("native input capture vtable ABI mismatch");
-      original_capture_methods_[i] = method;
-    }
-    capture_ = std::make_shared<NativeInputCapture>(
-        NativeInputCapture::SinkAbi{
-            library_base_, &IsRelroImageRange, &IsExecutableImageRange,
-            reinterpret_cast<NativeInputCapture::OriginalLatency>(
-                original_capture_methods_[1])},
-        !input_devices_.empty());
-  }
-
   original_methods_ = {
       vtable_[kOutputCountVtableIndex],
       vtable_[kOutputInfoVtableIndex],
@@ -509,19 +481,6 @@ Status RobloxOutputDeviceBridge::PatchVtableLocked() {
     for (std::size_t i = 0; i < indexes.size(); ++i)
       __atomic_store_n(&vtable_[indexes[i]], methods[i], __ATOMIC_RELEASE);
   }
-  if (capture_) {
-    std::atomic_store_explicit(&g_native_capture, capture_,
-                              std::memory_order_release);
-    const std::array<std::uintptr_t, 6> methods{
-        FunctionAddress(&NativeInputCapture::Format),
-        FunctionAddress(&NativeInputCapture::Latency),
-        FunctionAddress(&NativeInputCapture::Start),
-        FunctionAddress(&NativeInputCapture::Stop),
-        FunctionAddress(&NativeInputCapture::Poll),
-        FunctionAddress(&NativeInputCapture::Recording)};
-    for (std::size_t i = 0; i < capture_indexes.size(); ++i)
-      __atomic_store_n(&vtable_[capture_indexes[i]], methods[i], __ATOMIC_RELEASE);
-  }
   if (!SetVtableWritable(vtable_, kSelectOutputVtableIndex, false)) {
     __atomic_store_n(&vtable_[kOutputCountVtableIndex], original_methods_[0],
                      __ATOMIC_RELEASE);
@@ -536,16 +495,6 @@ Status RobloxOutputDeviceBridge::PatchVtableLocked() {
       for (std::size_t i = 0; i < indexes.size(); ++i)
         __atomic_store_n(&vtable_[indexes[i]], original_methods_[4 + i],
                          __ATOMIC_RELEASE);
-    }
-    if (capture_) {
-      for (std::size_t i = 0; i < capture_indexes.size(); ++i)
-        __atomic_store_n(&vtable_[capture_indexes[i]], original_capture_methods_[i],
-                         __ATOMIC_RELEASE);
-      std::atomic_store_explicit(&g_native_capture,
-                                std::shared_ptr<NativeInputCapture>{},
-                                std::memory_order_release);
-      capture_->Shutdown();
-      capture_.reset();
     }
     (void)SetVtableWritable(vtable_, kSelectOutputVtableIndex, false);
     return Status::Error(StatusCode::kPlatformError,
@@ -573,12 +522,6 @@ bool RobloxOutputDeviceBridge::RestoreVtableLocked() {
     const auto indexes = profile_.input_vtable_indexes();
     for (std::size_t i = 0; i < indexes.size(); ++i)
       __atomic_store_n(&vtable_[indexes[i]], original_methods_[4 + i],
-                       __ATOMIC_RELEASE);
-  }
-  if (capture_) {
-    const auto capture_indexes = profile_.capture_vtable_indexes();
-    for (std::size_t i = 0; i < capture_indexes.size(); ++i)
-      __atomic_store_n(&vtable_[capture_indexes[i]], original_capture_methods_[i],
                        __ATOMIC_RELEASE);
   }
   return SetVtableWritable(vtable_, kSelectOutputVtableIndex, false);
@@ -698,12 +641,14 @@ void RobloxOutputDeviceBridge::NoteHostDevice(std::uint32_t device_id,
 
 void RobloxOutputDeviceBridge::SelectDevice(int index, bool input) {
   const auto &devices = input ? input_devices_ : devices_;
-  std::lock_guard<std::mutex> lock(mutex_);
+  std::unique_lock<std::mutex> lock(mutex_);
   if (!active_ || index < 0 ||
       static_cast<std::size_t>(index) >= devices.size()) {
     return;
   }
   const MenuDevice &device = devices[static_cast<std::size_t>(index)];
+  const std::string picked =
+      device.playback_device_id == 0 ? "default" : device.name;
   std::string resolved_name;
   const Status status =
       input
@@ -718,6 +663,15 @@ void RobloxOutputDeviceBridge::SelectDevice(int index, bool input) {
   (input ? selected_input_index_ : selected_index_) = index;
   std::fprintf(stderr, "  [audio-menu] selected host %s=%s\n",
                input ? "input" : "output", resolved_name.c_str());
+  lock.unlock();
+  if (auto *observer = g_input_pick_observer.load(); input && observer) {
+    observer(picked);
+  }
+}
+
+void RobloxOutputDeviceBridge::SetInputPickObserver(
+    void (*observer)(const std::string &)) {
+  g_input_pick_observer.store(observer);
 }
 
 void RobloxOutputDeviceBridge::ConstructGuestString(

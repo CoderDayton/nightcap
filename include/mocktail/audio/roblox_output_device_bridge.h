@@ -14,8 +14,6 @@
 
 namespace mocktail::audio {
 
-class NativeInputCapture;
-
 // Replaces the profiled input/output-device query/select slots of the exact
 // Build-ID-scoped FmodAudioDevice vtable. Roblox keeps owning its FMOD engine,
 // while the existing settings UI sees and selects the SDL host routes that
@@ -34,6 +32,8 @@ class RobloxOutputDeviceBridge final {
   bool active() const { return active_; }
   // Marks a device switched from outside the in-game menu as its selection.
   static void NoteHostDevice(std::uint32_t device_id, bool input);
+  // Told the `audio.input_device` value of a microphone picked in game.
+  static void SetInputPickObserver(void (*observer)(const std::string&));
 
  private:
   struct MenuDevice {
@@ -63,8 +63,6 @@ class RobloxOutputDeviceBridge final {
   void SelectDevice(int index, bool input = false);
   void ConstructGuestString(void* destination, std::string_view value) const;
 
-  std::shared_ptr<NativeInputCapture> capture_;
-  std::array<std::uintptr_t, 6> original_capture_methods_{};
   mutable std::mutex mutex_;
   compat::FmodOutputDeviceBridgeProfile profile_;
   std::vector<MenuDevice> devices_;

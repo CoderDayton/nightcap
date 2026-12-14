@@ -63,6 +63,9 @@ struct SdlAudioCaptureOptions {
   // Zero selects the configured process target.
   std::uint32_t recording_device_id = 0;
   std::uint32_t frame_duration_ms = 10;
+  // Asks the server for half-frame periods, so frames arrive one at a time.
+  // PipeWire capture loses audio when the server does not grant that.
+  bool short_device_period = true;
   AudioCaptureDataCallback data_callback = nullptr;
   void* data_context = nullptr;
 };

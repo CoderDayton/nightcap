@@ -40,6 +40,11 @@ RuntimeConfigSaveResult SaveRuntimeConfigText(
     const std::filesystem::path& config_file, std::string_view original,
     std::string_view text);
 
+// Reads config.yaml, sets the value at `key` and saves it, keeping the rest.
+RuntimeConfigSaveResult SaveRuntimeConfigString(
+    const std::filesystem::path& config_file, std::string_view key,
+    std::string_view value);
+
 inline constexpr std::size_t kNoReadLimit = static_cast<std::size_t>(-1);
 
 // Reads a text file that may not exist. A missing file reads as empty text.

@@ -3,11 +3,13 @@
 #include <chrono>
 #include <condition_variable>
 #include <cstdint>
+#include <cstdlib>
 #include <mutex>
 #include <thread>
 #include <vector>
 
 #include "mocktail/audio/opensl_playback_runtime.h"
+#include "mocktail/audio/opensl_recorder.h"
 #include "mocktail/audio/sdl_audio_sink.h"
 
 namespace mocktail::audio {
@@ -290,14 +292,94 @@ TEST(OpenSlPlaybackRuntimeTest, ClearAndDestroyDiscardWithoutGuestCallbacks) {
   EXPECT_TRUE(ShutdownSdlAudioSubsystem().ok());
 }
 
-TEST(OpenSlPlaybackRuntimeTest, RecorderFailsClosed) {
+abi::Result CreateMonoRecorder(abi::Engine engine, abi::Object* recorder) {
+  abi::NightcapIoDeviceLocator device{abi::kNightcapDataLocatorIoDevice,
+                                      abi::kNightcapIoDeviceAudioInput,
+                                      0xffffffffU, nullptr};
+  abi::DataLocatorAndroidSimpleBufferQueue queue{
+      abi::kDataLocatorAndroidSimpleBufferQueue, 4};
+  abi::DataFormatPcm format{abi::kDataFormatPcm,
+                            1,
+                            48000000,
+                            abi::kPcmSampleFormatFixed16,
+                            abi::kPcmSampleFormatFixed16,
+                            abi::kSpeakerFrontCenter,
+                            abi::kByteOrderLittleEndian};
+  abi::DataSource source{&device, nullptr};
+  abi::DataSink sink{&queue, &format};
+  const abi::InterfaceId interfaces[] = {SL_IID_ANDROIDSIMPLEBUFFERQUEUE};
+  const abi::Boolean required[] = {abi::kBooleanTrue};
+  return (*engine)->CreateAudioRecorder(engine, recorder, &source, &sink, 1,
+                                        interfaces, required);
+}
+
+TEST(OpenSlPlaybackRuntimeTest, RecorderFillsEnqueuedBuffers) {
+  ASSERT_TRUE(InitializeSdlAudioSubsystem().ok());
+  RuntimeGraph graph;
+  ASSERT_EQ(graph.Create(), abi::kResultSuccess);
+  abi::Object recorder = nullptr;
+  ASSERT_EQ(CreateMonoRecorder(graph.engine_interface(), &recorder),
+            abi::kResultSuccess);
+  ASSERT_EQ((*recorder)->Realize(recorder, abi::kBooleanFalse),
+            abi::kResultSuccess);
+
+  abi::NightcapRecord record = nullptr;
+  abi::AndroidSimpleBufferQueue queue = nullptr;
+  ASSERT_EQ((*recorder)->GetInterface(recorder, SL_IID_RECORD, &record),
+            abi::kResultSuccess);
+  ASSERT_EQ((*recorder)->GetInterface(recorder,
+                                      SL_IID_ANDROIDSIMPLEBUFFERQUEUE, &queue),
+            abi::kResultSuccess);
+  QueueCallbackProbe callback;
+  ASSERT_EQ((*queue)->RegisterCallback(queue, QueueCallback, &callback),
+            abi::kResultSuccess);
+  // Larger than one 10 ms capture frame, so filling spans frames.
+  std::vector<std::int16_t> first(720, 1234);
+  std::vector<std::int16_t> second(720, 1234);
+  for (auto* buffer : {&first, &second}) {
+    ASSERT_EQ((*queue)->Enqueue(queue, buffer->data(),
+                                static_cast<abi::Uint32>(buffer->size() * 2)),
+              abi::kResultSuccess);
+  }
+  ASSERT_EQ((*record)->SetRecordState(record,
+                                      abi::kNightcapRecordStateRecording),
+            abi::kResultSuccess);
+  {
+    std::unique_lock<std::mutex> lock(callback.mutex);
+    ASSERT_TRUE(callback.cv.wait_for(lock, 2s,
+                                     [&callback] { return callback.calls >= 2; }));
+  }
+  // The dummy driver records silence.
+  EXPECT_EQ(first, std::vector<std::int16_t>(720, 0));
+  abi::AndroidSimpleBufferQueueState state{};
+  ASSERT_EQ((*queue)->GetState(queue, &state), abi::kResultSuccess);
+  EXPECT_EQ(state.count, 0u);
+  ASSERT_EQ((*record)->SetRecordState(record,
+                                      abi::kNightcapRecordStateStopped),
+            abi::kResultSuccess);
+  (*recorder)->Destroy(recorder);
+  EXPECT_TRUE(ShutdownSdlAudioSubsystem().ok());
+}
+
+TEST(OpenSlPlaybackRuntimeTest, DisabledMicrophoneCreatesNoRecorder) {
+  RuntimeGraph graph;
+  ASSERT_EQ(graph.Create(), abi::kResultSuccess);
+  ASSERT_EQ(setenv("MOCKTAIL_AUDIO_INPUT_DEVICE", "disabled", 1), 0);
+  abi::Object recorder = nullptr;
+  EXPECT_EQ(CreateMonoRecorder(graph.engine_interface(), &recorder),
+            abi::kResultFeatureUnsupported);
+  EXPECT_EQ(recorder, nullptr);
+  unsetenv("MOCKTAIL_AUDIO_INPUT_DEVICE");
+}
+
+TEST(OpenSlPlaybackRuntimeTest, RecorderRejectsMissingSource) {
   RuntimeGraph graph;
   ASSERT_EQ(graph.Create(), abi::kResultSuccess);
   abi::Object recorder = reinterpret_cast<abi::Object>(0x1);
   EXPECT_EQ((*graph.engine_interface())
                 ->CreateAudioRecorder(graph.engine_interface(), &recorder,
                                       nullptr, nullptr, 0, nullptr, nullptr),
-            abi::kResultFeatureUnsupported);
+            abi::kResultParameterInvalid);
   EXPECT_EQ(recorder, nullptr);
 }
 
