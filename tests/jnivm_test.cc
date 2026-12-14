@@ -2780,7 +2780,7 @@ TEST_F(JniVmTest, FmodJavaShimReportsInitializedNoSoundDevice) {
   jmethodID block_size =
       env->GetStaticMethodID(fmod_class, "getOutputBlockSize", "()I");
   ASSERT_NE(block_size, nullptr);
-  EXPECT_EQ(env->CallStaticIntMethod(fmod_class, block_size), 512);
+  EXPECT_EQ(env->CallStaticIntMethod(fmod_class, block_size), 1024);
 
   jmethodID supports_aaudio =
       env->GetStaticMethodID(fmod_class, "supportsAAudio", "()Z");

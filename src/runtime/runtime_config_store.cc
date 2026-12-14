@@ -14,6 +14,7 @@
 #include <vector>
 
 #include "runtime/environment.h"
+#include "runtime/runtime_config_editor.h"
 #include "runtime/runtime_config_file.h"
 
 namespace mocktail {
@@ -191,6 +192,20 @@ RuntimeConfigSaveResult Save(const std::filesystem::path& config_file,
 RuntimeConfigText ReadRuntimeConfigText(
     const std::filesystem::path& config_file) {
   return ReadText(config_file, nullptr);
+}
+
+RuntimeConfigSaveResult SaveRuntimeConfigString(
+    const std::filesystem::path& config_file, std::string_view key,
+    std::string_view value) {
+  const RuntimeConfigText read = ReadRuntimeConfigText(config_file);
+  if (!read) {
+    return {read.error};
+  }
+  const RuntimeConfigEdit edit = SetRuntimeConfigString(read.text, key, value);
+  if (!edit) {
+    return {edit.error};
+  }
+  return SaveRuntimeConfigText(config_file, read.text, edit.text);
 }
 
 RuntimeConfigSaveResult SaveRuntimeConfigText(
