@@ -7,6 +7,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 
 #include "compat/bionic_socket_runtime.h"
 #include "mocktail/platform/android_log_observer.h"
@@ -20,6 +21,11 @@ namespace {
 constexpr std::int64_t kSecondUs = 1000000;
 constexpr std::int64_t kInGameSilenceUs = 5 * kSecondUs;
 constexpr std::int64_t kStatsLogUs = 30 * kSecondUs;
+// Pings start at the join, before the first game packet is seen.
+constexpr std::int64_t kPingAfterJoinUs = 15 * kSecondUs;
+constexpr std::int64_t kSearchEveryUs = 5 * kSecondUs;
+// Not every datacentre has STUN servers beside its game servers.
+constexpr int kSearchesPerJoin = 3;
 constexpr auto kTick = std::chrono::milliseconds(250);
 
 std::int64_t MonotonicMicros() {
@@ -33,7 +39,8 @@ std::int64_t MonotonicMicros() {
 struct Shared {
   std::atomic<std::uint64_t> target{0};
   std::atomic<std::int64_t> last_packet_us{0};
-  AckPingEstimator ping;
+  std::atomic<bool> told_sent{false};
+  std::atomic<bool> told_received{false};
   std::mutex join_mutex;
   std::string join_address;
   std::uint16_t join_port = 0;
@@ -51,8 +58,9 @@ std::uint64_t TargetKey(std::uint32_t network_address, std::uint16_t port) {
 
 void Join(const std::string& text_address, std::uint16_t port, std::uint32_t key_address) {
   Shared& shared = State();
-  shared.ping.Reset();
   shared.last_packet_us.store(0, std::memory_order_relaxed);
+  shared.told_sent.store(false, std::memory_order_relaxed);
+  shared.told_received.store(false, std::memory_order_relaxed);
   shared.target.store(TargetKey(key_address, port), std::memory_order_release);
   std::lock_guard<std::mutex> lock(shared.join_mutex);
   shared.join_address = text_address;
@@ -60,14 +68,8 @@ void Join(const std::string& text_address, std::uint16_t port, std::uint32_t key
   ++shared.join_generation;
 }
 
-void Packet(bool outgoing, std::size_t bytes, std::int64_t now) {
-  Shared& shared = State();
-  if (outgoing) {
-    shared.ping.OnSend(now);
-    return;
-  }
-  shared.ping.OnReceive(now, bytes);
-  shared.last_packet_us.store(now, std::memory_order_relaxed);
+void Packet(bool outgoing, std::int64_t now) {
+  if (!outgoing) State().last_packet_us.store(now, std::memory_order_relaxed);
 }
 
 void ObserveLog(int, const char*, const char* message) {
@@ -80,15 +82,21 @@ void ObserveLog(int, const char*, const char* message) {
 }
 
 void ObserveDatagram(bool outgoing, const sockaddr* peer, socklen_t peer_length,
-                     ssize_t bytes) {
+                     ssize_t, const char* call) {
   if (peer->sa_family != AF_INET || peer_length < sizeof(sockaddr_in)) return;
-  const std::uint64_t target = State().target.load(std::memory_order_acquire);
+  Shared& shared = State();
+  const std::uint64_t target = shared.target.load(std::memory_order_acquire);
   const auto* address = reinterpret_cast<const sockaddr_in*>(peer);
   if (target == 0 ||
       TargetKey(address->sin_addr.s_addr, ntohs(address->sin_port)) != target) {
     return;
   }
-  Packet(outgoing, static_cast<std::size_t>(bytes), MonotonicMicros());
+  std::atomic<bool>& told = outgoing ? shared.told_sent : shared.told_received;
+  if (!told.exchange(true, std::memory_order_relaxed)) {
+    std::fprintf(stderr, "  [server-info] first game packet %s through %s\n",
+                 outgoing ? "sent" : "received", call);
+  }
+  Packet(outgoing, MonotonicMicros());
 }
 
 std::string LookupPlace(const std::string& address, const std::atomic<bool>* cancel) {
@@ -107,7 +115,6 @@ ServerMonitor::ServerMonitor(Options options) : options_(std::move(options)) {
   Shared& shared = State();
   shared.target.store(0, std::memory_order_relaxed);
   shared.last_packet_us.store(0, std::memory_order_relaxed);
-  shared.ping.Reset();
   std::lock_guard<std::mutex> lock(shared.join_mutex);
   seen_join_ = shared.join_generation;
 }
@@ -125,6 +132,21 @@ void ServerMonitor::Start() {
   if (options_.hook) {
     (void)mocktail_android_log_add_observer(&ObserveLog);
     mocktail_bionic_set_datagram_observer(&ObserveDatagram);
+  }
+  if (options_.hook && !options_.ping_send) {
+    stun_socket_ = std::make_unique<StunSocket>();
+    if (stun_socket_->open()) {
+      StunSocket* stun = stun_socket_.get();
+      options_.ping_send = [stun](std::uint32_t address, std::uint16_t sequence) {
+        return stun->Send(address, sequence);
+      };
+      options_.ping_drain = [stun] { return stun->Drain(); };
+    } else {
+      std::fprintf(stderr,
+                   "  [server-info] STUN ping unavailable (%s); no ping is shown\n",
+                   std::strerror(stun_socket_->open_error()));
+      stun_socket_.reset();
+    }
   }
   worker_ = std::thread(&ServerMonitor::Run, this);
 }
@@ -159,6 +181,15 @@ void ServerMonitor::WantLocation(Wanter who, bool wanted) {
   }
 }
 
+void ServerMonitor::WantPing(Wanter who, bool wanted) {
+  const unsigned bit = static_cast<unsigned>(who);
+  if (wanted) {
+    ping_wanted_.fetch_or(bit, std::memory_order_relaxed);
+  } else {
+    ping_wanted_.fetch_and(~bit, std::memory_order_relaxed);
+  }
+}
+
 void ServerMonitor::SetListener(Listener listener) {
   std::lock_guard<std::mutex> lock(listener_mutex_);
   listener_ = std::move(listener);
@@ -169,8 +200,8 @@ void ServerMonitor::NoteJoin(const std::string& address, std::uint16_t port) {
   Join(address, port, inet_pton(AF_INET, address.c_str(), &parsed) == 1 ? parsed.s_addr : 0);
 }
 
-void ServerMonitor::NotePacket(bool outgoing, std::size_t bytes, std::int64_t now_us) {
-  Packet(outgoing, bytes, now_us);
+void ServerMonitor::NotePacket(bool outgoing, std::int64_t now_us) {
+  Packet(outgoing, now_us);
 }
 
 void ServerMonitor::Tick(std::int64_t now) {
@@ -185,6 +216,14 @@ void ServerMonitor::Tick(std::int64_t now) {
       next.port = shared.join_port;
       next.location.clear();
       looked_up_ = false;
+      in_addr parsed{};
+      server_address_ =
+          inet_pton(AF_INET, next.address.c_str(), &parsed) == 1 ? parsed.s_addr : 0;
+      ping_.Reset();
+      responder_ = 0;
+      searched_at_ = 0;
+      searches_ = 0;
+      joined_at_ = now;
     }
   }
   if (lookup_.valid() &&
@@ -223,7 +262,9 @@ void ServerMonitor::Tick(std::int64_t now) {
   }
   const std::int64_t last_packet = shared.last_packet_us.load(std::memory_order_relaxed);
   next.in_game = last_packet != 0 && now - last_packet < kInGameSilenceUs;
-  next.ping_ms = shared.ping.EstimateMs(now);
+  Ping(now, next.in_game);
+  // A server without a STUN server beside it shows no ping.
+  next.ping_ms = ping_.EstimateMs(now);
   if (next.in_game && now - logged_at_ >= kStatsLogUs) {
     logged_at_ = now;
     std::fprintf(stderr, "  [server-info] ping=%d ms fps=%d\n", next.ping_ms.value_or(-1),
@@ -239,6 +280,51 @@ void ServerMonitor::Tick(std::int64_t now) {
     std::lock_guard<std::mutex> lock(listener_mutex_);
     if (listener_) listener_(next);
   }
+}
+
+void ServerMonitor::Ping(std::int64_t now, bool in_game) {
+  if (!options_.ping_send || server_address_ == 0) return;
+  for (const PingReply& reply : options_.ping_drain()) {
+    if (responder_ != 0 && reply.from != responder_) continue;
+    if (!ping_.OnReply(reply.sequence, reply.arrived_us, now)) continue;
+    heard_at_ = now;
+    if (responder_ == 0) {
+      responder_ = reply.from;
+      char text[INET_ADDRSTRLEN] = {};
+      in_addr address{};
+      address.s_addr = responder_;
+      inet_ntop(AF_INET, &address, text, sizeof(text));
+      std::fprintf(stderr, "  [server-info] ping times Roblox's STUN server at %s\n", text);
+    }
+  }
+  if (responder_ != 0 && now - heard_at_ >= PingEstimator::kStaleUs) {
+    responder_ = 0;
+    searched_at_ = 0;
+    searches_ = 0;
+    ping_.Reset();
+  }
+  if (ping_wanted_.load(std::memory_order_relaxed) == 0) return;
+  if (!in_game && now - joined_at_ >= kPingAfterJoinUs) return;
+  if (responder_ == 0 && (searches_ >= kSearchesPerJoin ||
+                          (searched_at_ != 0 && now - searched_at_ < kSearchEveryUs))) {
+    return;
+  }
+  const std::optional<std::uint16_t> sequence = ping_.Due(now);
+  if (!sequence.has_value()) return;
+  std::optional<std::int64_t> first;
+  if (responder_ != 0) {
+    first = options_.ping_send(responder_, *sequence);
+  } else {
+    // One request to each STUN server in the block; the first to answer is kept.
+    searched_at_ = now;
+    ++searches_;
+    const std::uint32_t block = ntohl(server_address_) & 0xFFFFFF00u;
+    for (unsigned host = StunSocket::kFirstHost; host <= StunSocket::kLastHost; ++host) {
+      const std::optional<std::int64_t> sent = options_.ping_send(htonl(block | host), *sequence);
+      if (!first.has_value()) first = sent;
+    }
+  }
+  if (first.has_value()) ping_.OnSent(*sequence, *first);
 }
 
 void ServerMonitor::Run() {

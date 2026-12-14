@@ -1,10 +1,13 @@
 #include "runtime/server_monitor.h"
 
+#include <arpa/inet.h>
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <thread>
+#include <utility>
 #include <vector>
 
 namespace mocktail::runtime {
@@ -33,7 +36,7 @@ struct Fakes {
 std::string LocationAfterTicks(ServerMonitor* monitor, std::int64_t* now) {
   for (int i = 0; i < 200; ++i) {
     *now += 1000;
-    monitor->NotePacket(false, 100, *now);
+    monitor->NotePacket(false, *now);
     monitor->Tick(*now);
     const std::string location = monitor->Snapshot().location;
     if (!location.empty()) return location;
@@ -47,7 +50,7 @@ TEST(ServerMonitorTest, LooksUpTheLocationOnlyWhileSomeoneWantsIt) {
   ServerMonitor monitor(fakes.Options());
   std::int64_t now = 10 * kSecond;
   monitor.NoteJoin("128.116.1.2", 50000);
-  monitor.NotePacket(false, 100, now);
+  monitor.NotePacket(false, now);
   monitor.Tick(now);
   const ServerSnapshot first = monitor.Snapshot();
   EXPECT_TRUE(first.in_game);
@@ -87,7 +90,7 @@ TEST(ServerMonitorTest, TellsTheListenerEachSecondAndOnceWhenTheGameIsLeft) {
   for (int tick = 1; tick <= 12; ++tick) {
     now += kSecond / 4;
     fakes.frames += 15;
-    monitor.NotePacket(false, 100, now);
+    monitor.NotePacket(false, now);
     monitor.Tick(now);
   }
   ASSERT_EQ(heard.size(), 3u);
@@ -100,6 +103,113 @@ TEST(ServerMonitorTest, TellsTheListenerEachSecondAndOnceWhenTheGameIsLeft) {
   const std::size_t after_leaving = heard.size();
   for (int tick = 0; tick < 12; ++tick) monitor.Tick(now += kSecond / 4);
   EXPECT_EQ(heard.size(), after_leaving) << "nothing more until the next game";
+}
+
+std::uint32_t Host(std::uint8_t last) {
+  return htonl((128u << 24) | (116u << 16) | (1u << 8) | last);
+}
+
+TEST(ServerMonitorTest, PingsTheFirstStunServerToAnswerBesideTheGame) {
+  Fakes fakes;
+  ServerMonitor::Options options = fakes.Options();
+  std::vector<std::uint32_t> sent_to;
+  std::vector<PingReply> waiting;
+  std::uint32_t answering = Host(70);
+  options.ping_send = [&](std::uint32_t address,
+                          std::uint16_t sequence) -> std::optional<std::int64_t> {
+    sent_to.push_back(address);
+    if (address == answering) waiting.push_back({address, sequence, 1000 * kSecond + 37000});
+    if (address == Host(72)) waiting.push_back({address, sequence, 1000 * kSecond + 39000});
+    return 1000 * kSecond;
+  };
+  options.ping_drain = [&] { return std::exchange(waiting, {}); };
+  ServerMonitor monitor(options);
+  monitor.WantPing(ServerMonitor::Wanter::kOverlay, true);
+  std::int64_t now = 10 * kSecond;
+  monitor.NoteJoin("128.116.1.2", 50000);
+  for (int tick = 0; tick < 12; ++tick) {
+    now += kSecond / 4;
+    monitor.NotePacket(false, now);
+    monitor.Tick(now);
+  }
+  ASSERT_GT(sent_to.size(), 15u);
+  for (std::uint8_t host = 65; host <= 79; ++host) {
+    EXPECT_EQ(sent_to[host - 65], Host(host));
+  }
+  for (std::size_t i = 15; i < sent_to.size(); ++i) EXPECT_EQ(sent_to[i], Host(70));
+  EXPECT_EQ(monitor.Snapshot().ping_ms, 37);
+
+  // .70 goes quiet: the ping goes, and the block is searched again.
+  answering = 0;
+  const std::size_t before = sent_to.size();
+  for (int tick = 0; tick < 40; ++tick) {
+    now += kSecond / 4;
+    monitor.NotePacket(false, now);
+    monitor.Tick(now);
+  }
+  EXPECT_NE(std::find(sent_to.begin() + static_cast<std::ptrdiff_t>(before), sent_to.end(),
+                      Host(65)),
+            sent_to.end());
+  EXPECT_EQ(monitor.Snapshot().ping_ms, 39) << "now .72, which still answers";
+}
+
+TEST(ServerMonitorTest, ShowsNoPingWithoutAMeasurement) {
+  Fakes fakes;
+  ServerMonitor monitor(fakes.Options());
+  std::int64_t now = 10 * kSecond;
+  monitor.NoteJoin("128.116.54.33", 50000);
+  for (int step = 0; step < 400; ++step) {
+    now += 10000;
+    monitor.NotePacket(true, now);
+    monitor.NotePacket(false, now + 40000);
+    if (step % 25 == 0) monitor.Tick(now);
+  }
+  EXPECT_TRUE(monitor.Snapshot().in_game);
+  EXPECT_FALSE(monitor.Snapshot().ping_ms.has_value()) << "no guess from packet timing";
+}
+
+TEST(ServerMonitorTest, GivesUpOnABlockWithNoStunServer) {
+  Fakes fakes;
+  ServerMonitor::Options options = fakes.Options();
+  int sends = 0;
+  options.ping_send = [&](std::uint32_t, std::uint16_t) -> std::optional<std::int64_t> {
+    ++sends;
+    return 0;
+  };
+  options.ping_drain = [] { return std::vector<PingReply>(); };
+  ServerMonitor monitor(options);
+  monitor.WantPing(ServerMonitor::Wanter::kOverlay, true);
+  std::int64_t now = 10 * kSecond;
+  monitor.NoteJoin("128.116.54.33", 50000);
+  for (int tick = 0; tick < 240; ++tick) {
+    now += kSecond / 4;
+    monitor.NotePacket(false, now);
+    monitor.Tick(now);
+  }
+  EXPECT_EQ(sends, 3 * 15);
+}
+
+TEST(ServerMonitorTest, StopsPingingOnceTheGameIsLeft) {
+  Fakes fakes;
+  ServerMonitor::Options options = fakes.Options();
+  int sends = 0;
+  options.ping_send = [&](std::uint32_t, std::uint16_t) -> std::optional<std::int64_t> {
+    ++sends;
+    return 0;
+  };
+  options.ping_drain = [] { return std::vector<PingReply>(); };
+  ServerMonitor monitor(options);
+  std::int64_t now = 10 * kSecond;
+  monitor.NoteJoin("128.116.1.2", 50000);
+  monitor.NotePacket(false, now);
+  for (int tick = 0; tick < 4; ++tick) monitor.Tick(now += kSecond / 4);
+  EXPECT_EQ(sends, 0) << "nobody shows the ping";
+  monitor.WantPing(ServerMonitor::Wanter::kPlugins, true);
+  for (int tick = 0; tick < 116; ++tick) monitor.Tick(now += kSecond / 4);
+  const int after_leaving = sends;
+  EXPECT_GT(after_leaving, 0);
+  for (int tick = 0; tick < 40; ++tick) monitor.Tick(now += kSecond / 4);
+  EXPECT_EQ(sends, after_leaving);
 }
 
 }  // namespace

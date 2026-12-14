@@ -26,6 +26,7 @@ Release notes on GitHub are taken from the matching section here.
   Vulkan instance and device were adopted as the game's, so Roblox's first frame was never presented.
 - Private server share links open their server, and a Roblox link Nightcap can't open shows why instead of
   doing nothing.
+- The server notice, ping and FPS on screen show again. Ping is blank when it can't be measured.
 
 ## [0.6.1] - 2026-12-08
 

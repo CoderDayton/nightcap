@@ -7,11 +7,9 @@
 
 #include <chrono>
 #include <cstdint>
-#include <deque>
 #include <filesystem>
 #include <fstream>
 #include <optional>
-#include <random>
 #include <string>
 
 namespace mocktail::runtime {
@@ -51,59 +49,6 @@ TEST(ServerInfoTest, NamesThePlaceByCityAndCountry) {
   EXPECT_EQ(place(R"({"city":7,"country":"US"})"), "US");
   EXPECT_EQ(place("not json"), "");
   EXPECT_EQ(place("[1,2]"), "");
-}
-
-TEST(ServerInfoTest, PingFollowsTheDelayToTheServersAcknowledgments) {
-  AckPingEstimator estimator;
-  std::mt19937 random(7);
-  std::uniform_int_distribution<int> jitter(0, 6);
-  std::int64_t now = 0;
-  std::deque<std::int64_t> acks;
-  for (int index = 0; index < 400; ++index) {
-    const std::int64_t next = now + (8 + jitter(random)) * kMs;
-    while (!acks.empty() && acks.front() < next) {
-      estimator.OnReceive(acks.front(), AckPingEstimator::kAckBytes);
-      estimator.OnReceive(acks.front() + 1 * kMs, 1134);
-      acks.pop_front();
-    }
-    now = next;
-    estimator.OnSend(now);
-    if (index % 3 == 0) {
-      acks.push_back(now + 38 * kMs);
-    }
-  }
-  const std::optional<int> ping = estimator.EstimateMs(now);
-  ASSERT_TRUE(ping.has_value());
-  EXPECT_NEAR(*ping, 38, 2);
-}
-
-TEST(ServerInfoTest, PingIsUnknownWithoutRecentAcknowledgments) {
-  AckPingEstimator estimator;
-  EXPECT_FALSE(estimator.EstimateMs(0).has_value());
-  for (int index = 0; index < 200; ++index) {
-    estimator.OnSend(index * 10 * kMs);
-    estimator.OnReceive(index * 10 * kMs + 20 * kMs, 1134);
-  }
-  EXPECT_FALSE(estimator.EstimateMs(2000 * kMs).has_value());
-
-  for (int index = 0; index < 200; ++index) {
-    estimator.OnSend(index * 10 * kMs);
-    estimator.OnReceive(index * 10 * kMs + 20 * kMs,
-                        AckPingEstimator::kAckBytes);
-  }
-  EXPECT_TRUE(estimator.EstimateMs(2000 * kMs).has_value());
-  EXPECT_FALSE(estimator.EstimateMs(9000 * kMs).has_value());
-}
-
-TEST(ServerInfoTest, ResetForgetsThePreviousServer) {
-  AckPingEstimator estimator;
-  for (int index = 0; index < 200; ++index) {
-    estimator.OnSend(index * 10 * kMs);
-    estimator.OnReceive(index * 10 * kMs + 20 * kMs,
-                        AckPingEstimator::kAckBytes);
-  }
-  estimator.Reset();
-  EXPECT_FALSE(estimator.EstimateMs(2000 * kMs).has_value());
 }
 
 TEST(ServerInfoTest, RatesPingForTheSignalBars) {

@@ -456,6 +456,7 @@ void ServerInfoOverlay::Stop() {
     return;
   }
   monitor_.WantLocation(ServerMonitor::Wanter::kOverlay, false);
+  monitor_.WantPing(ServerMonitor::Wanter::kOverlay, false);
   {
     std::lock_guard<std::mutex> lock(wait_mutex_);
     stopping_ = true;
@@ -514,6 +515,7 @@ void ServerInfoOverlay::Run() {
     const bool looks_up = config.location;
     const bool shows_hud = config.fps || config.ping;
     monitor_.WantLocation(ServerMonitor::Wanter::kOverlay, looks_up);
+    monitor_.WantPing(ServerMonitor::Wanter::kOverlay, config.ping);
     if (shows_hud) {
       hud_fps = config.fps;
       hud_ping = config.ping;

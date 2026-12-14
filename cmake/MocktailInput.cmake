@@ -25,6 +25,7 @@ add_library(mocktail_input_runtime STATIC
   ${MOCKTAIL_INPUT_ROOT}/src/runtime/roblox_text_surface_overlay.cc
   ${MOCKTAIL_INPUT_ROOT}/src/runtime/roblox_window_input_runtime.cc
   ${MOCKTAIL_INPUT_ROOT}/src/runtime/server_info_overlay.cc
+  ${MOCKTAIL_INPUT_ROOT}/src/runtime/stun_ping.cc
   ${MOCKTAIL_INPUT_ROOT}/src/runtime/server_monitor.cc
   ${MOCKTAIL_INPUT_ROOT}/src/runtime/server_history_recorder.cc
 )

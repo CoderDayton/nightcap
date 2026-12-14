@@ -69,6 +69,10 @@ address at ipinfo.io once per new server. Only the server's address is sent.
 With the popup off, nothing is looked up, even with the frame rate or ping
 shown.
 
+While the ping is shown, Nightcap times a small STUN request once a second to
+Roblox's STUN server next to your game server, where the datacentre has one.
+Elsewhere no ping is shown.
+
 ## Play on roblox.com only says to download Roblox
 
 Some privacy-focused Firefox-based browsers, such as Mullvad Browser and
