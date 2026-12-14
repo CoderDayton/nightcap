@@ -33,13 +33,12 @@ enum class SettingKind {
   kDevice,
   // A row that opens the editor for fflags.json.
   kEditor,
-  // A row that opens a folder: config_folder, asset_folder or sky_library.
+  // A row that opens a folder: config_folder, asset_folder or
+  // textures_folder.
   kFolder,
   kCache,
   // This Nightcap's version and the newest release, with Check or Update.
   kNightcapRelease,
-  // Installs a sky pack into the asset overlay, or removes it.
-  kSky,
   // Picks the font that replaces Roblox's, or goes back to Roblox's.
   kFont,
   kCursor,

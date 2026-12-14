@@ -121,14 +121,18 @@ TEST(VulkanEtc2EmulationTest, RoundsTheUpscaleDownToAPowerOfTwo) {
   EXPECT_EQ(SmallTextureUpscale("8"), 8u);
 }
 
-TEST(VulkanEtc2EmulationTest, ScalesTexturesUpTo64Px) {
-  EXPECT_EQ(SmallTextureScale(32, 32, 4), 4u);
-  EXPECT_EQ(SmallTextureScale(16, 64, 4), 4u);
-  EXPECT_EQ(SmallTextureScale(64, 64, 4), 4u);
-  EXPECT_EQ(SmallTextureScale(65, 64, 4), 1u);
-  EXPECT_EQ(SmallTextureScale(32, 32, 1), 1u);
-  EXPECT_EQ(SmallTextureScale(64, 65, 4), 1u);
-  EXPECT_EQ(SmallTextureScale(512, 512, 8), 1u);
+// Textures up to 64 px take the upscale; an override file sized for a
+// texture sets its own.
+TEST(VulkanEtc2EmulationTest, ScalesTexturesUpTo64PxOrToTheirOverride) {
+  EXPECT_EQ(SmallTextureScale(32, 32, 4, 1), 4u);
+  EXPECT_EQ(SmallTextureScale(16, 64, 4, 1), 4u);
+  EXPECT_EQ(SmallTextureScale(64, 64, 4, 1), 4u);
+  EXPECT_EQ(SmallTextureScale(65, 64, 4, 1), 1u);
+  EXPECT_EQ(SmallTextureScale(64, 64, 4, 8), 8u);
+  EXPECT_EQ(SmallTextureScale(32, 32, 1, 1), 1u);
+  EXPECT_EQ(SmallTextureScale(32, 32, 1, 4), 4u);
+  EXPECT_EQ(SmallTextureScale(64, 65, 4, 4), 1u);
+  EXPECT_EQ(SmallTextureScale(512, 512, 4, 8), 1u);
 }
 
 TEST(VulkanEtc2EmulationTest, CountsHostBlocksOfAScaledChain) {
@@ -1004,8 +1008,9 @@ TEST(VulkanEtc2EmulationTest, UpscalesLevelZeroIntoTheTopLevel) {
   emulation->ReleaseCommandBuffer(command_buffer);
 }
 
-// Texture dumping went with texture overrides: the old variable writes nothing.
-TEST(VulkanEtc2EmulationTest, IgnoresTheOldTextureDumpDir) {
+// Level 0 uploads of one submit look up their overrides across the decode
+// workers, and each distinct texture is dumped once.
+TEST(VulkanEtc2EmulationTest, DumpsEveryLevelZeroOfASubmit) {
   const VkDevice device = FakeHandle<VkDevice>(0x1d);
   const VkBuffer source = FakeHandle<VkBuffer>(0x20d);
   const VkCommandBuffer command_buffer = FakeHandle<VkCommandBuffer>(0x70d);
@@ -1042,7 +1047,7 @@ TEST(VulkanEtc2EmulationTest, IgnoresTheOldTextureDumpDir) {
   for (const auto& entry : std::filesystem::directory_iterator(dir)) {
     dumped += entry.path().extension() == ".png";
   }
-  EXPECT_EQ(dumped, 0u);
+  EXPECT_EQ(dumped, kImages);
   std::filesystem::remove_all(dir);
 }
 

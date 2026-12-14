@@ -26,6 +26,7 @@ the pointer travels back from past the screen edge.
 - Optional raw mouse input: `input.raw_mouse` in `config.yaml` sends look
 deltas in host units, so fractional display scaling no longer changes
 first-person sensitivity.
+- PNG texture overrides in `~/.config/mocktail/textures`.
 - ETC2 textures decoded on desktop GPUs without stutter.
 - No more error 319 kicks after joining a server.
 - Roblox sees the real host RAM and screen size.

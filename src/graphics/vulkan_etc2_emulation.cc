@@ -215,8 +215,13 @@ std::uint32_t SmallTextureUpscale(const char* value) {
 }
 
 std::uint32_t SmallTextureScale(std::uint32_t width, std::uint32_t height,
-                                std::uint32_t upscale) {
-  return std::max(width, height) <= kSmallTextureMaxExtent ? upscale : 1;
+                                std::uint32_t upscale,
+                                std::uint32_t override_upscale) {
+  const std::uint32_t extent = std::max(width, height);
+  const std::uint32_t small = extent <= kSmallTextureMaxExtent ? upscale : 1;
+  const std::uint32_t overridden =
+      extent <= kOverrideUpscaleMaxExtent ? override_upscale : 1;
+  return std::max(small, overridden);
 }
 
 VkDeviceSize Etc2HostBlockCount(const VkExtent3D& extent,
@@ -530,6 +535,7 @@ struct ImageRecord {
   // Application-side level-0 extent; mip extents derive from it.
   std::uint32_t width = 0;
   std::uint32_t height = 0;
+  std::shared_ptr<const RgbaImage> override_image;
   EmulatedTextureBytes bytes;
   // The host image is BC7/BC4/BC5 and uploads are transcoded on the GPU.
   bool transcoded = false;
@@ -539,6 +545,9 @@ struct ImageRecord {
   // Encode budget taken at creation and not yet spent by an upload.
   double prepaid_ns = 0;
   bool fast_encode = false;
+  // An override file names this image's size, so its uploads decode on the
+  // CPU where they can be hashed and replaced.
+  bool may_override = false;
   // The scale before the upscale budget; above `scale` when it stepped down.
   std::uint32_t asked_scale = 1;
   // Compressed blocks of each full-mip upload to a scaled or decoded image,
@@ -878,7 +887,7 @@ bool DecodesOnCpu(const HostDevice& dev, const ImageRecord& record) {
       !record.transcoded && IsColorFormat(record.format.etc_format) &&
       record.beside_bc && dev.gpu != nullptr && dev.gpu->TranscodeExpected();
   return dev.gpu == nullptr || dev.copy_buffer == nullptr ||
-         record.scale != 1 || decoded_beside_bc;
+         record.scale != 1 || record.may_override || decoded_beside_bc;
 }
 
 // Mips whose ETC2 blocks stay on the CPU, so a copy out of them can be
@@ -1503,7 +1512,7 @@ struct VulkanEtc2Emulation::State {
   std::unordered_map<VkImage, ImageRecord> images;
   // Destroyed images a queued batch may still look up, by that batch's
   // ticket. A new image that reuses the handle waits for it first, so it
-  // never takes the old image's kept blocks.
+  // never takes the old image's kept blocks or override.
   std::unordered_map<VkImage, std::uint64_t> retired_images;
   // Sum over `images`; guarded by `mutex`.
   EmulatedTextureBytes texture_bytes;
@@ -1901,10 +1910,11 @@ struct VulkanEtc2Emulation::State {
   std::mutex scratch_mutex;
   RawBuffer scratch_source;
   std::vector<std::uint8_t> scratch_decoded;
+  TextureOverrides overrides = TextureOverrides::FromEnvironment();
   const std::uint32_t upscale =
       SmallTextureUpscale(std::getenv("MOCKTAIL_SMALL_TEXTURE_UPSCALE"));
   // Whether any image can have top levels.
-  const bool upscales = upscale > 1;
+  const bool upscales = upscale > 1 || overrides.upscales();
   const bool encode_budget =
       OnUnlessZero(std::getenv("MOCKTAIL_ETC2_ENCODE_BUDGET"));
   std::uint64_t memory_log_ns = 0;
@@ -2181,8 +2191,45 @@ struct VulkanEtc2Emulation::State {
     }
   }
 
+  // Level-0 colour uploads are hashed, dumped and matched against override
+  // files; the match is kept on the image so its mip levels follow.
+  std::shared_ptr<const RgbaImage> FindOverride(const PendingUpload& upload,
+                                                const std::uint8_t* compressed,
+                                                const std::uint8_t* decoded) {
+    if (!overrides.enabled() || upload.layers != 1 ||
+        !IsColorFormat(upload.format)) {
+      return nullptr;
+    }
+    std::shared_ptr<const RgbaImage> replacement;
+    if (upload.mip_level == 0) {
+      replacement = LookupOverride(upload, compressed, decoded);
+      std::lock_guard<std::mutex> lock(mutex);
+      const auto record = images.find(upload.image);
+      if (record != images.end()) {
+        record->second.override_image = replacement;
+      }
+    } else {
+      std::lock_guard<std::mutex> lock(mutex);
+      const auto record = images.find(upload.image);
+      if (record != images.end()) {
+        replacement = record->second.override_image;
+      }
+    }
+    return replacement;
+  }
+
+  std::shared_ptr<const RgbaImage> LookupOverride(
+      const PendingUpload& upload, const std::uint8_t* compressed,
+      const std::uint8_t* decoded) {
+    const std::uint64_t hash = HashBytes(compressed, upload.compressed);
+    overrides.Dump(hash, upload.width, upload.height, decoded);
+    return overrides.Lookup(hash);
+  }
+
+  // `picked` is level 0's override when DecodeAndEmit chose it already.
   void EmitUpload(const PendingUpload& upload, const std::uint8_t* compressed,
-                  const std::uint8_t* decoded) {
+                  const std::uint8_t* decoded,
+                  const std::shared_ptr<const RgbaImage>* picked = nullptr) {
     if (upload.keep_only) {
       StoreScaledUpload(upload, compressed);
       return;
@@ -2191,7 +2238,12 @@ struct VulkanEtc2Emulation::State {
       EmitScaleSource(upload, compressed);
       return;
     }
-    if (upload.widened) {
+    const std::shared_ptr<const RgbaImage> replacement =
+        picked != nullptr ? *picked : FindOverride(upload, compressed, decoded);
+    if (replacement != nullptr) {
+      ResampleRgba(*replacement, upload.target_width, upload.target_height,
+                   upload.target);
+    } else if (upload.widened) {
       StoreScaledUpload(upload, compressed);
       const std::vector<std::uint8_t> blocks = WidenedBlocks(upload, compressed);
       std::vector<std::uint8_t> mip(std::size_t{upload.source_width} *
@@ -2335,6 +2387,8 @@ struct VulkanEtc2Emulation::State {
     const PendingUpload* upload = nullptr;
     const std::uint8_t* compressed = nullptr;
     const std::uint8_t* decoded = nullptr;
+    bool picked = false;
+    std::shared_ptr<const RgbaImage> replacement;
   };
 
   struct EmitQueue {
@@ -2349,14 +2403,16 @@ struct VulkanEtc2Emulation::State {
           return;
         }
         const EmitJob& job = jobs[index];
-        state->EmitUpload(*job.upload, job.compressed, job.decoded);
+        state->EmitUpload(*job.upload, job.compressed, job.decoded,
+                          job.picked ? &job.replacement : nullptr);
       }
     }
   };
 
   // Resampling a batch costs sixteen times the decoded texels at the default
   // upscale, so uploads are emitted across the decode worker pool. They write
-  // disjoint staging ranges, and level 0 is emitted before the rest.
+  // disjoint staging ranges, and level 0 is emitted before the rest because it
+  // picks the override the other mips are resampled from.
   void EmitBatch(std::vector<EmitJob> jobs, unsigned worker_count) {
     if (jobs.empty()) {
       return;
@@ -2370,6 +2426,55 @@ struct VulkanEtc2Emulation::State {
     }
     EmitPass(std::move(level_zero), worker_count);
     EmitPass(std::move(rest), worker_count);
+  }
+
+  // Hashing level 0 is the cost, so lookups run across the decode workers.
+  // The images then take their matches in order, so the last level 0 of an
+  // image wins, as when they were picked one at a time.
+  void PickOverrides(std::vector<EmitJob>* jobs) {
+    struct Picks {
+      State* state = nullptr;
+      std::vector<EmitJob*> jobs;
+      std::atomic<std::size_t> next{0};
+    } picks;
+    picks.state = this;
+    for (EmitJob& job : *jobs) {
+      const PendingUpload& upload = *job.upload;
+      if (upload.mip_level == 0 && !upload.keep_only &&
+          upload.scale_row_blocks == 0) {
+        job.picked = true;
+        if (upload.layers == 1 && IsColorFormat(upload.format)) {
+          picks.jobs.push_back(&job);
+        }
+      }
+    }
+    if (picks.jobs.empty()) {
+      return;
+    }
+    const auto threads = static_cast<unsigned>(std::min<std::size_t>(
+        std::max(DecodeWorkerCount(), 1U), picks.jobs.size()));
+    RunOnDecodeWorkers(
+        [](void* context) {
+          auto* picks = static_cast<Picks*>(context);
+          for (;;) {
+            const std::size_t index =
+                picks->next.fetch_add(1, std::memory_order_relaxed);
+            if (index >= picks->jobs.size()) {
+              return;
+            }
+            EmitJob& job = *picks->jobs[index];
+            job.replacement = picks->state->LookupOverride(
+                *job.upload, job.compressed, job.decoded);
+          }
+        },
+        &picks, threads);
+    std::lock_guard<std::mutex> lock(mutex);
+    for (const EmitJob* job : picks.jobs) {
+      const auto record = images.find(job->upload->image);
+      if (record != images.end()) {
+        record->second.override_image = job->replacement;
+      }
+    }
   }
 
   void EmitPass(std::vector<EmitJob> jobs, unsigned worker_count) {
@@ -2690,13 +2795,14 @@ struct VulkanEtc2Emulation::State {
   }
 
   // A part upload into an upscaled mip whose blocks will be kept is widened
-  // to the whole mip, so the filter sees the texels around it.
+  // to the whole mip, so the filter sees the texels around it. Overrides are
+  // matched on the region, so those records are not widened.
   template <typename Region>
   void WidenPartialUploads(VkCommandBuffer command_buffer,
                            const ImageRecord& record, VkImage destination,
                            std::vector<PendingUpload>* uploads,
                            std::vector<Region>* rewritten) {
-    if (record.scale <= 1) {
+    if (record.scale <= 1 || record.may_override) {
       return;
     }
     for (std::size_t index = 0; index < uploads->size(); ++index) {
@@ -2757,7 +2863,7 @@ struct VulkanEtc2Emulation::State {
     std::vector<Region> rewritten;
     VkDeviceSize total = 0;
     if (dev.gpu == nullptr || !dev.gpu->CanScale() ||
-        dev.copy_buffer == nullptr ||
+        dev.copy_buffer == nullptr || record.may_override ||
         !PlanRegions(record, dev.device, source, destination, count, regions,
                      &rewritten, &uploads, &total)) {
       return false;
@@ -3418,9 +3524,10 @@ struct VulkanEtc2Emulation::State {
       std::uint8_t* decoded = decoded_base + decoded_offset;
       const VkDeviceSize compressed_layer = upload.compressed / upload.layers;
       const VkDeviceSize decoded_layer = upload.decoded / upload.layers;
-      // A widened upload decodes its whole mip when emitted.
+      // A widened upload decodes its whole mip when emitted; only an
+      // override dump still reads the region.
       const bool decodes = upload.scale_row_blocks == 0 && !upload.keep_only &&
-                           !upload.widened;
+                           !(upload.widened && !overrides.enabled());
       for (std::uint32_t layer = 0; decodes && layer < upload.layers;
            ++layer) {
         EtcDecodeJob job;
@@ -3469,6 +3576,12 @@ struct VulkanEtc2Emulation::State {
                      [&](const EmitJob& a, const EmitJob& b) {
                        return by_order(*a.upload, *b.upload);
                      });
+    // Level 0 picks the override its image's other mips are resampled from,
+    // so every level 0 of the submit picks first, as when one batch emitted
+    // them all ahead of the rest; runs could otherwise reorder them.
+    if (overrides.enabled()) {
+      PickOverrides(&emit_jobs);
+    }
     std::vector<const BlockCopy*> copies;
     copies.reserve(block_copies.size());
     for (const BlockCopy& copy : block_copies) {
@@ -3636,7 +3749,7 @@ struct VulkanEtc2Emulation::State {
       const auto record = images.find(copy.image);
       if (record != images.end()) {
         found = true;
-        // Only what the log names; the blocks stay behind.
+        // Only what the log names; the blocks and override stay behind.
         source.width = record->second.width;
         source.height = record->second.height;
         source.scale = record->second.scale;
@@ -4159,13 +4272,24 @@ VkResult VulkanEtc2Emulation::CreateImage(VkDevice device,
   host_info.flags &= ~static_cast<VkImageCreateFlags>(
       VK_IMAGE_CREATE_BLOCK_TEXEL_VIEW_COMPATIBLE_BIT);
   std::uint32_t scale = 1;
+  std::uint32_t override_scale = 1;
   if (IsColorFormat(format.etc_format) &&
       create_info->imageType == VK_IMAGE_TYPE_2D &&
       create_info->tiling == VK_IMAGE_TILING_OPTIMAL &&
       create_info->arrayLayers == 1 && create_info->extent.depth == 1) {
+    const std::uint32_t override_upscale = state_->overrides.UpscaleFor(
+        create_info->extent.width, create_info->extent.height);
     scale = SmallTextureScale(create_info->extent.width,
-                              create_info->extent.height, state_->upscale);
+                              create_info->extent.height, state_->upscale,
+                              override_upscale);
+    override_scale =
+        SmallTextureScale(create_info->extent.width,
+                          create_info->extent.height, 1, override_upscale);
   }
+  const bool may_override =
+      IsColorFormat(format.etc_format) && create_info->arrayLayers == 1 &&
+      state_->overrides.MayReplace(create_info->extent.width,
+                                   create_info->extent.height);
   constexpr VkImageUsageFlags kBcUsage = VK_IMAGE_USAGE_TRANSFER_SRC_BIT |
                                          VK_IMAGE_USAGE_TRANSFER_DST_BIT |
                                          VK_IMAGE_USAGE_SAMPLED_BIT;
@@ -4181,26 +4305,26 @@ VkResult VulkanEtc2Emulation::CreateImage(VkDevice device,
   const bool compresses = CompressesTextures(*dev);
   const bool can_transcode = dev->gpu != nullptr && dev->gpu->CanTranscode();
   const auto bc_eligible = [&](std::uint32_t at_scale) {
-    return bc_format_known && compresses && can_transcode &&
+    return bc_format_known && compresses && can_transcode && !may_override &&
            (at_scale == 1 || dev->gpu->CanScale()) &&
            create_info->imageType == VK_IMAGE_TYPE_2D &&
            create_info->tiling == VK_IMAGE_TILING_OPTIMAL &&
            (create_info->usage & ~kBcUsage) == 0 &&
            (create_info->flags & VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT) == 0;
   };
-  // Over budget the scale halves, down to the texture's own; the reservation
-  // is settled against the real size once created.
+  // Over budget the scale halves, down to an override's or the texture's
+  // own; the reservation is settled against the real size once created.
   const std::uint32_t asked_scale = scale;
   VkDeviceSize reserved = 0;
   const auto reserve = [&](bool bc) {
     scale = asked_scale;
     reserved = 0;
-    if (scale <= 1) {
+    if (scale <= override_scale) {
       return;
     }
     state_->RefreshVideoFree();
     std::vector<State::UpscaleRung> rungs;
-    for (std::uint32_t rung = scale; rung > 1; rung /= 2) {
+    for (std::uint32_t rung = scale; rung > override_scale; rung /= 2) {
       rungs.push_back({rung, HostTextureBytes(format.etc_format, *create_info,
                                               rung, bc && bc_eligible(rung))});
     }
@@ -4214,7 +4338,7 @@ VkResult VulkanEtc2Emulation::CreateImage(VkDevice device,
       scale = rungs[pick].scale;
       reserved = rungs[pick].cost;
     } else {
-      scale = 1;
+      scale = override_scale;
     }
     if (!log.empty()) {
       std::fputs(log.c_str(), stderr);
@@ -4299,6 +4423,7 @@ VkResult VulkanEtc2Emulation::CreateImage(VkDevice device,
       record.beside_bc = compresses;
       record.prepaid_ns = prepaid;
       record.fast_encode = fast;
+      record.may_override = may_override;
       record.asked_scale = asked_scale;
       state_->texture_bytes.compressed += bytes.compressed;
       state_->texture_bytes.decoded += bytes.decoded;

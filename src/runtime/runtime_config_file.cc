@@ -183,8 +183,8 @@ bool ValidateAndMap(const ValueMap& yaml, ValueMap* environment,
       "graphics.texture_compression",
       "graphics.smooth_texture_loading",
       "assets.overlay",
-      // Retired: still accepted so old configs load, and ignored.
       "assets.texture_overrides",
+      // Retired: still accepted so old configs load, and ignored.
       "graphics.small_texture_upscale",
       "graphics.present_mode",
       "performance.multithreaded_rendering",
@@ -423,7 +423,8 @@ bool ValidateAndMap(const ValueMap& yaml, ValueMap* environment,
   for (const auto& [key, variable] :
        {std::pair{"graphics.smooth_texture_loading",
                   "MOCKTAIL_ETC2_ENCODE_BUDGET"},
-        std::pair{"assets.overlay", "MOCKTAIL_ASSET_OVERLAY"}}) {
+        std::pair{"assets.overlay", "MOCKTAIL_ASSET_OVERLAY"},
+        std::pair{"assets.texture_overrides", "MOCKTAIL_TEXTURE_OVERRIDES"}}) {
     if (const auto setting = value(key); setting.has_value()) {
       bool parsed = false;
       if (!ParseBoolean(*setting, &parsed)) {
@@ -1214,6 +1215,8 @@ bool ExportRuntimeConfigEnvironment(const RuntimeConfig& config,
                           error) &&
       SetEnvironmentValue("MOCKTAIL_ASSET_OVERLAY",
                           config.asset_overlay() ? "1" : "0", error) &&
+      SetEnvironmentValue("MOCKTAIL_TEXTURE_OVERRIDES",
+                          config.texture_overrides() ? "1" : "0", error) &&
       SetEnvironmentValue("MOCKTAIL_PRESENT_MODE", config.present_mode(), error) &&
       SetEnvironmentValue(
           "MOCKTAIL_MULTITHREADED_RENDERING",

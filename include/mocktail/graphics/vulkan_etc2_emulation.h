@@ -71,9 +71,10 @@ bool GpuBcTranscodeSupported(const VkPhysicalDeviceProperties& properties);
 inline constexpr std::uint32_t kSmallTextureMaxExtent = 64;
 std::uint32_t SmallTextureUpscale(const char* value);
 
-// `upscale` for textures up to kSmallTextureMaxExtent, otherwise 1.
+// The larger of `upscale` and `override_upscale`, each within its max extent.
 std::uint32_t SmallTextureScale(std::uint32_t width, std::uint32_t height,
-                                std::uint32_t upscale);
+                                std::uint32_t upscale,
+                                std::uint32_t override_upscale);
 
 // Every mip level and layer, plus the levels a `scale` above 1 adds.
 VkDeviceSize Etc2HostBlockCount(const VkExtent3D& extent,
@@ -149,8 +150,8 @@ class VulkanEtc2Emulation final {
   // timelineSemaphore feature enabled. Without it every decode runs on the
   // calling thread.
   // `bc_textures`: the device has textureCompressionBC enabled, so once the
-  // transcode self-test passes, images become BC7/BC4/BC5. Upscaled images
-  // and usages or flags BC lacks stay decoded.
+  // transcode self-test passes, images become BC7/BC4/BC5. Upscaled images,
+  // texture overrides, and usages or flags BC lacks stay decoded.
   // `bc_fallback`: textureCompressionBC is enabled but `bc_textures` is off,
   // so new images are BC only while video memory is low.
   void RegisterDevice(VkDevice device, VkPhysicalDevice physical_device,

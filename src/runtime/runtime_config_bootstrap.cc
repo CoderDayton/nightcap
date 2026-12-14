@@ -98,8 +98,10 @@ graphics:
   # smooth_texture_loading: true
 
 assets:
-  # Boolean (default: true): use asset_overlay's cursors, fonts and sky.
+  # Boolean (default: true): use asset_overlay's cursors, fonts and sounds.
   overlay: true
+  # Boolean (default: true): use the PNGs in the textures folder.
+  texture_overrides: true
 
 performance:
   # Boolean (default: false): size Roblox scheduler/render queues from every

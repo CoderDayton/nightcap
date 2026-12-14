@@ -498,7 +498,6 @@ add_library(mocktail_settings_model STATIC
   src/ui/plugins_page_model.cc
   "${CMAKE_BINARY_DIR}/generated/plugin_starter.cc"
   src/ui/settings_model.cc
-  src/ui/sky_pack.cc
   src/ui/slot_files.cc
   src/ui/sound_slots.cc
 )

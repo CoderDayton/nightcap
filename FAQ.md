@@ -15,8 +15,8 @@ included.
 By default Nightcap changes nothing inside Roblox's code. A few optional
 features change how the client looks, and they do it in memory while it runs:
 
-- A font or sky picked in Settings → Appearance.
-- Custom assets (cursors, fonts and sky from the asset folder).
+- A font picked in Settings → Appearance.
+- Custom assets (cursors and fonts from the asset folder).
 - System cursor and Desktop-drawn game cursor in Settings → Input.
 
 Each one first checks that the code matches the exact Roblox build it was made

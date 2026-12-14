@@ -5,12 +5,34 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
 #include <set>
+#include <string>
 #include <vector>
 
 namespace mocktail::graphics {
 namespace {
+
+class TempDir {
+ public:
+  TempDir() {
+    char pattern[] = "/tmp/mocktail-texture-override-XXXXXX";
+    const char* made = mkdtemp(pattern);
+    path_ = made != nullptr ? made : "";
+  }
+  ~TempDir() {
+    std::error_code error;
+    std::filesystem::remove_all(path_, error);
+  }
+  const std::string& path() const { return path_; }
+
+ private:
+  std::string path_;
+};
 
 RgbaImage Gradient(std::uint32_t width, std::uint32_t height) {
   RgbaImage image;
@@ -27,6 +49,32 @@ RgbaImage Gradient(std::uint32_t width, std::uint32_t height) {
     }
   }
   return image;
+}
+
+TEST(TextureOverrideTest, HashIsStableAndDependsOnBytes) {
+  const std::uint8_t a[] = {1, 2, 3, 4};
+  const std::uint8_t b[] = {1, 2, 3, 5};
+  EXPECT_EQ(HashBytes(a, sizeof(a)), HashBytes(a, sizeof(a)));
+  EXPECT_NE(HashBytes(a, sizeof(a)), HashBytes(b, sizeof(b)));
+  EXPECT_EQ(HashName(0x0123456789abcdefULL), "0123456789abcdef");
+}
+
+TEST(TextureOverrideTest, PngRoundTripKeepsEveryPixel) {
+  TempDir dir;
+  ASSERT_FALSE(dir.path().empty());
+  const RgbaImage image = Gradient(9, 5);
+  const std::string path = dir.path() + "/image.png";
+  ASSERT_TRUE(WritePngRgba(path, image));
+  RgbaImage read;
+  ASSERT_TRUE(ReadPngRgba(path, &read));
+  EXPECT_EQ(read.width, image.width);
+  EXPECT_EQ(read.height, image.height);
+  EXPECT_EQ(read.pixels, image.pixels);
+}
+
+TEST(TextureOverrideTest, ReadPngFailsForMissingFile) {
+  RgbaImage read;
+  EXPECT_FALSE(ReadPngRgba("/nonexistent/mocktail.png", &read));
 }
 
 TEST(TextureOverrideTest, ResampleAveragesSourceBoxes) {
@@ -231,6 +279,140 @@ TEST(TextureOverrideTest, UpscaleIgnoresTheColourOfTransparentTexels) {
       EXPECT_LE(out[i + 1], 2) << i / 4;
     }
   }
+}
+
+TEST(TextureOverrideTest, LookupFindsPngNamedByHashAndCachesMisses) {
+  TempDir dir;
+  ASSERT_FALSE(dir.path().empty());
+  const RgbaImage image = Gradient(4, 4);
+  const std::uint64_t hash = 0xfeedfacecafebeefULL;
+  ASSERT_TRUE(
+      WritePngRgba(dir.path() + "/" + HashName(hash) + "_4x4.png", image));
+
+  TextureOverrides overrides(dir.path(), "");
+  EXPECT_TRUE(overrides.enabled());
+  const auto found = overrides.Lookup(hash);
+  ASSERT_NE(found, nullptr);
+  EXPECT_EQ(found->pixels, image.pixels);
+  EXPECT_EQ(overrides.Lookup(hash), found);
+  EXPECT_EQ(overrides.Lookup(hash + 1), nullptr);
+
+  TextureOverrides disabled("", "");
+  EXPECT_FALSE(disabled.enabled());
+  EXPECT_EQ(disabled.Lookup(hash), nullptr);
+}
+
+// The runtime always points the override dir at ~/.config/mocktail/textures,
+// so a folder without a usable override must not count as overrides in use.
+// A bare <hash>.png says nothing about which textures it fits, so it is
+// skipped.
+TEST(TextureOverrideTest, DisabledWithoutASizedOverridePng) {
+  TempDir dir;
+  ASSERT_FALSE(dir.path().empty());
+  EXPECT_FALSE(TextureOverrides(dir.path() + "/missing", "").enabled());
+  EXPECT_FALSE(TextureOverrides(dir.path(), "").enabled());
+  std::ofstream(dir.path() + "/readme.txt") << "x";
+  EXPECT_FALSE(TextureOverrides(dir.path(), "").enabled());
+  ASSERT_TRUE(WritePngRgba(dir.path() + "/" + HashName(1) + ".png",
+                           Gradient(2, 2)));
+  TextureOverrides bare(dir.path(), "");
+  EXPECT_FALSE(bare.enabled());
+  EXPECT_EQ(bare.Lookup(1), nullptr);
+  ASSERT_TRUE(WritePngRgba(dir.path() + "/" + HashName(1) + "_2x2.png",
+                           Gradient(2, 2)));
+  EXPECT_TRUE(TextureOverrides(dir.path(), "").enabled());
+}
+
+TEST(TextureOverrideTest, TheSettingsSwitchTurnsOverridesOff) {
+  TempDir dir;
+  ASSERT_FALSE(dir.path().empty());
+  ASSERT_TRUE(WritePngRgba(dir.path() + "/" + HashName(1) + "_2x2.png",
+                           Gradient(2, 2)));
+  ASSERT_EQ(setenv("MOCKTAIL_TEXTURE_OVERRIDE_DIR", dir.path().c_str(), 1), 0);
+  EXPECT_TRUE(TextureOverrides::FromEnvironment().enabled());
+  ASSERT_EQ(setenv("MOCKTAIL_TEXTURE_OVERRIDES", "0", 1), 0);
+  EXPECT_FALSE(TextureOverrides::FromEnvironment().enabled());
+  unsetenv("MOCKTAIL_TEXTURE_OVERRIDES");
+  unsetenv("MOCKTAIL_TEXTURE_OVERRIDE_DIR");
+}
+
+TEST(TextureOverrideTest, SizedNameLimitsWhichTexturesMayBeReplaced) {
+  TempDir dir;
+  ASSERT_FALSE(dir.path().empty());
+  const RgbaImage image = Gradient(4, 4);
+  const std::uint64_t hash = 0x75dcd1166a6cbaa9ULL;
+  ASSERT_TRUE(
+      WritePngRgba(dir.path() + "/" + HashName(hash) + "_32x32.png", image));
+  TextureOverrides sized(dir.path(), "");
+  EXPECT_TRUE(sized.enabled());
+  EXPECT_TRUE(sized.MayReplace(32, 32));
+  EXPECT_FALSE(sized.MayReplace(64, 64));
+  const auto found = sized.Lookup(hash);
+  ASSERT_NE(found, nullptr);
+  EXPECT_EQ(found->pixels, image.pixels);
+
+  TempDir dump;
+  EXPECT_TRUE(TextureOverrides("", dump.path()).MayReplace(64, 64));
+  EXPECT_FALSE(TextureOverrides("", "").MayReplace(32, 32));
+}
+
+// A 128 px override for a 32 px texture asks for it drawn 4x.
+TEST(TextureOverrideTest, UpscaleFollowsTheOverridePngSize) {
+  TempDir dir;
+  ASSERT_FALSE(dir.path().empty());
+  ASSERT_TRUE(WritePngRgba(dir.path() + "/" + HashName(1) + "_32x32.png",
+                           Gradient(128, 128)));
+  ASSERT_TRUE(WritePngRgba(dir.path() + "/" + HashName(2) + "_48x48.png",
+                           Gradient(96, 96)));
+  ASSERT_TRUE(WritePngRgba(dir.path() + "/" + HashName(3) + "_40x40.png",
+                           Gradient(150, 150)));
+  ASSERT_TRUE(WritePngRgba(dir.path() + "/" + HashName(4) + "_16x16.png",
+                           Gradient(8, 8)));
+  ASSERT_TRUE(WritePngRgba(dir.path() + "/" + HashName(5) + "_4x4.png",
+                           Gradient(64, 64)));
+  ASSERT_TRUE(WritePngRgba(dir.path() + "/" + HashName(6) + "_8x8.png",
+                           Gradient(16, 64)));
+  ASSERT_TRUE(WritePngRgba(dir.path() + "/" + HashName(7) + "_65x65.png",
+                           Gradient(260, 260)));
+  TextureOverrides overrides(dir.path(), "");
+  EXPECT_EQ(overrides.UpscaleFor(32, 32), 4u);
+  EXPECT_EQ(overrides.UpscaleFor(48, 48), 2u);
+  // Rounded down to a power of two.
+  EXPECT_EQ(overrides.UpscaleFor(40, 40), 2u);
+  // Never shrinks, and stops at 8x.
+  EXPECT_EQ(overrides.UpscaleFor(16, 16), 1u);
+  EXPECT_EQ(overrides.UpscaleFor(4, 4), 8u);
+  // The smaller axis decides.
+  EXPECT_EQ(overrides.UpscaleFor(8, 8), 2u);
+  EXPECT_EQ(overrides.UpscaleFor(64, 64), 1u);
+  // Past kOverrideUpscaleMaxExtent.
+  EXPECT_EQ(overrides.UpscaleFor(65, 65), 1u);
+
+  TempDir dump;
+  EXPECT_EQ(TextureOverrides("", dump.path()).UpscaleFor(32, 32), 1u);
+}
+
+TEST(TextureOverrideTest, DumpWritesOnePngPerHash) {
+  TempDir dir;
+  ASSERT_FALSE(dir.path().empty());
+  const RgbaImage image = Gradient(3, 2);
+  TextureOverrides overrides("", dir.path());
+  EXPECT_TRUE(overrides.enabled());
+  const std::uint64_t hash = 0x1234ULL;
+  overrides.Dump(hash, image.width, image.height, image.pixels.data());
+  overrides.Dump(hash, image.width, image.height, image.pixels.data());
+  const std::string expected =
+      dir.path() + "/" + HashName(hash) + "_3x2.png";
+  ASSERT_TRUE(std::filesystem::exists(expected));
+  RgbaImage read;
+  ASSERT_TRUE(ReadPngRgba(expected, &read));
+  EXPECT_EQ(read.pixels, image.pixels);
+  std::size_t files = 0;
+  for (const auto& entry : std::filesystem::directory_iterator(dir.path())) {
+    static_cast<void>(entry);
+    ++files;
+  }
+  EXPECT_EQ(files, 1u);
 }
 
 }  // namespace

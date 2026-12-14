@@ -167,7 +167,7 @@ TEST_F(SettingsModelTest, EveryConfigKeyHasARow) {
            "graphics.vsync", "graphics.present_mode",
            "graphics.texture_compression",
            "graphics.smooth_texture_loading",
-           "assets.overlay",
+           "assets.overlay", "assets.texture_overrides",
            "performance.multithreaded_rendering",
            "performance.physics_worker_mode", "performance.memory_limit_mb",
            "performance.gamemode", "performance.mangohud",
@@ -246,23 +246,32 @@ TEST_F(SettingsModelTest, TheCustomizeSectionHoldsAppearanceAndFiles) {
   for (const SoundSlot slot : kSoundSlots) {
     EXPECT_EQ(Find(SoundSlotKey(slot)).kind, SettingKind::kSound);
   }
-  EXPECT_EQ(Find("sky").kind, SettingKind::kSky);
   EXPECT_EQ(Find("font").kind, SettingKind::kFont);
   EXPECT_EQ(Find("cursor").kind, SettingKind::kCursor);
-  EXPECT_EQ(Find("assets.overlay").kind, SettingKind::kToggle);
-  EXPECT_EQ(Find("assets.overlay").default_value, "true");
+  for (const std::string_view key :
+       {"assets.overlay", "assets.texture_overrides"}) {
+    EXPECT_EQ(Find(key).kind, SettingKind::kToggle) << key;
+    EXPECT_EQ(Find(key).default_value, "true") << key;
+  }
   EXPECT_EQ(Find("asset_folder").kind, SettingKind::kFolder);
-  EXPECT_EQ(Find("sky_library").kind, SettingKind::kFolder);
+  EXPECT_EQ(Find("textures_folder").kind, SettingKind::kFolder);
+  for (const SettingsPage& page : SettingsPages()) {
+    for (const SettingsGroup& group : page.groups) {
+      for (const Setting& setting : group.settings) {
+        EXPECT_EQ(std::string_view(setting.key).find("sky"),
+                  std::string_view::npos)
+            << setting.key;
+      }
+    }
+  }
 }
 
-TEST_F(SettingsModelTest, TheSkyIsGreyedOutWhileCustomAssetsAreOff) {
+TEST_F(SettingsModelTest, CustomAssetRowsAreGreyedOutWhileCustomAssetsAreOff) {
   SettingsDocument document(file_);
   std::string error;
   ASSERT_TRUE(document.Load(&error)) << error;
-  EXPECT_TRUE(document.IsActive("sky"));
   EXPECT_TRUE(document.IsActive("font"));
   ASSERT_TRUE(document.Set("assets.overlay", "false", &error)) << error;
-  EXPECT_FALSE(document.IsActive("sky"));
   EXPECT_FALSE(document.IsActive("font"));
   EXPECT_FALSE(document.IsActive("cursor"));
   EXPECT_FALSE(document.IsActive("sound_death"));
@@ -1426,7 +1435,6 @@ std::optional<std::string> ChangedSample(const Setting& setting) {
     case SettingKind::kFolder:
     case SettingKind::kCache:
     case SettingKind::kNightcapRelease:
-    case SettingKind::kSky:
     case SettingKind::kFont:
     case SettingKind::kCursor:
     case SettingKind::kSound:

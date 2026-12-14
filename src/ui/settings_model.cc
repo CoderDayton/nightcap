@@ -794,29 +794,6 @@ const std::vector<SettingsPage>& SettingsPages() {
             false,
             "Click one to pick a PNG, right-click it for Roblox's. A new pick "
             "shows the next time Nightcap starts."},
-           {"Sky",
-            {
-                {"sky",
-                 "Sky",
-                 "",
-                 SettingKind::kSky,
-                 {},
-                 "",
-                 {}},
-                {"sky_library",
-                 "Open sky library",
-                 "Imported skies, one folder each.",
-                 SettingKind::kFolder,
-                 {},
-                 "",
-                 {}},
-            },
-            {},
-            {},
-            false,
-            "Replaces Roblox's default sky; games with their own sky keep it. "
-            "A new pick shows the next time Nightcap starts. Right-click a sky "
-            "to remove it."},
            {"Launcher",
             {
                 {"launcher.home_background",
@@ -881,15 +858,29 @@ const std::vector<SettingsPage>& SettingsPages() {
             {
                 {"assets.overlay",
                  "Custom assets",
-                 "Use the cursors, fonts, sounds and sky in the asset folder.",
+                 "Use the cursors, fonts and sounds in the asset folder.",
+                 SettingKind::kToggle,
+                 {},
+                 "true",
+                 {}},
+                {"assets.texture_overrides",
+                 "Texture overrides",
+                 "Use the replacement PNGs in the textures folder.",
                  SettingKind::kToggle,
                  {},
                  "true",
                  {}},
                 {"asset_folder",
                  "Open asset folder",
-                 "Cursors, fonts and the sky, laid out like Roblox's "
+                 "Cursors, fonts and sounds, laid out like Roblox's "
                  "content folder.",
+                 SettingKind::kFolder,
+                 {},
+                 "",
+                 {}},
+                {"textures_folder",
+                 "Open textures folder",
+                 "Replacement textures, named by the texture they replace.",
                  SettingKind::kFolder,
                  {},
                  "",
@@ -1512,7 +1503,7 @@ bool SettingsDocument::IsActive(std::string_view key) const {
   if (key == kProxyPasswordKey && Value(kProxyUsernameKey).empty()) {
     return false;
   }
-  if ((key == "sky" || key == "font" || key == "cursor") &&
+  if ((key == "font" || key == "cursor") &&
       !IsSwitchedOn("assets.overlay")) {
     return false;
   }
@@ -1582,7 +1573,6 @@ bool SettingsDocument::IsChanged(const Setting& setting) const {
     case SettingKind::kFolder:
     case SettingKind::kCache:
     case SettingKind::kNightcapRelease:
-    case SettingKind::kSky:
     case SettingKind::kFont:
     case SettingKind::kCursor:
     case SettingKind::kSound:

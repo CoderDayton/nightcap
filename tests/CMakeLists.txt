@@ -91,12 +91,6 @@ target_compile_definitions(plugins_page_model_test PRIVATE
   NIGHTCAP_EXAMPLES_DIR="${PROJECT_SOURCE_DIR}/docs/plugins/examples")
 gtest_discover_tests(plugins_page_model_test)
 
-add_executable(sky_pack_test sky_pack_test.cc)
-target_link_libraries(sky_pack_test PRIVATE
-  Mocktail::SettingsModel
-  GTest::gtest_main
-)
-
 add_executable(runtime_config_store_test runtime_config_store_test.cc)
 target_link_libraries(runtime_config_store_test PRIVATE
   Mocktail::Runtime
@@ -1688,7 +1682,6 @@ gtest_discover_tests(runtime_config_test)
 gtest_discover_tests(runtime_config_editor_test)
 gtest_discover_tests(runtime_config_store_test)
 gtest_discover_tests(settings_model_test)
-gtest_discover_tests(sky_pack_test)
 gtest_discover_tests(cursor_slots_test)
 gtest_discover_tests(sound_slots_test)
 gtest_discover_tests(fflag_presets_test)
