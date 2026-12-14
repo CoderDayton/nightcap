@@ -26,11 +26,7 @@ Release notes on GitHub are taken from the matching section here.
   Vulkan instance and device were adopted as the game's, so Roblox's first frame was never presented.
 - Private server share links open their server, and a Roblox link Nightcap can't open shows why instead of
   doing nothing.
-- The server notice and the ping on screen show again. Nightcap missed game traffic that Roblox sends in
-  batches or over a connected socket, so it never saw you join a game. While the ping is shown, it times
-  a STUN request once a second to Roblox's STUN server next to the game server, where there is one.
-  Elsewhere it reads the round trip from the spin bit in the game's own packets, and where neither is
-  available it shows no ping instead of a guess.
+- The server notice, ping and FPS on screen show again. Ping is blank when it can't be measured.
 
 ## [0.6.1] - 2026-12-08
 

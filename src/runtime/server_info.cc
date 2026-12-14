@@ -74,69 +74,6 @@ std::string ParseIpInfoPlace(const nlohmann::json& document) {
   return country.empty() ? place : place + ", " + country;
 }
 
-void SpinPingEstimator::OnPacket(bool outgoing, int first_byte, std::int64_t now_us) {
-  // Short header: form bit clear, fixed bit set.
-  if (first_byte < 0 || (first_byte & 0x80) != 0 || (first_byte & 0x40) == 0) return;
-  const int spin = (first_byte >> 5) & 1;
-  std::lock_guard<std::mutex> lock(mutex_);
-  if (!outgoing) {
-    server_spin_ = spin;
-    return;
-  }
-  if (server_spin_ >= 0) {
-    agreed_[agreed_next_] = spin != server_spin_;
-    agreed_next_ = (agreed_next_ + 1) % kAgreementWindow;
-    agreed_count_ = std::min(agreed_count_ + 1, kAgreementWindow);
-  }
-  if (client_spin_ >= 0 && spin != client_spin_) {
-    const std::int64_t round_trip = now_us - edge_us_;
-    if (edge_us_ != 0 && round_trip >= kShortestUs && round_trip <= kLongestUs &&
-        agreed_count_ >= kMinimumAgreementPackets &&
-        AgreementPercentLocked() >= kMinimumAgreementPercent) {
-      samples_[sample_next_] = round_trip;
-      sample_next_ = (sample_next_ + 1) % kSamples;
-      sample_count_ = std::min(sample_count_ + 1, kSamples);
-      sampled_at_us_ = now_us;
-    }
-    edge_us_ = now_us;
-  }
-  client_spin_ = spin;
-}
-
-std::optional<int> SpinPingEstimator::EstimateMs(std::int64_t now_us) const {
-  std::lock_guard<std::mutex> lock(mutex_);
-  if (sample_count_ == 0 || now_us - sampled_at_us_ >= kStaleUs) return std::nullopt;
-  std::array<std::int64_t, kSamples> sorted = samples_;
-  const auto end = sorted.begin() + static_cast<std::ptrdiff_t>(sample_count_);
-  const auto middle = sorted.begin() + static_cast<std::ptrdiff_t>(sample_count_ / 2);
-  std::nth_element(sorted.begin(), middle, end);
-  return static_cast<int>((*middle + 500) / 1000);
-}
-
-int SpinPingEstimator::AgreementPercent() const {
-  std::lock_guard<std::mutex> lock(mutex_);
-  return AgreementPercentLocked();
-}
-
-int SpinPingEstimator::AgreementPercentLocked() const {
-  if (agreed_count_ == 0) return -1;
-  const auto agreeing = std::count(agreed_.begin(),
-                                   agreed_.begin() + static_cast<std::ptrdiff_t>(agreed_count_), true);
-  return static_cast<int>(agreeing * 100 / static_cast<std::ptrdiff_t>(agreed_count_));
-}
-
-void SpinPingEstimator::Reset() {
-  std::lock_guard<std::mutex> lock(mutex_);
-  server_spin_ = -1;
-  client_spin_ = -1;
-  edge_us_ = 0;
-  agreed_count_ = 0;
-  agreed_next_ = 0;
-  sample_count_ = 0;
-  sample_next_ = 0;
-  sampled_at_us_ = 0;
-}
-
 PingRating RatePing(int ping_ms) {
   if (ping_ms < 80) {
     return PingRating::kGood;

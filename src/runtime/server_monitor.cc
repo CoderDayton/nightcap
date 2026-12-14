@@ -39,7 +39,6 @@ std::int64_t MonotonicMicros() {
 struct Shared {
   std::atomic<std::uint64_t> target{0};
   std::atomic<std::int64_t> last_packet_us{0};
-  SpinPingEstimator spin;
   std::atomic<bool> told_sent{false};
   std::atomic<bool> told_received{false};
   std::mutex join_mutex;
@@ -59,7 +58,6 @@ std::uint64_t TargetKey(std::uint32_t network_address, std::uint16_t port) {
 
 void Join(const std::string& text_address, std::uint16_t port, std::uint32_t key_address) {
   Shared& shared = State();
-  shared.spin.Reset();
   shared.last_packet_us.store(0, std::memory_order_relaxed);
   shared.told_sent.store(false, std::memory_order_relaxed);
   shared.told_received.store(false, std::memory_order_relaxed);
@@ -70,10 +68,8 @@ void Join(const std::string& text_address, std::uint16_t port, std::uint32_t key
   ++shared.join_generation;
 }
 
-void Packet(bool outgoing, int first_byte, std::int64_t now) {
-  Shared& shared = State();
-  shared.spin.OnPacket(outgoing, first_byte, now);
-  if (!outgoing) shared.last_packet_us.store(now, std::memory_order_relaxed);
+void Packet(bool outgoing, std::int64_t now) {
+  if (!outgoing) State().last_packet_us.store(now, std::memory_order_relaxed);
 }
 
 void ObserveLog(int, const char*, const char* message) {
@@ -86,7 +82,7 @@ void ObserveLog(int, const char*, const char* message) {
 }
 
 void ObserveDatagram(bool outgoing, const sockaddr* peer, socklen_t peer_length,
-                     ssize_t, const char* call, int first_byte) {
+                     ssize_t, const char* call) {
   if (peer->sa_family != AF_INET || peer_length < sizeof(sockaddr_in)) return;
   Shared& shared = State();
   const std::uint64_t target = shared.target.load(std::memory_order_acquire);
@@ -100,7 +96,7 @@ void ObserveDatagram(bool outgoing, const sockaddr* peer, socklen_t peer_length,
     std::fprintf(stderr, "  [server-info] first game packet %s through %s\n",
                  outgoing ? "sent" : "received", call);
   }
-  Packet(outgoing, first_byte, MonotonicMicros());
+  Packet(outgoing, MonotonicMicros());
 }
 
 std::string LookupPlace(const std::string& address, const std::atomic<bool>* cancel) {
@@ -119,7 +115,6 @@ ServerMonitor::ServerMonitor(Options options) : options_(std::move(options)) {
   Shared& shared = State();
   shared.target.store(0, std::memory_order_relaxed);
   shared.last_packet_us.store(0, std::memory_order_relaxed);
-  shared.spin.Reset();
   std::lock_guard<std::mutex> lock(shared.join_mutex);
   seen_join_ = shared.join_generation;
 }
@@ -148,7 +143,7 @@ void ServerMonitor::Start() {
       options_.ping_drain = [stun] { return stun->Drain(); };
     } else {
       std::fprintf(stderr,
-                   "  [server-info] STUN ping unavailable (%s); ping comes from packet timing\n",
+                   "  [server-info] STUN ping unavailable (%s); no ping is shown\n",
                    std::strerror(stun_socket_->open_error()));
       stun_socket_.reset();
     }
@@ -205,8 +200,8 @@ void ServerMonitor::NoteJoin(const std::string& address, std::uint16_t port) {
   Join(address, port, inet_pton(AF_INET, address.c_str(), &parsed) == 1 ? parsed.s_addr : 0);
 }
 
-void ServerMonitor::NotePacket(bool outgoing, std::int64_t now_us, int first_byte) {
-  Packet(outgoing, first_byte, now_us);
+void ServerMonitor::NotePacket(bool outgoing, std::int64_t now_us) {
+  Packet(outgoing, now_us);
 }
 
 void ServerMonitor::Tick(std::int64_t now) {
@@ -268,17 +263,12 @@ void ServerMonitor::Tick(std::int64_t now) {
   const std::int64_t last_packet = shared.last_packet_us.load(std::memory_order_relaxed);
   next.in_game = last_packet != 0 && now - last_packet < kInGameSilenceUs;
   Ping(now, next.in_game);
-  // A server without a STUN server beside it, or a spin bit, shows no ping.
-  const char* source = "stun";
+  // A server without a STUN server beside it shows no ping.
   next.ping_ms = ping_.EstimateMs(now);
-  if (!next.ping_ms.has_value()) {
-    next.ping_ms = shared.spin.EstimateMs(now);
-    source = next.ping_ms.has_value() ? "spin" : "none";
-  }
   if (next.in_game && now - logged_at_ >= kStatsLogUs) {
     logged_at_ = now;
-    std::fprintf(stderr, "  [server-info] ping=%d ms (%s) fps=%d spin_agree=%d%%\n",
-                 next.ping_ms.value_or(-1), source, next.fps, shared.spin.AgreementPercent());
+    std::fprintf(stderr, "  [server-info] ping=%d ms fps=%d\n", next.ping_ms.value_or(-1),
+                 next.fps);
   }
   {
     std::lock_guard<std::mutex> lock(snapshot_mutex_);

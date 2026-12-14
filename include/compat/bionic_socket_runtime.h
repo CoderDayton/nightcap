@@ -14,13 +14,11 @@ ssize_t mocktail_bionic_sendmsg(int socket, const struct msghdr *message,
                                 int flags);
 
 // A message without an address is reported with its connected UDP peer.
-// call names the libc function, such as "recvmmsg". first_byte is the
-// payload's first byte, or -1 for an empty one.
+// call names the libc function, such as "recvmmsg".
 using MocktailDatagramObserver = void (*)(bool outgoing,
                                           const struct sockaddr *peer,
                                           socklen_t peer_length,
-                                          ssize_t bytes, const char *call,
-                                          int first_byte);
+                                          ssize_t bytes, const char *call);
 
 void mocktail_bionic_set_datagram_observer(MocktailDatagramObserver observer);
 

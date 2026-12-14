@@ -7,11 +7,9 @@
 
 #include <chrono>
 #include <cstdint>
-#include <deque>
 #include <filesystem>
 #include <fstream>
 #include <optional>
-#include <random>
 #include <string>
 
 namespace mocktail::runtime {
@@ -51,84 +49,6 @@ TEST(ServerInfoTest, NamesThePlaceByCityAndCountry) {
   EXPECT_EQ(place(R"({"city":7,"country":"US"})"), "US");
   EXPECT_EQ(place("not json"), "");
   EXPECT_EQ(place("[1,2]"), "");
-}
-
-int ShortHeader(int spin) { return 0x40 | (spin << 5); }
-
-// A QUIC connection with the spin bit on, per RFC 9000 17.4: the server
-// echoes the client's last spin, the client inverts the server's. Both send
-// every 13 to 19 ms, as Roblox does at 60 Hz, and each way takes half the RTT.
-void Simulate(SpinPingEstimator* estimator, std::int64_t rtt, int seconds,
-              int (*client_bit)(int reflected, std::mt19937&) = nullptr) {
-  std::mt19937 random(3);
-  std::uniform_int_distribution<int> gap(13, 19);
-  std::deque<std::pair<std::int64_t, int>> to_server;
-  std::deque<std::pair<std::int64_t, int>> to_client;
-  int server_last = 0;
-  int client_last = 0;
-  std::int64_t client_next = 0;
-  std::int64_t server_next = 5 * kMs;
-  for (std::int64_t now = 0; now < seconds * 1000 * kMs; now += kMs) {
-    while (!to_server.empty() && to_server.front().first <= now) {
-      server_last = to_server.front().second;
-      to_server.pop_front();
-    }
-    while (!to_client.empty() && to_client.front().first <= now) {
-      client_last = to_client.front().second;
-      estimator->OnPacket(false, ShortHeader(client_last), now);
-      to_client.pop_front();
-    }
-    if (now >= client_next) {
-      const int spin = client_bit ? client_bit(client_last, random) : 1 - client_last;
-      estimator->OnPacket(true, ShortHeader(spin), now);
-      to_server.push_back({now + rtt / 2, spin});
-      client_next = now + gap(random) * kMs;
-    }
-    if (now >= server_next) {
-      to_client.push_back({now + rtt / 2, server_last});
-      server_next = now + gap(random) * kMs;
-    }
-  }
-}
-
-TEST(ServerInfoTest, SpinPingTimesTheSpinBitsRoundTrip) {
-  SpinPingEstimator estimator;
-  EXPECT_FALSE(estimator.EstimateMs(0).has_value());
-  Simulate(&estimator, 230 * kMs, 10);
-  const std::optional<int> ping = estimator.EstimateMs(10000 * kMs);
-  ASSERT_TRUE(ping.has_value());
-  // Each side waits for its next send to pass the flip on: about 16 ms more.
-  EXPECT_NEAR(*ping, 246, 12);
-  EXPECT_GE(estimator.AgreementPercent(), 95);
-}
-
-TEST(ServerInfoTest, SpinPingIgnoresARandomOrFixedSpinBit) {
-  SpinPingEstimator random_bits;
-  Simulate(&random_bits, 230 * kMs, 10,
-           [](int, std::mt19937& random) { return static_cast<int>(random() & 1); });
-  EXPECT_FALSE(random_bits.EstimateMs(10000 * kMs).has_value());
-  EXPECT_LT(random_bits.AgreementPercent(), 90);
-
-  SpinPingEstimator fixed_bit;
-  Simulate(&fixed_bit, 230 * kMs, 10, [](int, std::mt19937&) { return 1; });
-  EXPECT_FALSE(fixed_bit.EstimateMs(10000 * kMs).has_value());
-}
-
-TEST(ServerInfoTest, SpinPingSkipsLongHeadersAndGoesStale) {
-  SpinPingEstimator estimator;
-  for (int i = 0; i < 400; ++i) {
-    estimator.OnPacket(i % 2 == 0, 0xC0 | ((i / 20) % 2) << 5, i * 10 * kMs);
-    estimator.OnPacket(true, -1, i * 10 * kMs);
-  }
-  EXPECT_FALSE(estimator.EstimateMs(4000 * kMs).has_value());
-
-  Simulate(&estimator, 100 * kMs, 5);
-  EXPECT_TRUE(estimator.EstimateMs(5000 * kMs).has_value());
-  EXPECT_FALSE(estimator.EstimateMs(9000 * kMs).has_value());
-  Simulate(&estimator, 100 * kMs, 5);
-  estimator.Reset();
-  EXPECT_FALSE(estimator.EstimateMs(5000 * kMs).has_value());
-  EXPECT_EQ(estimator.AgreementPercent(), -1);
 }
 
 TEST(ServerInfoTest, RatesPingForTheSignalBars) {

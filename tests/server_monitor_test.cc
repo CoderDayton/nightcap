@@ -168,24 +168,6 @@ TEST(ServerMonitorTest, ShowsNoPingWithoutAMeasurement) {
   EXPECT_FALSE(monitor.Snapshot().ping_ms.has_value()) << "no guess from packet timing";
 }
 
-TEST(ServerMonitorTest, UsesTheSpinBitWhereThereIsNoStun) {
-  Fakes fakes;
-  ServerMonitor monitor(fakes.Options());
-  std::int64_t now = 10 * kSecond;
-  monitor.NoteJoin("128.116.54.33", 50000);
-  // Our spin flips every 200 ms, always the inverse of the server's.
-  for (int step = 0; step < 400; ++step) {
-    now += 10000;
-    const int spin = (step / 20) % 2;
-    monitor.NotePacket(false, now, 0x40 | ((1 - spin) << 5));
-    monitor.NotePacket(true, now, 0x40 | (spin << 5));
-    if (step % 25 == 0) monitor.Tick(now);
-  }
-  monitor.Tick(now);
-  ASSERT_TRUE(monitor.Snapshot().ping_ms.has_value());
-  EXPECT_EQ(*monitor.Snapshot().ping_ms, 200);
-}
-
 TEST(ServerMonitorTest, GivesUpOnABlockWithNoStunServer) {
   Fakes fakes;
   ServerMonitor::Options options = fakes.Options();

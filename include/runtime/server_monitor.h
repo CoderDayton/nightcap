@@ -67,7 +67,7 @@ class ServerMonitor final {
   void SetListener(Listener listener);
 
   void NoteJoin(const std::string& address, std::uint16_t port);
-  void NotePacket(bool outgoing, std::int64_t now_us, int first_byte = -1);
+  void NotePacket(bool outgoing, std::int64_t now_us);
   void Tick(std::int64_t now_us);
 
  private:
