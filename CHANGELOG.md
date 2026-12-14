@@ -19,6 +19,8 @@ Release notes on GitHub are taken from the matching section here.
   While the game is open Play is grayed out, and Join and Rejoin move the running game to that server.
 - Nightcap remembers the servers you join, with the code of a private server, in `servers.json` in its
   state folder. `launcher.server_history` sets how many it keeps: 20 by default, up to 100, or 0 for none.
+- `NIGHTCAP_INPUT_TRACE=1` logs one line per input event (keys, mouse, touch, controller, focus) with what
+  Nightcap did with it. Touch lines name the device, so a controller touchpad shows up. Typed text is omitted.
 
 ### Changed
 

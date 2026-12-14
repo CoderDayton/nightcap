@@ -4,6 +4,8 @@
 
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
+#include <cstring>
 #include <string>
 #include <utility>
 #include <vector>
@@ -596,6 +598,12 @@ Status RobloxInputRuntime::Initialize(RobloxInputViewport viewport,
                "  [input] typed production input ready: mouse=1 touch=1 "
                "keyboard=1 text=1 gamepad=%d\n",
                SupportsGamepads() ? 1 : 0);
+  const char* trace = std::getenv("NIGHTCAP_INPUT_TRACE");
+  if (trace != nullptr && trace[0] != '\0' && std::strcmp(trace, "0") != 0) {
+    router_.SetTraceEnabled(true);
+    std::fprintf(stderr, "  [input] NIGHTCAP_INPUT_TRACE on: one line per "
+                         "input event\n");
+  }
   return Status::Ok();
 }
 
