@@ -657,6 +657,7 @@ struct StagingBlock {
   // First byte not yet handed out, and the ranges command buffers hold.
   VkDeviceSize head = 0;
   std::size_t live = 0;
+  std::uint64_t idle_since_ns = 0;
   bool device_local = false;
   Etc2GpuBinding binding;
 };
@@ -1491,8 +1492,8 @@ std::atomic<std::uint64_t> g_devices_generation{1};
 std::atomic<std::uint64_t> g_lod_generation{1};
 
 struct VulkanEtc2Emulation::State {
-  explicit State(VkDeviceSize block_bytes)
-      : staging_block_bytes(block_bytes) {
+  State(VkDeviceSize block_bytes, std::uint64_t idle_ns)
+      : staging_block_bytes(block_bytes), staging_idle_ns(idle_ns) {
     g_devices_generation.fetch_add(1, std::memory_order_acq_rel);
     g_lod_generation.fetch_add(1, std::memory_order_acq_rel);
   }
@@ -1903,7 +1904,10 @@ struct VulkanEtc2Emulation::State {
   // Blocks of every device, in creation order. Guarded by `mutex`; a block's
   // address is stable until it is destroyed.
   const VkDeviceSize staging_block_bytes;
+  const std::uint64_t staging_idle_ns;
   std::vector<std::unique_ptr<StagingBlock>> staging_blocks;
+  std::atomic<bool> staging_trim_due{false};
+  VkDeviceSize staging_peak_bytes = 0;
   // Heap buffers reused across submits; they only grow.
   std::mutex scratch_mutex;
   RawBuffer scratch_source;
@@ -2529,47 +2533,82 @@ struct VulkanEtc2Emulation::State {
     block->head = aligned;
     block->live = 1;
     *staging = {block.get(), 0};
-    std::lock_guard<std::mutex> lock(mutex);
-    staging_blocks.push_back(std::move(block));
+    char text[160] = {};
+    {
+      std::lock_guard<std::mutex> lock(mutex);
+      staging_blocks.push_back(std::move(block));
+      VkDeviceSize total = 0;
+      for (const auto& each : staging_blocks) {
+        total += each->capacity;
+      }
+      if (total > staging_peak_bytes &&
+          total > kIdleStagingBlocks * staging_block_bytes) {
+        staging_peak_bytes = total;
+        std::snprintf(text, sizeof(text),
+                      "  [vulkan] ETC2 staging peak %s in %zu blocks\n",
+                      FormatBytes(total).c_str(), staging_blocks.size());
+      }
+    }
+    if (text[0] != '\0') {
+      std::fputs(text, stderr);
+    }
     return true;
   }
 
   // Returns ranges to their blocks. A block with no ranges left starts over
-  // from its front; empty blocks beyond kIdleStagingBlocks block sizes are
-  // destroyed.
+  // from its front.
   void ReleaseStaging(const std::vector<Staging>& released) {
-    std::vector<std::unique_ptr<StagingBlock>> doomed;
+    const std::uint64_t now = TraceClockNanos();
     {
       std::lock_guard<std::mutex> lock(mutex);
       for (const Staging& staging : released) {
         if (--staging.block->live == 0) {
           staging.block->head = 0;
+          staging.block->idle_since_ns = now;
         }
       }
+    }
+    TrimIdleStaging(now);
+  }
+
+  // Keeps kIdleStagingBlocks sizes of empty blocks; frees one more per call
+  // once idle staging_idle_ns, spreading driver frees over frames.
+  void TrimIdleStaging(std::uint64_t now) {
+    std::unique_ptr<StagingBlock> doomed;
+    {
+      std::lock_guard<std::mutex> lock(mutex);
       const VkDeviceSize idle_limit = kIdleStagingBlocks * staging_block_bytes;
       VkDeviceSize idle_bytes = 0;
+      bool waiting = false;
       for (auto it = staging_blocks.begin(); it != staging_blocks.end();) {
-        if ((*it)->live == 0 && idle_bytes + (*it)->capacity > idle_limit) {
-          doomed.push_back(std::move(*it));
+        StagingBlock& block = **it;
+        if (block.live != 0) {
+          ++it;
+          continue;
+        }
+        if (idle_bytes + block.capacity <= idle_limit) {
+          idle_bytes += block.capacity;
+          ++it;
+          continue;
+        }
+        if (doomed == nullptr && now >= block.idle_since_ns &&
+            now - block.idle_since_ns >= staging_idle_ns) {
+          doomed = std::move(*it);
           it = staging_blocks.erase(it);
           continue;
         }
-        if ((*it)->live == 0) {
-          idle_bytes += (*it)->capacity;
-        }
+        waiting = true;
         ++it;
       }
+      staging_trim_due.store(waiting, std::memory_order_release);
     }
-    if (doomed.empty()) {
+    if (doomed == nullptr) {
       return;
     }
     TraceScope trace_scope(ActiveProfileTrace(), "etc2 staging destroy",
                            "texture");
-    trace_scope.Arg("buffers", static_cast<std::int64_t>(doomed.size()));
-    for (const auto& block : doomed) {
-      if (const HostDevice* dev = Find(block->device); dev != nullptr) {
-        DestroyStagingBlock(*dev, *block);
-      }
+    if (const HostDevice* dev = Find(doomed->device); dev != nullptr) {
+      DestroyStagingBlock(*dev, *doomed);
     }
   }
 
@@ -3840,8 +3879,9 @@ struct VulkanEtc2Emulation::State {
   }
 };
 
-VulkanEtc2Emulation::VulkanEtc2Emulation(VkDeviceSize staging_block_bytes)
-    : state_(new State(staging_block_bytes)) {}
+VulkanEtc2Emulation::VulkanEtc2Emulation(VkDeviceSize staging_block_bytes,
+                                         std::uint64_t staging_idle_ns)
+    : state_(new State(staging_block_bytes, staging_idle_ns)) {}
 
 VulkanEtc2Emulation::~VulkanEtc2Emulation() {
   state_->StopDispatcher();
@@ -6140,6 +6180,9 @@ Etc2SubmitWait VulkanEtc2Emulation::PrepareSubmit(
     const VkCommandBuffer* command_buffers, std::uint32_t count,
     bool allow_async, VkQueue queue) {
   Etc2SubmitWait result;
+  if (state_->staging_trim_due.load(std::memory_order_acquire)) {
+    state_->TrimIdleStaging(TraceClockNanos());
+  }
   if (command_buffers == nullptr || count == 0 ||
       !state_->has_commands.load(std::memory_order_acquire)) {
     return result;
@@ -6227,16 +6270,33 @@ Etc2SubmitWait VulkanEtc2Emulation::PrepareSubmit(
       }
     }
   }
+  if (work.empty() && block_copies.empty()) {
+    return result;
+  }
+  VkDevice batch_device = VK_NULL_HANDLE;
   if (work.empty()) {
-    if (!block_copies.empty()) {
+    {
+      std::lock_guard<std::mutex> lock(state_->mutex);
+      const auto found = state_->images.find(block_copies.front().image);
+      if (found != state_->images.end()) {
+        batch_device = found->second.device;
+      }
+    }
+    // Copies behind a running decode queue after it, so the GPU waits
+    // instead of this thread.
+    const HostDevice* dev = state_->Find(batch_device);
+    if (!allow_async || dev == nullptr || dev->timeline == VK_NULL_HANDLE ||
+        dev->signal_semaphore == nullptr ||
+        state_->TicketTouching(block_copies) <= state_->CompletedTicket()) {
       state_->WaitForTicket(state_->TicketTouching(block_copies));
       state_->FillBlockCopies(block_copies);
+      return result;
     }
-    return result;
+  } else {
+    batch_device = work.front().upload.device;
   }
   // A submit carries one device, but a batch that somehow spans two cannot be
   // signalled by a single timeline, so it decodes on this thread instead.
-  VkDevice batch_device = work.front().upload.device;
   bool single_device = true;
   for (const Work& item : work) {
     if (item.upload.device != batch_device) {

@@ -109,6 +109,10 @@ class Etc2EncodeBudget {
 // large; an upload that needs more gets a block of its own.
 inline constexpr VkDeviceSize kEtc2StagingBlockBytes = 16 * 1024 * 1024;
 
+// Empty staging blocks over the four kept are freed after this long idle,
+// so a loading burst reuses the last burst's blocks.
+inline constexpr std::uint64_t kEtc2StagingIdleNs = 30'000'000'000;
+
 // A timeline semaphore and the value an asynchronous decode will signal.
 // `semaphore` is VK_NULL_HANDLE when the decode already finished on the
 // calling thread and the submit needs no extra wait.
@@ -133,7 +137,8 @@ std::uint64_t Etc2FailureCount(const char* message);
 class VulkanEtc2Emulation final {
  public:
   explicit VulkanEtc2Emulation(
-      VkDeviceSize staging_block_bytes = kEtc2StagingBlockBytes);
+      VkDeviceSize staging_block_bytes = kEtc2StagingBlockBytes,
+      std::uint64_t staging_idle_ns = kEtc2StagingIdleNs);
   ~VulkanEtc2Emulation();
   VulkanEtc2Emulation(const VulkanEtc2Emulation&) = delete;
   VulkanEtc2Emulation& operator=(const VulkanEtc2Emulation&) = delete;
