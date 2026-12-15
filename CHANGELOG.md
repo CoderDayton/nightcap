@@ -33,6 +33,8 @@ Release notes on GitHub are taken from the matching section here.
 - Private server share links open their server, and a Roblox link Nightcap can't open shows why instead of
   doing nothing.
 - The server notice, ping and FPS on screen show again. Ping is blank when it can't be measured.
+- Fewer stutters while a game loads textures. Moving a streamed texture into a sharper one no longer
+  waits on the CPU for its decode, and upload buffers from one burst are kept for the next.
 
 ## [0.6.1] - 2026-12-08
 
