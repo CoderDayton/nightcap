@@ -134,6 +134,28 @@ void SDLCALL OnSdlBufferReleased(void* userdata, const void* data, int size) {
   delete release;
 }
 
+// Opens at the source rate so a device that prefers 44.1 kHz isn't fed audio
+// SDL resampled down and PipeWire resamples back up. Format and channels stay
+// the device's own.
+SDL_AudioDeviceID OpenPlaybackDevice(SDL_AudioDeviceID device, int rate_hz) {
+  SDL_AudioSpec spec{};
+  spec.freq = rate_hz;
+  SDL_AudioDeviceID opened = 0;
+  {
+    std::lock_guard<std::mutex> open_lock(SdlAudioDeviceOpenMutex());
+    opened = SDL_OpenAudioDevice(device, &spec);
+  }
+  SDL_AudioSpec actual{};
+  int frames = 0;
+  if (opened != 0 && SDL_GetAudioDeviceFormat(opened, &actual, &frames)) {
+    std::fprintf(stderr,
+                 "[nightcap][audio] SDL playback device rate_hz=%d "
+                 "channels=%d frames=%d\n",
+                 actual.freq, actual.channels, frames);
+  }
+  return opened;
+}
+
 class SdlAudioSink final : public AudioSink {
  public:
   SdlAudioSink(PcmSpec spec, SDL_AudioStream* stream,
@@ -326,11 +348,8 @@ class SdlAudioSink final : public AudioSink {
     }
 
     const bool was_paused = SDL_AudioDevicePaused(current);
-    SDL_AudioDeviceID replacement = 0;
-    {
-      std::lock_guard<std::mutex> open_lock(SdlAudioDeviceOpenMutex());
-      replacement = SDL_OpenAudioDevice(requested_device, nullptr);
-    }
+    const SDL_AudioDeviceID replacement = OpenPlaybackDevice(
+        requested_device, source_spec_.sample_rate_hz);
     if (replacement == 0) {
       return SdlError("SDL_OpenAudioDevice during playback migration");
     }
@@ -847,11 +866,8 @@ Status CreateSdlAudioSink(const SdlAudioSinkOptions& options,
       playback_device_id == 0
           ? SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK
           : static_cast<SDL_AudioDeviceID>(playback_device_id);
-  SDL_AudioDeviceID logical_device = 0;
-  {
-    std::lock_guard<std::mutex> open_lock(SdlAudioDeviceOpenMutex());
-    logical_device = SDL_OpenAudioDevice(device, nullptr);
-  }
+  const SDL_AudioDeviceID logical_device =
+      OpenPlaybackDevice(device, source.freq);
   if (logical_device == 0) {
     return SdlError("SDL_OpenAudioDevice");
   }
