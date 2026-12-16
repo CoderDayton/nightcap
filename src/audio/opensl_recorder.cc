@@ -35,6 +35,10 @@ struct OpenSlRecorder::Calls {
     const Status status = state == abi::kNightcapRecordStateRecording
                               ? recorder->capture_->Start()
                               : recorder->capture_->Stop();
+    if (!status.ok() && state == abi::kNightcapRecordStateRecording) {
+      std::lock_guard<std::mutex> lock(recorder->mutex_);
+      recorder->record_state_ = abi::kNightcapRecordStateStopped;
+    }
     std::fprintf(stderr, "[nightcap][audio] OpenSL record state %u: %s\n",
                  static_cast<unsigned>(state),
                  status.ok() ? "ok" : status.message().c_str());
@@ -139,8 +143,14 @@ Status OpenSlRecorder::Create(const PcmSpec& spec, std::uint32_t max_buffers,
   std::unique_ptr<OpenSlRecorder> created(new OpenSlRecorder(max_buffers));
   SdlAudioCaptureOptions options;
   options.output_spec = spec;
-  // 10 ms where the rate divides into whole frames, otherwise 20 ms.
-  options.frame_duration_ms = spec.sample_rate_hz % 100 == 0 ? 10 : 20;
+  // The shortest of 10, 20 or 40 ms that holds whole frames (40 for 11025 Hz).
+  options.frame_duration_ms = 40;
+  for (const std::uint32_t ms : {10U, 20U}) {
+    if (static_cast<std::uint64_t>(spec.sample_rate_hz) * ms % 1000U == 0) {
+      options.frame_duration_ms = ms;
+      break;
+    }
+  }
   options.short_device_period = false;
   options.data_callback = &OnData;
   options.data_context = created.get();
