@@ -316,6 +316,19 @@ TEST_F(Etc2GpuTranscodeTest, DISABLED_BenchmarkStages) {
     total += align(Etc2GpuOutputBytes(job));
     transcodes.push_back(job);
   }
+  // One colour per block, as flat art has; every other block is transparent
+  // black, as a cutout's clear texels decode.
+  std::vector<Etc2GpuJob> flat_encodes;
+  std::vector<VkDeviceSize> flat_sources;
+  for (std::uint32_t i = 0; i < kSmall; ++i) {
+    Etc2GpuJob job = encodes[i];
+    job.source_offset = total;
+    flat_sources.push_back(total);
+    total += align(VkDeviceSize{kTarget} * kTarget * 4);
+    job.destination_offset = total;
+    total += align(Etc2GpuOutputBytes(job));
+    flat_encodes.push_back(job);
+  }
   // The first textures again at 2x and a size that is no whole factor, so a
   // change to the scale shader can be checked for the same output.
   std::vector<Etc2GpuJob> checks;
@@ -347,6 +360,16 @@ TEST_F(Etc2GpuTranscodeTest, DISABLED_BenchmarkStages) {
     auto* bytes = static_cast<std::uint8_t*>(upload.mapped);
     for (VkDeviceSize i = 0; i < total; ++i) {
       bytes[i] = static_cast<std::uint8_t>(random());
+    }
+    for (const VkDeviceSize offset : flat_sources) {
+      auto* texels = reinterpret_cast<std::uint32_t*>(bytes + offset);
+      for (std::uint32_t y = 0; y < kTarget; ++y) {
+        for (std::uint32_t x = 0; x < kTarget; ++x) {
+          const std::uint32_t block = (y / 4) * (kTarget / 4) + x / 4;
+          texels[y * kTarget + x] =
+              block % 2 == 0 ? (block * 2654435761U) | 0xFF000000U : 0U;
+        }
+      }
     }
     const std::uint32_t header[4] = {kSmallBlocks * 4, kSmallBlocks * 4, 0, 0};
     for (VkDeviceSize offset : headers) {
@@ -414,6 +437,13 @@ TEST_F(Etc2GpuTranscodeTest, DISABLED_BenchmarkStages) {
                                   scales.size()));
       ASSERT_TRUE(decoder->Record(setup.buffer, binding, checks.data(),
                                   checks.size()));
+      compute_barrier(setup.buffer, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                      VK_ACCESS_SHADER_WRITE_BIT);
+      for (const std::vector<Etc2GpuJob>* list :
+           {&encodes, &flat_encodes, &transcodes}) {
+        ASSERT_TRUE(decoder->Record(setup.buffer, binding, list->data(),
+                                    list->size()));
+      }
       vk.Device<PFN_vkEndCommandBuffer>("vkEndCommandBuffer")(setup.buffer);
       ASSERT_TRUE(SubmitAndWait(vk, {setup.buffer}));
     }
@@ -431,17 +461,23 @@ TEST_F(Etc2GpuTranscodeTest, DISABLED_BenchmarkStages) {
                       VK_ACCESS_TRANSFER_WRITE_BIT);
       vk.Device<PFN_vkEndCommandBuffer>("vkEndCommandBuffer")(read.buffer);
       ASSERT_TRUE(SubmitAndWait(vk, {read.buffer}));
-      std::uint64_t hash = 1469598103934665603ULL;
       const auto* out = static_cast<const std::uint8_t*>(back.mapped);
-      for (const std::vector<Etc2GpuJob>* list : {&scales, &checks}) {
-        for (const Etc2GpuJob& job : *list) {
-          for (VkDeviceSize b = 0; b < Etc2GpuOutputBytes(job); ++b) {
-            hash = (hash ^ out[job.destination_offset + b]) * 1099511628211ULL;
-          }
-        }
-      }
-      std::printf("%s: scale output hash %016llx\n", vk.name.c_str(),
-                  static_cast<unsigned long long>(hash));
+      const auto hash_of =
+          [&](std::initializer_list<const std::vector<Etc2GpuJob>*> lists) {
+            std::uint64_t hash = 1469598103934665603ULL;
+            for (const std::vector<Etc2GpuJob>* list : lists) {
+              for (const Etc2GpuJob& job : *list) {
+                for (VkDeviceSize b = 0; b < Etc2GpuOutputBytes(job); ++b) {
+                  hash = (hash ^ out[job.destination_offset + b]) *
+                         1099511628211ULL;
+                }
+              }
+            }
+            return static_cast<unsigned long long>(hash);
+          };
+      std::printf("%s: scale output hash %016llx, encode output hash %016llx\n",
+                  vk.name.c_str(), hash_of({&scales, &checks}),
+                  hash_of({&encodes, &flat_encodes, &transcodes}));
     }
     // The fastest of 15 submits, less an empty submit's round trip.
     const auto time = [&](const std::vector<Etc2GpuJob>* jobs) {
@@ -480,6 +516,7 @@ TEST_F(Etc2GpuTranscodeTest, DISABLED_BenchmarkStages) {
     report("scale to 128px", scales);
     report("encode texels", encodes);
     report("encode texels fast", fast_encodes);
+    report("encode flat texels", flat_encodes);
     report("transcode 256px", transcodes);
     report("transcode 256px fast", fast_transcodes);
   }

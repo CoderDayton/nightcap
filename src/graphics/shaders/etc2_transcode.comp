@@ -662,13 +662,16 @@ uvec4 EncodeBc7(uint rgb_word, bool punchthrough) {
   uint best = kInvalid;
   uvec4 best_bits = uvec4(0u);
   uvec4 bits;
+  // Keep takes only a smaller error, so no mode can follow an exact fit.
   if (!opaque) {
     if (!g_fast) {
       Keep(EncodeMode45(4u, 1u, bits), bits, best, best_bits);
     }
-    Keep(EncodeMode45(5u, 0u, bits), bits, best, best_bits);
+    if (best != 0u) {
+      Keep(EncodeMode45(5u, 0u, bits), bits, best, best_bits);
+    }
     // A cutout that mode 5's alpha cannot keep still needs mode 6.
-    if (!g_fast || best == kInvalid) {
+    if (best != 0u && (!g_fast || best == kInvalid)) {
       Keep(EncodeMode6(bits), bits, best, best_bits);
     }
     return best_bits;
@@ -715,7 +718,9 @@ uvec4 EncodeBc7Texels() {
   uvec4 bits;
   if (!opaque) {
     Keep(EncodeMode45(4u, 1u, bits), bits, best, best_bits);
-    Keep(EncodeMode45(5u, 0u, bits), bits, best, best_bits);
+    if (best != 0u) {
+      Keep(EncodeMode45(5u, 0u, bits), bits, best, best_bits);
+    }
   } else {
     // Mode 1 with the partition nearest to splitting the block between its
     // two most distant colours: the texel farthest from the mean, and the
@@ -767,7 +772,9 @@ uvec4 EncodeBc7Texels() {
     }
     Keep(EncodeMode1(split, bits), bits, best, best_bits);
   }
-  Keep(EncodeMode6(bits), bits, best, best_bits);
+  if (best != 0u) {
+    Keep(EncodeMode6(bits), bits, best, best_bits);
+  }
   return best_bits;
 }
 
