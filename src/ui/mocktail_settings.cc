@@ -2940,8 +2940,6 @@ void AddLauncherPages(SettingsWindow* window, GtkWidget* stack) {
   host.place_cache = window->place_cache;
   host.roblox_version = window->roblox_version;
   host.roblox_download_bytes = window->roblox_download_bytes;
-  host.nightcap_version =
-      mocktail::runtime::CurrentSessionBuildInformation().version;
   host.value = [window](std::string_view key) {
     return window->document.Value(key);
   };

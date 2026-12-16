@@ -25,7 +25,6 @@ struct LauncherHost {
   std::string roblox_version;
   // What Play downloads while Roblox is missing.
   std::uint64_t roblox_download_bytes = 0;
-  std::string nightcap_version;
   std::function<std::string(std::string_view key)> value;
   std::function<bool(std::string_view key)> active;
   // Saves through the settings row of `key`, so Undo and the notice work.
