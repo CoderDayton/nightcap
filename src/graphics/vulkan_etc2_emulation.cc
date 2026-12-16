@@ -6283,10 +6283,11 @@ Etc2SubmitWait VulkanEtc2Emulation::PrepareSubmit(
     // Copies behind a running decode queue after it, so the GPU waits
     // instead of this thread.
     const HostDevice* dev = state_->Find(batch_device);
+    const std::uint64_t ticket = state_->TicketTouching(block_copies);
     if (!allow_async || dev == nullptr || dev->timeline == VK_NULL_HANDLE ||
         dev->signal_semaphore == nullptr ||
-        state_->TicketTouching(block_copies) <= state_->CompletedTicket()) {
-      state_->WaitForTicket(state_->TicketTouching(block_copies));
+        ticket <= state_->CompletedTicket()) {
+      state_->WaitForTicket(ticket);
       state_->FillBlockCopies(block_copies);
       return result;
     }
@@ -6308,7 +6309,7 @@ Etc2SubmitWait VulkanEtc2Emulation::PrepareSubmit(
                      batch_dev->signal_semaphore != nullptr;
   // Copies that touch no mip this batch keeps blocks of run now, as they do
   // in a submit without uploads, so kept blocks alone never hold the GPU.
-  if (async && !block_copies.empty() &&
+  if (async && !work.empty() && !block_copies.empty() &&
       std::all_of(work.begin(), work.end(),
                   [](const Work& item) { return item.upload.keep_only; })) {
     std::set<std::pair<VkImage, std::uint32_t>> kept;
