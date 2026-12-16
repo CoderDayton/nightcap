@@ -54,12 +54,14 @@ JsonFileReadResult ReadJsonObjectFile(const std::filesystem::path& path,
   }
   const ScopedFileDescriptor file(descriptor);
   struct stat status{};
-  if (fstat(file.get(), &status) != 0 || !S_ISREG(status.st_mode) ||
-      status.st_size < 0 ||
+  if (fstat(file.get(), &status) != 0) {
+    return {JsonFileStatus::kInvalid, {}, "cannot stat " + std::string(label)};
+  }
+  if (!S_ISREG(status.st_mode) || status.st_size < 0 ||
       static_cast<std::uintmax_t>(status.st_size) > kMaximumJsonBytes) {
     return {JsonFileStatus::kInvalid,
             {},
-            std::string(label) + " is not a bounded regular file"};
+            std::string(label) + " is not a bounded regular file", true};
   }
 
   std::string bytes(static_cast<std::size_t>(status.st_size), '\0');
@@ -87,7 +89,7 @@ JsonFileReadResult ReadJsonObjectFile(const std::filesystem::path& path,
   if (parsed.is_discarded() || !parsed.is_object()) {
     return {JsonFileStatus::kInvalid,
             {},
-            std::string(label) + " is not a JSON object"};
+            std::string(label) + " is not a JSON object", true};
   }
   return {JsonFileStatus::kReady, std::move(parsed), {}};
 }
@@ -96,6 +98,12 @@ bool WriteJsonFileAtomically(const std::filesystem::path& path,
                              const nlohmann::json& value,
                              const JsonFileWriteNames& names,
                              std::string* error) {
+  return WriteFileAtomically(path, value.dump(), names, error);
+}
+
+bool WriteFileAtomically(const std::filesystem::path& path,
+                         std::string_view bytes,
+                         const JsonFileWriteNames& names, std::string* error) {
   const std::string label(names.label);
   std::error_code filesystem_error;
   if (!RuntimePaths::EnsureDirectory(path.parent_path(), &filesystem_error)) {
@@ -128,7 +136,6 @@ bool WriteJsonFileAtomically(const std::filesystem::path& path,
   bool stored = false;
   {
     const ScopedFileDescriptor file(descriptor);
-    const std::string bytes = value.dump();
     stored = fchmod(file.get(), S_IRUSR | S_IWUSR) == 0 &&
              WriteAll(file.get(), bytes) && fsync(file.get()) == 0;
   }

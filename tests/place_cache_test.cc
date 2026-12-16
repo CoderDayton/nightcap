@@ -5,6 +5,7 @@
 
 #include <filesystem>
 #include <fstream>
+#include <limits>
 #include <string>
 
 namespace nightcap::places {
@@ -58,6 +59,15 @@ TEST_F(PlaceCacheTest, RetriesAFailedLookupSoonerThanAGoodOne) {
   EXPECT_TRUE(NeedsRefresh(failed, 1000 + kFailedLookupAge));
   EXPECT_FALSE(NeedsRefresh(good, 1000 + kFailedLookupAge));
   EXPECT_TRUE(NeedsRefresh(good, 1000 + kPlaceInfoAge));
+}
+
+TEST_F(PlaceCacheTest, RefreshesAnEntryStampedInTheFutureOrLongAgo) {
+  CachedPlace place;
+  place.name = "Crossroads";
+  place.fetched_at = 5000;
+  EXPECT_TRUE(NeedsRefresh(place, 1000));
+  place.fetched_at = std::numeric_limits<std::int64_t>::min();
+  EXPECT_TRUE(NeedsRefresh(place, 1000));
 }
 
 TEST_F(PlaceCacheTest, AFailedRefreshKeepsTheNameAndRetriesSoon) {

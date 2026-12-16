@@ -19,6 +19,8 @@ struct JsonFileReadResult {
   JsonFileStatus status = JsonFileStatus::kMissing;
   nlohmann::json value;
   std::string error;
+  // kInvalid for what the file holds, not for a failed open or read.
+  bool malformed = false;
 };
 
 // Reads a JSON object from a regular file of at most 16 MiB without following
@@ -33,6 +35,9 @@ struct JsonFileWriteNames {
 };
 
 // Atomic, fsynced 0600 replace. Refuses to replace a symlink.
+bool WriteFileAtomically(const std::filesystem::path& path,
+                         std::string_view bytes,
+                         const JsonFileWriteNames& names, std::string* error);
 bool WriteJsonFileAtomically(const std::filesystem::path& path,
                              const nlohmann::json& value,
                              const JsonFileWriteNames& names,
