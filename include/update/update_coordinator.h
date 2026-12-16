@@ -28,6 +28,8 @@ struct UpdatePaths {
 
 struct UpdateRequest {
   bool startup_preflight = false;
+  // Startup otherwise keeps a runnable Roblox and installs nothing.
+  bool install_waiting = false;
   bool check_latest = true;
   bool run_canary = true;
   bool download_only = false;
@@ -55,8 +57,7 @@ struct UpdateResult {
   explicit operator bool() const { return error.empty(); }
 };
 
-// Best first. The installed payload is never a plan: it is the fallback, so a
-// rejected candidate cannot pin the user to a version the catalog moved past.
+// The one build to install, the newest known; no older build follows it.
 struct UpdateCandidatePlan {
   ExpectedPayloadIdentity identity;
   bool exact_supported = false;

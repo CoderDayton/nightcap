@@ -217,6 +217,7 @@ bool ValidateAndMap(const ValueMap& yaml, ValueMap* environment,
       "network.proxy_username",
       "network.proxy_password",
       "network.ca_bundle",
+      // Retired with Fleasion: still accepted so old configs load, and ignored.
       "integrations.fleasion.enabled",
       "integrations.fleasion.proxy_mode",
       "integrations.fleasion.proxy_port",
@@ -703,9 +704,6 @@ bool ValidateAndMap(const ValueMap& yaml, ValueMap* environment,
            std::pair<std::string_view, std::string_view>(
                "integrations.discord_rpc.enabled",
                "MOCKTAIL_DISCORD_RPC_ENABLED"),
-           {"integrations.fleasion.enabled", "MOCKTAIL_FLEASION_ENABLED"},
-           {"integrations.fleasion.clear_cache_on_launch",
-            "MOCKTAIL_FLEASION_CLEAR_CACHE_ON_LAUNCH"},
            {"auth.use_libsecret", "MOCKTAIL_USE_LIBSECRET"},
            {"launcher.open_game_directly", "NIGHTCAP_OPEN_GAME_DIRECTLY"},
            {"integrations.discord_rpc.show_place_name",
@@ -727,15 +725,6 @@ bool ValidateAndMap(const ValueMap& yaml, ValueMap* environment,
       return false;
     }
     (*environment)[std::string(variable)] = parsed ? "1" : "0";
-  }
-  for (const auto& [key, variable] : {
-           std::pair<std::string_view, std::string_view>(
-               "integrations.fleasion.proxy_mode", "MOCKTAIL_FLEASION_PROXY_MODE"),
-           {"integrations.fleasion.proxy_port", "MOCKTAIL_FLEASION_PROXY_PORT"},
-           {"integrations.fleasion.ca_certificate", "MOCKTAIL_FLEASION_CA_CERTIFICATE"},
-       }) {
-    if (const auto configured = value(key))
-      (*environment)[std::string(variable)] = *configured;
   }
   if (const auto app = value("integrations.discord_rpc.app")) {
     if (*app != "nightcap" && *app != "roblox") {
@@ -1053,10 +1042,6 @@ RuntimeConfigLoadResult Resolve(const Environment& environment, ValueMap yaml,
     result.error = "GameMode policy is invalid";
   } else if (!result.config.performance().physics_worker_mode_valid) {
     result.error = "physics worker policy is invalid";
-  } else if (!result.config.fleasion_valid()) {
-    result.error = "Fleasion configuration is invalid: use proxy_mode env or hosts, "
-                   "a port from 1 to 65535, an absolute CA certificate path, and "
-                   "no conflicting system/fixed proxy";
   } else if (!result.config.ca_bundle_valid()) {
     result.error = "CA bundle path is invalid";
   } else if (!result.config.discord_rpc_valid()) {
@@ -1092,10 +1077,6 @@ bool ExportRuntimeConfigEnvironment(const RuntimeConfig& config,
                                     std::string* error) {
   if (!RuntimeConfig::IsValidPresentMode(config.present_mode())) {
     if (error != nullptr) *error = "cannot export an invalid present mode";
-    return false;
-  }
-  if (!config.fleasion_valid()) {
-    if (error != nullptr) *error = "cannot export invalid Fleasion configuration";
     return false;
   }
   if (!config.device_profile_valid()) {
@@ -1298,23 +1279,6 @@ bool ExportRuntimeConfigEnvironment(const RuntimeConfig& config,
     return false;
   }
   if (config.mangohud() && !SetEnvironmentValue("MANGOHUD", "1", error)) {
-    return false;
-  }
-  if (!SetEnvironmentValue("MOCKTAIL_FLEASION_ENABLED",
-                           config.fleasion_enabled() ? "1" : "0", error) ||
-      !SetEnvironmentValue("MOCKTAIL_FLEASION_PROXY_MODE",
-                           config.fleasion_proxy_mode(), error) ||
-      !SetEnvironmentValue("MOCKTAIL_FLEASION_PROXY_PORT",
-                           std::to_string(config.fleasion_proxy_port()), error) ||
-      !SetEnvironmentValue("MOCKTAIL_FLEASION_CLEAR_CACHE_ON_LAUNCH",
-                           config.fleasion_clear_cache_on_launch() ? "1" : "0",
-                           error))
-    return false;
-  if (config.fleasion_ca_certificate()) {
-    if (!SetEnvironmentValue("MOCKTAIL_FLEASION_CA_CERTIFICATE",
-                             config.fleasion_ca_certificate()->string(), error))
-      return false;
-  } else if (!UnsetEnvironmentValue("MOCKTAIL_FLEASION_CA_CERTIFICATE", error)) {
     return false;
   }
   if (config.ca_bundle().has_value()) {

@@ -28,9 +28,15 @@ struct PayloadUpdatePreflightResult {
   explicit operator bool() const { return error.empty(); }
 };
 
+// Startup keeps a runnable Roblox unless `install_waiting`, set when Roblox
+// refuses the installed build.
 PayloadUpdatePreflightResult RunPayloadUpdatePreflight(
     const Environment& environment, const RuntimePaths& paths,
-    bool force_run_latest = false);
+    bool force_run_latest = false, bool install_waiting = false);
+
+// Home's Update: checks, downloads, installs and tests the newest Roblox.
+PayloadUpdatePreflightResult RunRobloxUpdate(const Environment& environment,
+                                             const RuntimePaths& paths);
 
 // Turns the updater's failure into dialog text: its FAQ hint as a sentence
 // first, then the underlying error without the updater's internal prefixes.

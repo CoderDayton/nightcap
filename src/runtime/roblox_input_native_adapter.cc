@@ -4,6 +4,8 @@
 
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
+#include <cstring>
 #include <string>
 #include <utility>
 #include <vector>
@@ -12,8 +14,7 @@ namespace mocktail {
 namespace runtime {
 namespace {
 
-constexpr std::uint8_t kMouseBehaviorLockCenter = 1;
-constexpr std::uint8_t kMouseBehaviorLockCurrentPosition = 2;
+constexpr int kMouseBehaviorLockCurrentPosition = 2;
 
 constexpr char kNativeInputClassName[] =
     "com/roblox/engine/jni/NativeInputInterface";
@@ -181,17 +182,15 @@ Status RobloxInputNativeAdapter::GetMainWindowMouseLock(
   mouse_lock->center = symbols_.get_main_window_is_mouse_locked_center(
                            env, native_input_class_) == JNI_TRUE;
   status = CheckJniException(env, "nativeGetMainWindowIsMouseLockedCenter");
-  if (!status.ok() || symbols_.mouse_lock_compare == nullptr) {
+  if (!status.ok() || !symbols_.mouse_behavior.has_value()) {
     return status;
   }
-  volatile std::uint8_t* compare = symbols_.mouse_lock_compare;
-  *compare = kMouseBehaviorLockCurrentPosition;
-  mouse_lock->current_position =
-      symbols_.get_main_window_is_mouse_locked_center(
-          env, native_input_class_) == JNI_TRUE;
-  *compare = kMouseBehaviorLockCenter;
-  mouse_lock->reports_current_position = true;
-  return CheckJniException(env, "nativeGetMainWindowIsMouseLockedCenter");
+  if (const auto behavior = ReadMouseBehavior(*symbols_.mouse_behavior)) {
+    mouse_lock->current_position =
+        *behavior == kMouseBehaviorLockCurrentPosition;
+    mouse_lock->reports_current_position = true;
+  }
+  return status;
 }
 
 Status RobloxInputNativeAdapter::QueryCurrentTextBoxInfo(
@@ -599,6 +598,12 @@ Status RobloxInputRuntime::Initialize(RobloxInputViewport viewport,
                "  [input] typed production input ready: mouse=1 touch=1 "
                "keyboard=1 text=1 gamepad=%d\n",
                SupportsGamepads() ? 1 : 0);
+  const char* trace = std::getenv("NIGHTCAP_INPUT_TRACE");
+  if (trace != nullptr && trace[0] != '\0' && std::strcmp(trace, "0") != 0) {
+    router_.SetTraceEnabled(true);
+    std::fprintf(stderr, "  [input] NIGHTCAP_INPUT_TRACE on: one line per "
+                         "input event\n");
+  }
   return Status::Ok();
 }
 

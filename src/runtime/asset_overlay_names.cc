@@ -89,29 +89,5 @@ std::size_t DisableAssetNameMappings(std::uint8_t* data, std::size_t size,
   return changed;
 }
 
-bool OverlayHasSkyBody(const std::filesystem::path& overlay_dir,
-                       std::string_view body) {
-  if (overlay_dir.empty()) return false;
-  std::error_code error;
-  return std::filesystem::is_regular_file(
-      overlay_dir / "content" / "sky" / (std::string(body) + ".jpg"), error);
-}
-
-bool OverlayHasCustomSky(const std::filesystem::path& overlay_dir) {
-  if (overlay_dir.empty()) return false;
-  const std::filesystem::path sky =
-      overlay_dir / "content" / "android" / "textures" / "sky";
-  for (const char* prefix : {"sky512_", "indoor512_"}) {
-    for (const char* face : {"bk", "dn", "ft", "lf", "rt", "up"}) {
-      std::error_code error;
-      if (!std::filesystem::is_regular_file(
-              sky / (std::string(prefix) + face + ".tex"), error)) {
-        return false;
-      }
-    }
-  }
-  return true;
-}
-
 }  // namespace runtime
 }  // namespace mocktail

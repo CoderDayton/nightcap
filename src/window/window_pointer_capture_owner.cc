@@ -209,11 +209,17 @@ bool WindowPointerCaptureOwner::Pump(bool text_input_active) {
   }
   const bool roblox_pans = !query_ok || !mouse_lock.reports_current_position ||
                            mouse_lock.current_position;
-  const bool right_drag_active = right_button_held_ && game_session_active_ &&
+  if (right_release_hold_ &&
+      (right_button_held_ || NowMs() - right_release_ms_ >= kRightDragReleaseHoldMs)) {
+    right_release_hold_ = false;
+  }
+  const bool right_drag_active = (right_button_held_ || right_release_hold_) &&
+                                 game_session_active_ &&
                                  (roblox_pans || right_drag_panning_);
   right_drag_panning_ =
       right_drag_active && !text_input_active &&
       (right_drag_panning_ || (query_ok && mouse_lock.current_position));
+  right_drag_capturing_ = right_drag_active && !text_input_active;
   // Roblox can keep Shift Lock active while chat has text focus. Honor that
   // native lock so camera motion stays relative and cannot leave the window.
   // Text editing only suppresses the host's fallback RMB camera capture.
@@ -318,6 +324,10 @@ bool WindowPointerCaptureOwner::OnRightButton(
   const bool anchor =
       pressed && backend_ != nullptr && !right_button_held_ && !captured_;
   if (anchor) backend_->SetPressAnchor(position);
+  if (!pressed && right_button_held_ && right_drag_capturing_) {
+    right_release_hold_ = true;
+    right_release_ms_ = NowMs();
+  }
   right_button_held_ = pressed;
   const bool applied = Pump(text_input_active);
   if (anchor) backend_->SetPressAnchor(std::nullopt);
@@ -342,6 +352,7 @@ bool WindowPointerCaptureOwner::OnFocusLost() {
   focused_ = false;
   desktop_shows_roblox_cursor_.store(false, std::memory_order_relaxed);
   right_button_held_ = false;
+  right_release_hold_ = false;
   position_lock_pending_ = false;
   position_lock_active_ = false;
   // The pointer now belongs to whichever window took focus.
@@ -353,6 +364,7 @@ bool WindowPointerCaptureOwner::Shutdown() {
   focused_ = false;
   desktop_shows_roblox_cursor_.store(false, std::memory_order_relaxed);
   right_button_held_ = false;
+  right_release_hold_ = false;
   position_lock_pending_ = false;
   position_lock_active_ = false;
   return Apply(false, CursorShape::kArrow);

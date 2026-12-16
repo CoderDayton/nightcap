@@ -444,7 +444,6 @@ CanaryResult RunReadinessCanary(const CanaryOptions& options) {
                          "MOCKTAIL_IGNORE_WINDOW_CLOSE=1",
                          "MOCKTAIL_DISABLE_SUPPORT_BUNDLE=1",
                          "MOCKTAIL_SKIP_LIBROBLOX_CTORS=0",
-                         "MOCKTAIL_HOST_JNI_SINGLETON_SEED=0",
                          "MOCKTAIL_ENGINE_TRACE=1",
                          "MOCKTAIL_WINDOW_TRACE=1",
                          "MOCKTAIL_EGL_TRACE=1",

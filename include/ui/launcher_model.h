@@ -4,6 +4,7 @@
 #define NIGHTCAP_UI_LAUNCHER_MODEL_H_
 
 #include <cstddef>
+#include <cstdint>
 #include <ctime>
 #include <string>
 #include <string_view>
@@ -87,6 +88,36 @@ std::vector<nightcap::session::PastServer> RecentServers(
 std::string ServerName(const nightcap::session::PastServer& server);
 std::string ServerKind(const nightcap::session::PastServer& server);
 std::string PlayedAgo(std::int64_t played, std::time_t now);
+
+struct UpdateStripFacts {
+  std::string roblox_installed;
+  std::string roblox_newer;
+  bool roblox_refused = false;
+  bool roblox_updating = false;
+  std::string nightcap_version;
+  // Set while a newer Nightcap is out and not yet installed.
+  std::string nightcap_latest;
+  bool nightcap_can_install = false;
+  bool nightcap_installing = false;
+  bool game_running = false;
+};
+
+enum class UpdateStripAction { kNone, kRoblox, kNightcap, kNightcapHowTo };
+
+// One line over Home, Roblox first; an empty title hides it.
+struct UpdateStrip {
+  std::string title;
+  bool urgent = false;
+  std::string button;
+  bool button_enabled = true;
+  UpdateStripAction action = UpdateStripAction::kNone;
+};
+
+UpdateStrip DescribeUpdateStrip(const UpdateStripFacts& facts);
+
+std::string DownloadSizeText(std::uint64_t bytes);
+std::string HomeStatusText(bool game_running, std::string_view roblox_version,
+                           std::uint64_t download_bytes);
 
 }  // namespace nightcap::ui
 

@@ -147,7 +147,8 @@ int ProgressDescriptor() {
 void Usage(std::ostream& output) {
   output << "Usage: mocktail_updater COMMAND [OPTIONS]\n\n"
             "Commands:\n"
-            "  update [--startup-preflight] [--no-latest-check] "
+            "  update [--startup-preflight [--install-waiting]] "
+            "[--no-latest-check] "
             "[--skip-canary] [--download-only]\n"
             "  check-latest\n"
             "  verify-current\n"
@@ -397,6 +398,8 @@ int main(int argc, char** argv) {
     const std::string_view option = argv[index];
     if (option == "--startup-preflight") {
       request.startup_preflight = true;
+    } else if (option == "--install-waiting") {
+      request.install_waiting = true;
     } else if (option == "--no-latest-check") {
       request.check_latest = false;
     } else if (option == "--download-only") {

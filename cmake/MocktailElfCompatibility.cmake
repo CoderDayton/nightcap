@@ -48,7 +48,6 @@ add_library(mocktail_compat STATIC
   ${MOCKTAIL_ELF_COMPAT_ROOT}/src/compat/file_digest_record.cc
   ${MOCKTAIL_ELF_COMPAT_ROOT}/src/compat/build_profile.cc
   ${MOCKTAIL_ELF_COMPAT_ROOT}/src/compat/payload_compatibility.cc
-  ${MOCKTAIL_ELF_COMPAT_ROOT}/src/compat/host_allocator_bridge.cc
   ${MOCKTAIL_ELF_COMPAT_ROOT}/src/compat/host_abi_experiment.cc
   ${MOCKTAIL_ELF_COMPAT_ROOT}/src/compat/host_abi_profile.cc
   ${MOCKTAIL_ELF_COMPAT_ROOT}/src/compat/host_abi_profile_loader.cc

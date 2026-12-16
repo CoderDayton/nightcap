@@ -5,36 +5,45 @@ Release notes on GitHub are taken from the matching section here.
 
 ## [Unreleased]
 
-### Added
+### Roblox
 
-- A launcher opens before Roblox. Home has a Nightcap banner with four quick settings (Edit picks which)
-  and your three latest servers to rejoin, with each game's name and icon. Settings > Appearance sets
-  the banner's background: Nightcap's night scene, Off, or a picture of your own, and the window's
-  opacity, from 50 to 100 percent, so the desktop can show through. Servers lists your
-  history by day and joins a place ID, a roblox.com game page or a server link from a game's server list.
-  "Skip launcher" in the launcher or Settings > Advanced starts Roblox directly. Restarts and links skip it.
-  "Open Roblox links" in Settings > Advanced makes Play and server links on roblox.com open Nightcap.
-  The launcher asks once, the first time it opens, if another app opens them.
-  Settings in the app menu opens the launcher on its settings pages. `--play` starts the game without it.
-  While the game is open Play is grayed out, and Join and Rejoin move the running game to that server.
-- Nightcap remembers the servers you join, with the code of a private server, in `servers.json` in its
-  state folder. `launcher.server_history` sets how many it keeps: 20 by default, up to 100, or 0 for none.
+- **One build for everyone:** updates install the newest Roblox. A failed test launch is logged, not undone.
+- **No waiting on updates at start:** Home shows a newer Roblox or Nightcap with an Update button. Updates
+  install at startup only once the installed build can no longer join.
+- **Overlay is back:** server notice, ping and FPS show again. Ping is blank when unmeasured.
+- **Fleasion and skies are gone:** Fleasion support, the Sky settings and the sky library are removed.
 
-### Changed
+### Install
 
-- Voice chat records through an Android recorder Nightcap provides, without patching Roblox's microphone
-  code, and game sound now plays through OpenSL ES. A microphone picked in Roblox's menu is now saved to
-  your settings.
+- **Self-update checks:** when the launcher opens and when a game closes.
+- **Download size:** Home shows it while Roblox isn't installed.
 
-### Fixed
+### Launcher
 
-- Enabling lsfg-vk frame generation no longer leaves Roblox with no window. The frame generator's own
-  Vulkan instance and device were adopted as the game's, so Roblox's first frame was never presented.
-- Private server share links open their server, and a Roblox link Nightcap can't open shows why instead of
-  doing nothing.
-- The server notice, ping and FPS on screen show again. Ping is blank when it can't be measured.
-- Fewer stutters while a game loads textures. Moving a streamed texture into a sharper one no longer
-  waits on the CPU for its decode, and upload buffers from one burst are kept for the next.
+- **New launcher:** Home has a banner, four quick settings (Edit picks which) and your last three servers.
+- **Skip launcher:** in the launcher or Settings > Advanced. Restarts, links and `--play` skip it.
+- **Servers:** history by day; join by place ID, game page or server link, even mid-game.
+- **Server history:** kept in `servers.json`, private server codes included. `launcher.server_history` sets
+  how many: 20 by default, up to 100, 0 for none.
+- **Roblox links:** "Open Roblox links" in Settings > Advanced opens roblox.com Play and server links in
+  Nightcap. Private server share links work; a link that can't open says why.
+- **Appearance:** banner background (night scene, Off or your own picture) and window opacity, 50–100%.
+- **Own icons:** the Mac edition's icon set, the same on every desktop.
+
+### Input
+
+- **Camera drags:** the mouse stays captured 50 ms after right-click lets go, so the cursor no longer jumps.
+- **Input trace:** `NIGHTCAP_INPUT_TRACE=1` logs each input event and what Nightcap did with it.
+
+### Audio
+
+- **Voice chat without patching Roblox:** the mic uses Nightcap's own Android recorder, and game sound plays
+  through OpenSL ES. The mic picked in Roblox's menu is saved.
+
+### Graphics
+
+- **lsfg-vk:** enabling its frame generation no longer leaves Roblox with no window.
+- **Fewer texture stutters:** streamed textures no longer stall frames on the CPU decode.
 
 ## [0.6.1] - 2026-12-08
 

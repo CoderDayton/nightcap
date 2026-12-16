@@ -278,7 +278,9 @@ CandidateApprovalResult CreateCandidateApproval(
     result.error = "candidate approval requires a preverified exact payload";
     return result;
   }
-  if (options.canary_logs[0].empty() || options.canary_logs[1].empty() ||
+  // An empty log is a run that did not pass. The build is approved either way:
+  // an older one cannot play either.
+  if (!options.canary_logs[0].empty() &&
       options.canary_logs[0] == options.canary_logs[1]) {
     result.error = "candidate approval requires two distinct canary logs";
     return result;
@@ -316,17 +318,21 @@ CandidateApprovalResult CreateCandidateApproval(
   const auto epoch = std::chrono::duration_cast<std::chrono::seconds>(
                          std::chrono::system_clock::now().time_since_epoch())
                          .count();
+  int successful_runs = 0;
   for (std::size_t index = 0; index < options.canary_logs.size(); ++index) {
+    const bool passed = !options.canary_logs[index].empty();
     const std::string log_sha256 =
-        HashRegularFile(options.canary_logs[index], &result.error);
+        passed ? HashRegularFile(options.canary_logs[index], &result.error)
+               : std::string();
     if (!result.error.empty()) return result;
+    if (passed) ++successful_runs;
     const std::size_t run = index + 1;
     const std::string run_id = payload.payload_id + "-" + std::to_string(run) +
                                "-" + std::to_string(epoch) + "-" +
                                std::to_string(getpid());
     const Json attestation = {
         {"schema_version", 1},
-        {"status", "passed"},
+        {"status", passed ? "passed" : "not-passed"},
         {"canary_tier", "C"},
         {"run", run},
         {"run_id", run_id},
@@ -399,7 +405,7 @@ CandidateApprovalResult CreateCandidateApproval(
       {"runtime_sha256", runtime_sha256},
       {"runtime_build_id", runtime_build_id.build_id},
       {"canary_tier", "C"},
-      {"successful_runs", 2},
+      {"successful_runs", successful_runs},
       {"canary_attestation_sha256",
        Json::array({attestation_hashes[0], attestation_hashes[1]})},
       {"approved_at", UtcTimestamp(static_cast<std::time_t>(epoch))},
@@ -493,7 +499,7 @@ bool ValidateCandidateApproval(const std::filesystem::path& store_root,
       runtime_sha256 != canary_runtime_sha256 ||
       !IsLowerHex(runtime_build_id, 40) ||
       receipt->value("canary_tier", "") != "C" ||
-      receipt->value("successful_runs", 0) != 2 ||
+      !(*receipt)["successful_runs"].is_number_integer() ||
       !receipt->contains("canary_attestation_sha256") ||
       !(*receipt)["canary_attestation_sha256"].is_array() ||
       (*receipt)["canary_attestation_sha256"].size() != 2) {
@@ -502,6 +508,7 @@ bool ValidateCandidateApproval(const std::filesystem::path& store_root,
   }
   std::array<std::string, 2> attestation_hashes;
   std::array<std::string, 2> run_ids;
+  int passed_runs = 0;
   for (std::size_t index = 0; index < 2; ++index) {
     const std::filesystem::path attestation_path =
         store_root / "approvals" /
@@ -513,8 +520,14 @@ bool ValidateCandidateApproval(const std::filesystem::path& store_root,
     attestation_hashes[index] = HashText(bytes, error);
     if (!error->empty()) return false;
     run_ids[index] = attestation->value("run_id", "");
+    const std::string status = attestation->value("status", "");
+    const std::string log_sha256 =
+        attestation->value("readiness_log_sha256", "");
+    const bool passed = status == "passed";
+    if (passed) ++passed_runs;
     if (attestation->value("schema_version", 0) != 1 ||
-        attestation->value("status", "") != "passed" ||
+        (passed ? !IsLowerHex(log_sha256, 64)
+                : status != "not-passed" || !log_sha256.empty()) ||
         attestation->value("canary_tier", "") != "C" ||
         attestation->value("run", 0U) != index + 1 ||
         attestation->value("payload_id", "") != payload.payload_id ||
@@ -525,13 +538,16 @@ bool ValidateCandidateApproval(const std::filesystem::path& store_root,
         attestation->value("runtime_sha256", "") !=
             canary_runtime_sha256 ||
         attestation->value("runtime_build_id", "") != runtime_build_id ||
-        !IsLowerHex(attestation->value("readiness_log_sha256", ""), 64) ||
         !(*receipt)["canary_attestation_sha256"][index].is_string() ||
         (*receipt)["canary_attestation_sha256"][index]
                 .get_ref<const std::string&>() != attestation_hashes[index]) {
       *error = "canary attestation does not match approval evidence";
       return false;
     }
+  }
+  if (receipt->value("successful_runs", -1) != passed_runs) {
+    *error = "approval receipt does not match its canary runs";
+    return false;
   }
   if (run_ids[0].empty() || run_ids[0] == run_ids[1]) {
     *error = "approval canaries do not have distinct run identities";

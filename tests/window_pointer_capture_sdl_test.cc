@@ -135,6 +135,10 @@ class WindowPointerCaptureSdlTest : public testing::Test {
     QueueRightButton(false);
     Pump();
     ASSERT_EQ(releases_, 1);
+    // The capture outlives the release by 50 ms; the game's pump ends it.
+    EXPECT_TRUE(owner_->captured());
+    SDL_Delay(60);
+    EXPECT_TRUE(owner_->Pump(false));
   }
 
   SDL_Window* window_ = nullptr;

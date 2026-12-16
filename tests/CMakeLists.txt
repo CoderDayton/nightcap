@@ -32,9 +32,6 @@ target_link_libraries(runtime_config_test PRIVATE
   GTest::gtest_main
 )
 
-add_executable(fleasion_probe fleasion_probe.cc)
-target_link_libraries(fleasion_probe PRIVATE Mocktail::Services libc_shim)
-mocktail_apply_compile_options(fleasion_probe)
 find_program(MOCKTAIL_TEST_PYTHON python3)
 find_program(MOCKTAIL_TEST_OPENSSL openssl)
 if(MOCKTAIL_TEST_PYTHON)
@@ -43,12 +40,6 @@ if(MOCKTAIL_TEST_PYTHON)
             ${CMAKE_CURRENT_SOURCE_DIR}/payload_import_rollback_test.py)
   set_tests_properties(PayloadImportRollbackTest.PreservesPreviousInstallation
     PROPERTIES TIMEOUT 180)
-endif()
-if(MOCKTAIL_TEST_PYTHON AND MOCKTAIL_TEST_OPENSSL)
-  add_test(NAME FleasionIntegrationTest.ProxyAndTrust
-    COMMAND ${MOCKTAIL_TEST_PYTHON} ${CMAKE_CURRENT_SOURCE_DIR}/fleasion_integration_test.py
-            $<TARGET_FILE:fleasion_probe> ${MOCKTAIL_TEST_OPENSSL})
-  set_tests_properties(FleasionIntegrationTest.ProxyAndTrust PROPERTIES TIMEOUT 45)
 endif()
 
 add_executable(settings_model_test settings_model_test.cc)
@@ -99,12 +90,6 @@ target_link_libraries(plugins_page_model_test PRIVATE
 target_compile_definitions(plugins_page_model_test PRIVATE
   NIGHTCAP_EXAMPLES_DIR="${PROJECT_SOURCE_DIR}/docs/plugins/examples")
 gtest_discover_tests(plugins_page_model_test)
-
-add_executable(sky_pack_test sky_pack_test.cc)
-target_link_libraries(sky_pack_test PRIVATE
-  Mocktail::SettingsModel
-  GTest::gtest_main
-)
 
 add_executable(runtime_config_store_test runtime_config_store_test.cc)
 target_link_libraries(runtime_config_store_test PRIVATE
@@ -380,6 +365,12 @@ target_compile_definitions(native_update_test PRIVATE
   MOCKTAIL_TEST_SOURCE_DIR="${PROJECT_SOURCE_DIR}"
 )
 
+add_executable(roblox_update_offer_test roblox_update_offer_test.cc)
+target_link_libraries(roblox_update_offer_test PRIVATE
+  Mocktail::Update
+  GTest::gtest_main
+)
+
 add_executable(http_download_fixture http_download_fixture.cc)
 target_link_libraries(http_download_fixture PRIVATE Mocktail::Update)
 mocktail_apply_compile_options(http_download_fixture)
@@ -585,12 +576,6 @@ target_link_libraries(roblox_cursor_hook_test PRIVATE
   GTest::gtest_main
 )
 
-add_executable(roblox_sky_hook_test roblox_sky_hook_test.cc)
-target_link_libraries(roblox_sky_hook_test PRIVATE
-  Mocktail::Runtime
-  GTest::gtest_main
-)
-
 add_executable(roblox_http_failure_body_hook_test
   roblox_http_failure_body_hook_test.cc)
 target_link_libraries(roblox_http_failure_body_hook_test PRIVATE
@@ -618,8 +603,8 @@ target_link_libraries(roblox_cache_test PRIVATE
   GTest::gtest_main
 )
 
-add_executable(fleasion_test fleasion_test.cc)
-target_link_libraries(fleasion_test PRIVATE
+add_executable(ca_bundle_client_settings_test ca_bundle_client_settings_test.cc)
+target_link_libraries(ca_bundle_client_settings_test PRIVATE
   Mocktail::Runtime
   GTest::gtest_main
 )
@@ -1495,12 +1480,6 @@ target_link_libraries(host_abi_experiment_test PRIVATE
   GTest::gtest_main
 )
 
-add_executable(host_allocator_bridge_test host_allocator_bridge_test.cc)
-target_link_libraries(host_allocator_bridge_test PRIVATE
-  Mocktail::Compat
-  GTest::gtest_main
-)
-
 add_executable(bionic_pthread_key_runtime_test
   bionic_pthread_key_runtime_test.cc
 )
@@ -1703,7 +1682,6 @@ gtest_discover_tests(runtime_config_test)
 gtest_discover_tests(runtime_config_editor_test)
 gtest_discover_tests(runtime_config_store_test)
 gtest_discover_tests(settings_model_test)
-gtest_discover_tests(sky_pack_test)
 gtest_discover_tests(cursor_slots_test)
 gtest_discover_tests(sound_slots_test)
 gtest_discover_tests(fflag_presets_test)
@@ -1712,6 +1690,7 @@ gtest_discover_tests(payload_update_preflight_test)
 gtest_discover_tests(apk_provider_test)
 gtest_discover_tests(pinned_apk_provider_test)
 gtest_discover_tests(native_update_test)
+gtest_discover_tests(roblox_update_offer_test)
 gtest_discover_tests(compatibility_catalog_test)
 gtest_discover_tests(support_bundle_runtime_test)
 gtest_discover_tests(vulkan_icd_selection_test)
@@ -1738,14 +1717,13 @@ gtest_discover_tests(runtime_paths_test)
 gtest_discover_tests(asset_overlay_names_test)
 gtest_discover_tests(custom_font_test)
 gtest_discover_tests(roblox_cursor_hook_test)
-gtest_discover_tests(roblox_sky_hook_test)
 gtest_discover_tests(roblox_http_failure_body_hook_test)
 gtest_discover_tests(roblox_mouse_behavior_query_test)
 gtest_discover_tests(cursor_picture_source_test)
 gtest_discover_tests(running_instance_test)
 gtest_discover_tests(roblox_cache_test)
 gtest_discover_tests(android_device_id_test)
-gtest_discover_tests(fleasion_test)
+gtest_discover_tests(ca_bundle_client_settings_test)
 gtest_discover_tests(appimage_menu_entry_test)
 gtest_discover_tests(launch_program_test)
 gtest_discover_tests(single_instance_lock_test)
@@ -1843,7 +1821,6 @@ gtest_discover_tests(build_profile_test)
 gtest_discover_tests(host_abi_profile_test)
 gtest_discover_tests(payload_compatibility_host_abi_gate_test)
 gtest_discover_tests(host_abi_experiment_test)
-gtest_discover_tests(host_allocator_bridge_test)
 gtest_discover_tests(bionic_pthread_key_runtime_test)
 gtest_discover_tests(bionic_atfork_runtime_test)
 gtest_discover_tests(bionic_dns_runtime_test)

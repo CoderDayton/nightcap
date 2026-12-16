@@ -14,8 +14,6 @@ namespace {
 
 using mocktail::runtime::DisableAssetNameMappings;
 using mocktail::runtime::OverlayRbxAssetNames;
-using mocktail::runtime::OverlayHasCustomSky;
-using mocktail::runtime::OverlayHasSkyBody;
 using mocktail::runtime::WithoutShippedAssets;
 
 class TemporaryDirectory {
@@ -155,41 +153,6 @@ TEST(AssetOverlayNamesTest, KeepsNamesOfFilesRobloxShipsMapped) {
                 "rbxasset://textures/sky/white.png",
             }));
   EXPECT_EQ(WithoutShippedAssets(names, {}), names);
-}
-
-void WriteFaces(const std::filesystem::path& overlay, const char* prefix) {
-  for (const char* face : {"bk", "dn", "ft", "lf", "rt", "up"}) {
-    WriteFile(overlay / "content/android/textures/sky" /
-              (std::string(prefix) + face + ".tex"));
-  }
-}
-
-TEST(CustomSkyTest, NeedsAllSixSkyAndIndoorFaces) {
-  TemporaryDirectory temporary;
-  EXPECT_FALSE(OverlayHasCustomSky(temporary.path()));
-  WriteFaces(temporary.path(), "sky512_");
-  WriteFaces(temporary.path(), "indoor512_");
-  EXPECT_TRUE(OverlayHasCustomSky(temporary.path()));
-  std::filesystem::remove(temporary.path() /
-                          "content/android/textures/sky/indoor512_up.tex");
-  EXPECT_FALSE(OverlayHasCustomSky(temporary.path()));
-  EXPECT_FALSE(OverlayHasCustomSky({}));
-}
-
-TEST(CustomSkyTest, FindsASunOrMoonOnItsOwn) {
-  TemporaryDirectory temporary;
-  EXPECT_FALSE(OverlayHasSkyBody(temporary.path(), "sun"));
-  WriteFile(temporary.path() / "content/sky/sun.jpg");
-  EXPECT_TRUE(OverlayHasSkyBody(temporary.path(), "sun"));
-  EXPECT_FALSE(OverlayHasSkyBody(temporary.path(), "moon"));
-  EXPECT_FALSE(OverlayHasSkyBody({}, "sun"));
-}
-
-// An indoor sky alone only feeds reflections; games keep their own sky.
-TEST(CustomSkyTest, AnIndoorSkyAloneIsNotACustomSky) {
-  TemporaryDirectory temporary;
-  WriteFaces(temporary.path(), "indoor512_");
-  EXPECT_FALSE(OverlayHasCustomSky(temporary.path()));
 }
 
 }  // namespace

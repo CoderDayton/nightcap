@@ -1173,10 +1173,50 @@ TEST_F(UpdateCoordinatorDownloadTest,
   EXPECT_EQ(state["active"]["version_code"], 100);
 }
 
-// A staged update whose canary failed stays skipped on later launches, and
-// startup never asks the provider for the latest version.
+// A working Roblox starts at once; Home's Update installs the newer one.
+TEST_F(UpdateCoordinatorDownloadTest, StartupKeepsAWorkingRobloxUntilAsked) {
+  const auto original = ReadFile(paths.data_root / "current.json");
+  const auto attempts = temporary.root() / "attempts";
+  paths.runtime_binary = std::filesystem::read_symlink("/proc/self/exe");
+  paths.runtime_launcher = temporary.root() / "canary.sh";
+  Write(paths.runtime_launcher,
+        "#!/bin/sh\nprintf x >> '" + attempts.string() + "'\nexit 0\n");
+  ASSERT_EQ(chmod(paths.runtime_launcher.c_str(), 0700), 0);
+  UpdateRequest request;
+  request.startup_preflight = true;
+  const auto kept = RunUpdate(paths, request, &provider);
+  ASSERT_TRUE(kept) << kept.error;
+  EXPECT_FALSE(kept.changed);
+  EXPECT_EQ(ReadFile(paths.data_root / "current.json"), original);
+  EXPECT_EQ(provider.downloads, 0);
+  EXPECT_FALSE(std::filesystem::exists(attempts));
+
+  request.install_waiting = true;
+  const auto installed = RunUpdate(paths, request, &provider);
+  ASSERT_TRUE(installed) << installed.error;
+  EXPECT_TRUE(installed.changed);
+  EXPECT_NE(ReadFile(paths.data_root / "current.json"), original);
+}
+
+// Roblox refuses the installed build: startup looks for the newest even when
+// the background run never downloaded it.
+TEST_F(UpdateCoordinatorDownloadTest, InstallWaitingFetchesTheNewestRelease) {
+  PayloadStore store(paths.data_root, paths.compatibility_manifest);
+  ASSERT_TRUE(store.Promote("200-" + std::string(40, 'b')));
+  provider.latest = {"2.300.0", 300, {}};
+  UpdateRequest request;
+  request.startup_preflight = true;
+  request.install_waiting = true;
+  const auto result = RunUpdate(paths, request, &provider);
+  ASSERT_TRUE(result) << result.error;
+  EXPECT_EQ(provider.checks, 1);
+  EXPECT_EQ(provider.requested_versions, std::vector<std::uint64_t>({300}));
+}
+
+// A staged update whose test launch fails is installed all the same, tested
+// once, and an ordinary startup never asks the provider for the latest version.
 TEST_F(UpdateCoordinatorDownloadTest,
-       StartupTriesAStagedUpdateOnceWithoutRemoteDiscovery) {
+       StartupInstallsAStagedUpdateEvenWhenItsTestFails) {
   const auto original = ReadFile(paths.data_root / "current.json");
   const auto attempts = temporary.root() / "attempts";
   paths.runtime_binary = std::filesystem::read_symlink("/proc/self/exe");
@@ -1186,61 +1226,47 @@ TEST_F(UpdateCoordinatorDownloadTest,
   ASSERT_EQ(chmod(paths.runtime_launcher.c_str(), 0700), 0);
   UpdateRequest request;
   request.startup_preflight = true;
-  for (int launch = 1; launch <= 2; ++launch) {
-    const auto result = RunUpdate(paths, request, &provider);
-    ASSERT_TRUE(result) << result.error;
-    EXPECT_TRUE(result.stale);
-    EXPECT_EQ(provider.checks, 0);
-    EXPECT_EQ(ReadFile(attempts), "x");
-    EXPECT_EQ(ReadFile(paths.data_root / "current.json"), original);
-  }
-  EXPECT_EQ(RetryKeys(paths.data_root, "rejected:").size(), 1U);
-  EXPECT_FALSE(std::filesystem::exists(paths.data_root / "rejections"));
+  request.install_waiting = true;
+  const auto first = RunUpdate(paths, request, &provider);
+  ASSERT_TRUE(first) << first.error;
+  EXPECT_TRUE(first.changed);
+  EXPECT_FALSE(first.stale);
+  EXPECT_NE(first.message.find("failed its test launch"), std::string::npos)
+      << first.message;
+  EXPECT_NE(ReadFile(paths.data_root / "current.json"), original);
+  const int checks = provider.checks;
+  request.install_waiting = false;
+  const auto second = RunUpdate(paths, request, &provider);
+  ASSERT_TRUE(second) << second.error;
+  EXPECT_FALSE(second.changed);
+  EXPECT_EQ(provider.checks, checks);
+  EXPECT_EQ(ReadFile(attempts), "x");
+  EXPECT_EQ(RetryKeys(paths.data_root, "rejected:").size(), 0U);
   const auto state = ReadStateFile(paths.data_root / "update.json");
+  EXPECT_EQ(state["active"]["version_code"], 200);
   ASSERT_TRUE(state.contains("latest_rejected"));
   EXPECT_EQ(state["latest_rejected"]["version_code"], 200);
   EXPECT_EQ(state["latest_rejected"]["runtime_build_id"],
             compat::ReadElfBuildId(paths.runtime_binary.string()).build_id);
 }
 
-// A fresh install that runs out of candidates names why each one failed, not
-// only the last.
-TEST_F(UpdateCoordinatorDownloadTest, AFailedInstallNamesEveryRejection) {
+// A failed fresh install names why, and tries no older build after it.
+TEST_F(UpdateCoordinatorDownloadTest, AFailedInstallNamesTheReason) {
   std::filesystem::remove(paths.data_root / "current.json");
   provider.latest = {"2.300.0", 300, {}};
   paths.runtime_binary = std::filesystem::read_symlink("/proc/self/exe");
   paths.runtime_launcher = temporary.root() / "canary.sh";
   Write(paths.runtime_launcher, "#!/bin/sh\nexit 1\n");
   ASSERT_EQ(chmod(paths.runtime_launcher.c_str(), 0700), 0);
-  // Startup skips discovery; an explicit check tries the latest, then the
-  // catalog.
   const auto result = RunUpdate(paths, UpdateRequest{}, &provider);
   ASSERT_FALSE(result);
   EXPECT_NE(result.error.find("2.300.0"), std::string::npos) << result.error;
   EXPECT_NE(result.error.find("network unavailable"), std::string::npos)
       << result.error;
-  EXPECT_NE(result.error.find("2.200.0"), std::string::npos) << result.error;
+  EXPECT_EQ(result.error.find("2.200.0"), std::string::npos) << result.error;
+  EXPECT_EQ(provider.requested_versions, (std::vector<std::uint64_t>{300}));
 }
 
-TEST_F(UpdateCoordinatorDownloadTest, InstallingTheRejectedBuildClearsIt) {
-  paths.runtime_binary = std::filesystem::read_symlink("/proc/self/exe");
-  paths.runtime_launcher = temporary.root() / "canary.sh";
-  Write(paths.runtime_launcher, "#!/bin/sh\nexit 1\n");
-  ASSERT_EQ(chmod(paths.runtime_launcher.c_str(), 0700), 0);
-  UpdateRequest request;
-  request.startup_preflight = true;
-  ASSERT_TRUE(RunUpdate(paths, request, &provider));
-  auto state = ReadStateFile(paths.data_root / "update.json");
-  ASSERT_TRUE(state.contains("latest_rejected"));
-  state.erase("retry_after");
-  ASSERT_TRUE(WriteStateFile(paths.data_root / "update.json", state));
-  request.run_canary = false;
-  const auto result = RunUpdate(paths, request, &provider);
-  ASSERT_TRUE(result) << result.error;
-  EXPECT_TRUE(result.changed);
-  EXPECT_FALSE(ReadStateFile(paths.data_root / "update.json")
-                   .contains("latest_rejected"));
-}
 
 TEST_F(UpdateCoordinatorDownloadTest,
        ActivatesDownloadedReleaseWhenMetadataIsUnavailable) {
@@ -1262,7 +1288,7 @@ TEST_F(UpdateCoordinatorDownloadTest,
 }
 
 TEST_F(UpdateCoordinatorDownloadTest,
-       FreshStartupDownloadsTheSupportedVersionFirst) {
+       FreshStartupDownloadsOnlyTheSupportedVersion) {
   paths.data_root = temporary.root() / "fresh-store";
   provider.latest = {"2.999.0", 999, {}};
   UpdateRequest request;
@@ -1270,8 +1296,8 @@ TEST_F(UpdateCoordinatorDownloadTest,
   const auto result = RunUpdate(paths, request, &provider);
   EXPECT_FALSE(result);
   EXPECT_EQ(provider.checks, 0);
-  // The older supported build follows when the pinned one cannot be had.
-  EXPECT_EQ(provider.requested_versions, (std::vector<std::uint64_t>{200, 100}));
+  // No older build follows when the pinned one cannot be had.
+  EXPECT_EQ(provider.requested_versions, (std::vector<std::uint64_t>{200}));
   EXPECT_EQ(ReadStateFile(paths.data_root / "update.json")["metadata_status"],
             "deferred");
 }
@@ -1279,10 +1305,16 @@ TEST_F(UpdateCoordinatorDownloadTest,
 // Being behind the pin leaves the update blocked, but only a newer Roblox
 // actually seen published means joins can be refused.
 TEST_F(UpdateCoordinatorDownloadTest, OnlyAPublishedReleaseMakesTheInstallOutdated) {
-  paths.runtime_binary = std::filesystem::read_symlink("/proc/self/exe");
-  paths.runtime_launcher = temporary.root() / "canary.sh";
-  Write(paths.runtime_launcher, "#!/bin/sh\nexit 1\n");
-  ASSERT_EQ(chmod(paths.runtime_launcher.c_str(), 0700), 0);
+  // A pin the mirror cannot serve yet keeps the installed build.
+  auto catalog = ReadStateFile(paths.compatibility_manifest);
+  catalog["profiles"].push_back({{"version_name", "2.300.0"},
+                                 {"version_code", 300},
+                                 {"abi", compat::kGuestAbi},
+                                 {"elf_build_id", std::string(40, 'c')},
+                                 {"status", "supported"},
+                                 {"default_allowed", true},
+                                 {"allow_legacy_binary_patches", false}});
+  Write(paths.compatibility_manifest, catalog.dump());
   UpdateRequest startup;
   startup.startup_preflight = true;
   auto result = RunUpdate(paths, startup, &provider);
@@ -1314,6 +1346,7 @@ TEST_F(UpdateCoordinatorDownloadTest, StartupBacksOffAPinThatCannotBeDownloaded)
   ASSERT_TRUE(store.Promote("200-" + std::string(40, 'b')));
   UpdateRequest startup;
   startup.startup_preflight = true;
+  startup.install_waiting = true;
   for (int launch = 1; launch <= 2; ++launch) {
     const auto result = RunUpdate(paths, startup, &provider);
     ASSERT_TRUE(result) << result.error;
@@ -1356,6 +1389,7 @@ TEST_F(UpdateCoordinatorDownloadTest, ReadsTheStableBuildsBackoffsAndKeepsThem) 
 
   UpdateRequest startup;
   startup.startup_preflight = true;
+  startup.install_waiting = true;
   ASSERT_TRUE(RunUpdate(paths, startup, &provider));
 
   state = ReadStateFile(paths.data_root / "update.json");
@@ -1605,9 +1639,8 @@ TEST(BackgroundUpdateProcessTest, RefusesToRunWhenItsParentIsAlreadyGone) {
   EXPECT_EQ(WEXITSTATUS(status), 1);
 }
 
-// A rejected candidate used to end the update, leaving the user on whatever
-// was installed.
-TEST(UpdateCandidatePlanTest, FallsBackToTheNewestSupportedProfile) {
+// One build for everyone: the newest, with no older build behind it.
+TEST(UpdateCandidatePlanTest, TheNewestBuildIsTheOnlyCandidate) {
   const auto profiles = CatalogFixture();
   const ProviderVersion latest{"2.736.1408", 2998, {}};
   const PayloadStoreResult current = InstalledFixture("2.725.1142", 2546);
@@ -1616,14 +1649,9 @@ TEST(UpdateCandidatePlanTest, FallsBackToTheNewestSupportedProfile) {
       PlanUpdateCandidates(profiles, profiles.back(), &latest, current,
                            current);
 
-  ASSERT_EQ(plans.size(), 3U);
+  ASSERT_EQ(plans.size(), 1U);
   EXPECT_EQ(plans[0].identity.version_code, 2998U);
   EXPECT_FALSE(plans[0].exact_supported);
-  EXPECT_EQ(plans[2].identity.version_code, 2628U);
-  EXPECT_EQ(plans[1].identity.version_code, 2908U);
-  EXPECT_TRUE(plans[1].exact_supported);
-  EXPECT_EQ(plans[1].identity.exact_build_id,
-            "63c5109637b7d7b2bdb8ed8f858023ff5ef49326");
 }
 
 TEST(UpdateCandidatePlanTest, OffersTheLatestOnceWhenItIsExactSupported) {
@@ -1635,10 +1663,11 @@ TEST(UpdateCandidatePlanTest, OffersTheLatestOnceWhenItIsExactSupported) {
       PlanUpdateCandidates(profiles, profiles.back(), &latest, current,
                            current);
 
-  ASSERT_EQ(plans.size(), 2U);
+  ASSERT_EQ(plans.size(), 1U);
   EXPECT_EQ(plans[0].identity.version_code, 2908U);
   EXPECT_TRUE(plans[0].exact_supported);
-  EXPECT_EQ(plans[1].identity.version_code, 2628U);
+  EXPECT_EQ(plans[0].identity.exact_build_id,
+            "63c5109637b7d7b2bdb8ed8f858023ff5ef49326");
 }
 
 TEST(UpdateCandidatePlanTest, NeverDowngradesARunnablePayload) {
@@ -1655,22 +1684,17 @@ TEST(UpdateCandidatePlanTest, NeverDowngradesARunnablePayload) {
                   .empty());
 }
 
-// A pinned build the mirror does not carry yet must not strand a fresh
-// install: older supported builds follow it, newest first.
-TEST(UpdateCandidatePlanTest, FallsBackThroughOlderSupportedBuilds) {
+// Without the provider's answer the pinned build is the newest known.
+TEST(UpdateCandidatePlanTest, AFreshInstallGetsOnlyThePinnedBuild) {
   const auto profiles = CatalogFixture();
 
   const std::vector<UpdateCandidatePlan> plans = PlanUpdateCandidates(
       profiles, profiles.back(), nullptr, PayloadStoreResult{},
       PayloadStoreResult{});
 
-  ASSERT_EQ(plans.size(), 3U);
+  ASSERT_EQ(plans.size(), 1U);
   EXPECT_EQ(plans[0].identity.version_code, 2908U);
-  EXPECT_EQ(plans[1].identity.version_code, 2628U);
-  EXPECT_EQ(plans[2].identity.version_code, 2546U);
-  for (const UpdateCandidatePlan& plan : plans) {
-    EXPECT_TRUE(plan.exact_supported);
-  }
+  EXPECT_TRUE(plans[0].exact_supported);
 }
 
 TEST(UpdateCandidatePlanTest, InstallsTheSupportedProfileWithoutAProvider) {
@@ -1681,9 +1705,8 @@ TEST(UpdateCandidatePlanTest, InstallsTheSupportedProfileWithoutAProvider) {
       PlanUpdateCandidates(profiles, profiles.back(), nullptr, current,
                            current);
 
-  ASSERT_EQ(plans.size(), 2U);
+  ASSERT_EQ(plans.size(), 1U);
   EXPECT_EQ(plans[0].identity.version_code, 2908U);
-  EXPECT_EQ(plans[1].identity.version_code, 2628U);
 }
 
 TEST(UpdateCandidatePlanTest, ReusesAnApprovedPayloadForTheSameVersion) {
@@ -2751,6 +2774,7 @@ class UpdateCoordinatorTest : public PayloadStorePromotionTest {
     paths.compatibility_manifest = compatibility;
     paths.runtime_binary = runtime;
     request.startup_preflight = true;
+    request.install_waiting = true;
     request.check_latest = false;
     request.run_canary = true;
     script = temporary.root() / "canary.sh";
@@ -2789,30 +2813,6 @@ class UpdateCoordinatorTest : public PayloadStorePromotionTest {
     };
   }
 
-  // The rejection key also carries a hash of the manifest and current payload,
-  // so it is matched on everything else. Empty when there is none.
-  std::string Marker() const {
-    const auto identity = compat::ReadElfBuildId(paths.runtime_binary.string());
-    EXPECT_TRUE(identity) << identity.error;
-    const std::string prefix =
-        "rejected:" + newer_id + "-" + identity.build_id + "-";
-    const std::string suffix =
-        "-" +
-        std::string(CanaryGraphicsBackendName(request.canary_graphics_backend));
-    for (const std::string& key : RetryKeys(root, prefix)) {
-      if (key.size() > prefix.size() + suffix.size() &&
-          key.compare(key.size() - suffix.size(), suffix.size(), suffix) == 0) {
-        return key;
-      }
-    }
-    return {};
-  }
-
-  bool Holds(const std::string& key) const {
-    const auto keys = RetryKeys(root, "rejected:");
-    return !key.empty() && std::find(keys.begin(), keys.end(), key) != keys.end();
-  }
-
   std::string CurrentId() const {
     PayloadStore store(root, compatibility, paths.runtime_binary);
     const auto current = store.VerifyCurrent();
@@ -2820,16 +2820,23 @@ class UpdateCoordinatorTest : public PayloadStorePromotionTest {
     return current.payload_id;
   }
 
-  void RejectOnce() {
+  std::uint64_t RejectedVersion() const {
+    const auto state = ReadStateFile(root / "update.json");
+    if (!state.contains("latest_rejected")) return 0;
+    return state["latest_rejected"].value("version_code", std::uint64_t{0});
+  }
+
+  void FailOnce(int spawn_error = 0) {
     WriteScript(false);
-    request.canary_spawn = Spawn();
+    request.canary_spawn = Spawn(spawn_error);
     const auto result = RunUpdate(paths, request);
     ASSERT_TRUE(result) << result.error;
-    EXPECT_FALSE(result.changed);
-    EXPECT_EQ(result.payload_id, active_id);
-    EXPECT_EQ(CurrentId(), active_id);
+    EXPECT_TRUE(result.changed);
+    EXPECT_EQ(result.payload_id, newer_id);
+    EXPECT_EQ(CurrentId(), newer_id);
     EXPECT_EQ(spawns, 1);
-    EXPECT_FALSE(Marker().empty());
+    EXPECT_EQ(RejectedVersion(), 2908U);
+    EXPECT_EQ(RetryKeys(root, "rejected:").size(), 0U);
     WriteScript();
   }
 
@@ -2851,34 +2858,57 @@ class UpdateCoordinatorTest : public PayloadStorePromotionTest {
   int spawns = 0;
 };
 
-TEST_P(UpdateCoordinatorTest, BackgroundDownloadReportsARejectedCandidate) {
-  RejectOnce();
-  request.startup_preflight = false;
-  request.download_only = true;
-  const auto result = RunUpdate(paths, request);
-  ASSERT_TRUE(result) << result.error;
-  EXPECT_NE(result.message.find("already failed probation"), std::string::npos)
-      << result.message;
-  EXPECT_EQ(ReadStateFile(root / "update.json")["phase"], "blocked");
-}
-
-TEST_P(UpdateCoordinatorTest, RetriesTheSameCandidateOnNextStartupAfterEagain) {
-  request.canary_spawn = Spawn(EAGAIN);
-  const auto first = RunUpdate(paths, request);
-  ASSERT_TRUE(first) << first.error;
-  EXPECT_FALSE(first.changed);
-  EXPECT_EQ(first.payload_id, active_id);
-  EXPECT_EQ(CurrentId(), active_id);
-  EXPECT_EQ(spawns, 1);
-  EXPECT_TRUE(Marker().empty());
-
+TEST_P(UpdateCoordinatorTest, AFailedTestLaunchStillInstallsTheBuild) {
+  FailOnce();
   const auto second = RunUpdate(paths, request);
   ASSERT_TRUE(second) << second.error;
-  EXPECT_TRUE(second.changed);
-  EXPECT_EQ(second.payload_id, newer_id);
+  EXPECT_FALSE(second.changed);
   EXPECT_EQ(CurrentId(), newer_id);
-  EXPECT_EQ(spawns, 2);
-  EXPECT_TRUE(Marker().empty());
+  EXPECT_EQ(spawns, 1) << "an installed build is not tested again";
+}
+
+TEST_P(UpdateCoordinatorTest, AnUntestableBuildIsStillInstalled) {
+  request.canary_spawn = Spawn(EAGAIN);
+  const auto result = RunUpdate(paths, request);
+  ASSERT_TRUE(result) << result.error;
+  EXPECT_TRUE(result.changed);
+  EXPECT_EQ(CurrentId(), newer_id);
+  EXPECT_EQ(spawns, 1);
+  EXPECT_NE(result.message.find("could not be tested"), std::string::npos)
+      << result.message;
+}
+
+TEST_P(UpdateCoordinatorTest, ASpawnFailureStillInstallsTheBuild) {
+  FailOnce(ENOEXEC);
+}
+
+TEST_P(UpdateCoordinatorTest, APassingTestLaunchClearsAnOldRejection) {
+  auto state = ReadStateFile(root / "update.json");
+  if (!state.is_object()) state = nlohmann::json::object();
+  state["latest_rejected"] = {{"version_name", "2.734.917"},
+                              {"version_code", 2908},
+                              {"runtime_build_id", std::string(40, 'f')}};
+  ASSERT_TRUE(WriteStateFile(root / "update.json", state));
+  request.canary_spawn = Spawn();
+  const auto result = RunUpdate(paths, request);
+  ASSERT_TRUE(result) << result.error;
+  EXPECT_TRUE(result.changed);
+  EXPECT_EQ(RejectedVersion(), 0U);
+}
+
+TEST_P(UpdateCoordinatorTest, AnUntestedInstallKeepsTheRejection) {
+  auto state = ReadStateFile(root / "update.json");
+  if (!state.is_object()) state = nlohmann::json::object();
+  state["latest_rejected"] = {{"version_name", "2.734.917"},
+                              {"version_code", 2908},
+                              {"runtime_build_id", std::string(40, 'f')}};
+  ASSERT_TRUE(WriteStateFile(root / "update.json", state));
+  request.run_canary = false;
+  const auto result = RunUpdate(paths, request);
+  ASSERT_TRUE(result) << result.error;
+  EXPECT_TRUE(result.changed);
+  EXPECT_EQ(spawns, 0);
+  EXPECT_EQ(RejectedVersion(), 2908U);
 }
 
 TEST_P(UpdateCoordinatorTest, StartupKeepsTheCurrentPayloadWhenUpdatesAreOff) {
@@ -2901,106 +2931,6 @@ TEST_P(UpdateCoordinatorTest, StartupKeepsTheCurrentPayloadWhenUpdatesAreOff) {
   EXPECT_EQ(CurrentId(), newer_id);
 }
 
-TEST_P(UpdateCoordinatorTest, RealRejectionIsFilteredOnNextStartup) {
-  RejectOnce();
-  const auto second = RunUpdate(paths, request);
-  ASSERT_TRUE(second) << second.error;
-  EXPECT_FALSE(second.changed);
-  EXPECT_EQ(second.payload_id, active_id);
-  EXPECT_EQ(CurrentId(), active_id);
-  EXPECT_EQ(spawns, 1);
-  EXPECT_FALSE(Marker().empty());
-  EXPECT_NE(second.message.find("already failed"), std::string::npos);
-}
-
-// Another build sharing this data, such as the nightly, re-activates the same
-// Roblox version with a new timestamp. The rejection must still hold.
-TEST_P(UpdateCoordinatorTest, RejectionHoldsWhenTheSameVersionIsReactivated) {
-  RejectOnce();
-  auto manifest = nlohmann::json::parse(ReadFile(root / "current.json"));
-  ASSERT_TRUE(manifest.contains("activated_at_epoch"));
-  manifest["activated_at_epoch"] =
-      manifest["activated_at_epoch"].get<std::int64_t>() + 60;
-  Write(root / "current.json", manifest.dump(2) + "\n");
-  const auto second = RunUpdate(paths, request);
-  ASSERT_TRUE(second) << second.error;
-  EXPECT_EQ(CurrentId(), active_id);
-  EXPECT_EQ(spawns, 1);
-  EXPECT_NE(second.message.find("already failed"), std::string::npos);
-}
-
-TEST_P(UpdateCoordinatorTest, DifferentBackendRetriesRejectedCandidate) {
-  RejectOnce();
-  const auto old_marker = Marker();
-  request.canary_graphics_backend = CanaryGraphicsBackend::kOpenGlEs;
-  EXPECT_TRUE(Marker().empty());
-  const auto result = RunUpdate(paths, request);
-  ASSERT_TRUE(result) << result.error;
-  EXPECT_TRUE(result.changed);
-  EXPECT_EQ(CurrentId(), newer_id);
-  EXPECT_EQ(spawns, 2);
-  EXPECT_TRUE(Holds(old_marker));
-  EXPECT_TRUE(Marker().empty());
-}
-
-TEST_P(UpdateCoordinatorTest, DifferentRuntimeBuildIdRetriesRejectedCandidate) {
-  RejectOnce();
-  const auto old_marker = Marker();
-  const auto original = compat::ReadElfBuildId(paths.runtime_binary.string());
-  const auto different = std::filesystem::canonical("/usr/bin/true");
-  const auto identity = compat::ReadElfBuildId(different.string());
-  ASSERT_TRUE(original) << original.error;
-  ASSERT_TRUE(identity) << identity.error;
-  ASSERT_NE(identity.build_id, original.build_id);
-  paths.runtime_binary = different;
-  EXPECT_TRUE(Marker().empty());
-  const auto result = RunUpdate(paths, request);
-  ASSERT_TRUE(result) << result.error;
-  EXPECT_TRUE(result.changed);
-  EXPECT_EQ(CurrentId(), newer_id);
-  EXPECT_EQ(spawns, 2);
-  EXPECT_TRUE(Holds(old_marker));
-  EXPECT_TRUE(Marker().empty());
-}
-
-TEST_P(UpdateCoordinatorTest, ExplicitUpdateCanRetryARejectedCandidate) {
-  RejectOnce();
-  request.startup_preflight = false;
-  const auto result = RunUpdate(paths, request);
-  ASSERT_TRUE(result) << result.error;
-  EXPECT_TRUE(result.changed);
-  EXPECT_EQ(result.payload_id, newer_id);
-  EXPECT_EQ(CurrentId(), newer_id);
-  EXPECT_EQ(spawns, 2);
-}
-
-TEST_P(UpdateCoordinatorTest, FirstInstallCanRetryARejectedCandidate) {
-  RejectOnce();
-  ASSERT_TRUE(std::filesystem::remove(root / "current.json"));
-  const auto result = RunUpdate(paths, request);
-  ASSERT_TRUE(result) << result.error;
-  EXPECT_TRUE(result.changed);
-  EXPECT_EQ(result.payload_id, newer_id);
-  EXPECT_EQ(CurrentId(), newer_id);
-  EXPECT_EQ(spawns, 2);
-}
-
-TEST_P(UpdateCoordinatorTest, NonEagainSpawnErrorKeepsExistingRejectionPolicy) {
-  request.canary_spawn = Spawn(ENOEXEC);
-  const auto first = RunUpdate(paths, request);
-  ASSERT_TRUE(first) << first.error;
-  EXPECT_FALSE(first.changed);
-  EXPECT_EQ(first.payload_id, active_id);
-  EXPECT_EQ(spawns, 1);
-  EXPECT_FALSE(Marker().empty());
-  request.canary_spawn = Spawn();
-  const auto second = RunUpdate(paths, request);
-  ASSERT_TRUE(second) << second.error;
-  EXPECT_FALSE(second.changed);
-  EXPECT_EQ(CurrentId(), active_id);
-  EXPECT_EQ(spawns, 1);
-}
-
 TEST_P(UpdateCoordinatorTest, CanaryReportsSpawnEagainAndCleansItsWorkspace) {
   auto options = Options();
   options.spawn = Spawn(EAGAIN);
@@ -3017,7 +2947,7 @@ TEST_P(UpdateCoordinatorTest, CanaryReportsSpawnEagainAndCleansItsWorkspace) {
     EXPECT_NE(entry.path().filename().string().find(".native-update-canary"),
               0U);
   }
-  EXPECT_TRUE(Marker().empty());
+  EXPECT_EQ(RetryKeys(root, "rejected:").size(), 0U);
 }
 
 TEST_P(UpdateCoordinatorTest, CanaryFailureBeforeSpawnHasNoSpawnError) {
@@ -3406,7 +3336,7 @@ TEST(PayloadStoreTest, EmptyResultCannotReportFalsePromotion) {
   EXPECT_FALSE(result);
 }
 
-TEST(PayloadStoreTest, RequiresTwoRuntimeBoundCanariesForLatestCandidate) {
+TEST(PayloadStoreTest, BindsTheTestRunsOfALatestCandidate) {
   TemporaryDirectory temporary;
   const std::filesystem::path prepared = temporary.root() / "prepared";
   Write(prepared / "libroblox.so", "new-native-library");
@@ -3520,6 +3450,23 @@ TEST(PayloadStoreTest, RequiresTwoRuntimeBoundCanariesForLatestCandidate) {
       ReadFile(temporary.root() / "store/current.json"));
   EXPECT_EQ(activation["payload_sha256"],
             metadata["sha256"]["libroblox"]);
+
+  // A build whose second test run did not pass is approved all the same, and
+  // its receipt cannot claim a pass it lacks.
+  const PayloadStoreResult partly = store.PromoteProbation(
+      staged.payload_id, profile, candidate_compatibility,
+      {canary_logs[0], std::filesystem::path()});
+  ASSERT_TRUE(partly) << partly.error;
+  ASSERT_TRUE(store.VerifyCurrent()) << store.VerifyCurrent().error;
+  const std::filesystem::path receipt_path =
+      temporary.root() / "store" / partly.approval_receipt;
+  nlohmann::json receipt = nlohmann::json::parse(ReadFile(receipt_path));
+  EXPECT_EQ(receipt["successful_runs"], 1);
+  receipt["successful_runs"] = 2;
+  ASSERT_EQ(chmod(receipt_path.c_str(), 0644), 0);
+  Write(receipt_path, receipt.dump(2) + "\n");
+  ASSERT_EQ(chmod(receipt_path.c_str(), 0444), 0);
+  EXPECT_FALSE(store.VerifyCurrent());
 }
 
 // Needs real Roblox payloads. MOCKTAIL_TEST_UPDATE_DATA_ROOT is an updater data

@@ -48,11 +48,13 @@ int main(int argc, char** argv) {
     if (diagnostics[0] != '\0') std::fprintf(stderr, "%s\n", diagnostics);
     return IntegerEnvironment("MOCKTAIL_TEST_UPDATE_EXIT", 0);
   }
-  if (argc != 3 || std::string_view(argv[1]) != "update" ||
-      (std::string_view(argv[2]) != "--startup-preflight" &&
-       std::string_view(argv[2]) != "--force-run-latest" &&
-       std::string_view(argv[2]) != "--download-only")) {
-    return 64;
+  if (argc < 2 || std::string_view(argv[1]) != "update") return 64;
+  for (int index = 2; index < argc; ++index) {
+    const std::string_view option = argv[index];
+    if (option != "--startup-preflight" && option != "--force-run-latest" &&
+        option != "--download-only" && option != "--install-waiting") {
+      return 64;
+    }
   }
   const char* capture = Environment("MOCKTAIL_TEST_UPDATE_CAPTURE");
   if (capture[0] != '\0') {
@@ -70,7 +72,7 @@ int main(int argc, char** argv) {
     // leave the capture empty.
     const std::string partial = std::string(argument_capture) + ".partial";
     std::ofstream output(partial);
-    output << argv[2] << '\n';
+    for (int index = 2; index < argc; ++index) output << argv[index] << '\n';
     output.close();
     if (!output || std::rename(partial.c_str(), argument_capture) != 0) {
       return 67;

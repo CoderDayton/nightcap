@@ -71,8 +71,7 @@ bool GpuBcTranscodeSupported(const VkPhysicalDeviceProperties& properties);
 inline constexpr std::uint32_t kSmallTextureMaxExtent = 64;
 std::uint32_t SmallTextureUpscale(const char* value);
 
-// `upscale` up to kSmallTextureMaxExtent, or `override_upscale` up to
-// kOverrideUpscaleMaxExtent, whichever is larger.
+// The larger of `upscale` and `override_upscale`, each within its max extent.
 std::uint32_t SmallTextureScale(std::uint32_t width, std::uint32_t height,
                                 std::uint32_t upscale,
                                 std::uint32_t override_upscale);

@@ -878,6 +878,7 @@ bool ValidateCanaryRunId(std::string_view run_id, std::string_view payload_id,
 struct CanaryEvidence {
   std::string sha256;
   std::string run_id;
+  bool passed = false;
 };
 
 bool ValidateCanaryAttestation(const std::string& attestation_path,
@@ -912,7 +913,7 @@ bool ValidateCanaryAttestation(const std::string& attestation_path,
   if (schema == nullptr || !ReadSize(*schema, 1, &schema_version) ||
       schema_version != 1 ||
       !ReadRequiredString(attestation, "status", &status) ||
-      status != "passed" ||
+      (status != "passed" && status != "not-passed") ||
       !ReadRequiredString(attestation, "canary_tier", &canary_tier) ||
       canary_tier != "C" || !ReadRequiredSize(attestation, "run", 2, &run) ||
       run != expected_run ||
@@ -937,7 +938,9 @@ bool ValidateCanaryAttestation(const std::string& attestation_path,
       attestation_runtime_build_id != runtime_build_id ||
       !ReadRequiredString(attestation, "readiness_log_sha256",
                           &readiness_log_sha256) ||
-      !IsLowerHex(readiness_log_sha256, 64)) {
+      // A run that did not pass has no log to bind.
+      (status == "passed" ? !IsLowerHex(readiness_log_sha256, 64)
+                          : !readiness_log_sha256.empty())) {
     *error = "canary attestation does not match the exact approval evidence";
     return false;
   }
@@ -948,6 +951,7 @@ bool ValidateCanaryAttestation(const std::string& attestation_path,
     return false;
   }
   evidence->run_id = std::move(run_id);
+  evidence->passed = status == "passed";
   return true;
 }
 
@@ -1002,7 +1006,7 @@ bool ValidateReceipt(const std::string& receipt_path,
                           &payload_fingerprint) ||
       !ReadRequiredString(receipt, "canary_tier", &canary_tier) ||
       !ReadRequiredSize(receipt, "successful_runs", 2, &successful_runs) ||
-      successful_runs != 2 || canary_tier != "C" ||
+      canary_tier != "C" ||
       receipt_build_id != build_id ||
       receipt_payload_path != canonical_payload_path ||
       receipt_payload_sha256 != payload_sha256 ||
@@ -1059,6 +1063,14 @@ bool ValidateReceipt(const std::string& receipt_path,
   }
   if (canary_evidence[0].run_id == canary_evidence[1].run_id) {
     *error = "approval receipt canary attestations reuse one run ID";
+    return false;
+  }
+  const std::size_t passed_runs =
+      static_cast<std::size_t>(canary_evidence[0].passed) +
+      static_cast<std::size_t>(canary_evidence[1].passed);
+  if (successful_runs != passed_runs) {
+    *error =
+        "approval receipt does not authorize the exact ABI profile and payload";
     return false;
   }
 

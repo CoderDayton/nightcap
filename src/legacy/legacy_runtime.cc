@@ -54,7 +54,6 @@
 #include "compat/guest_abi.h"
 #include "compat/host_abi_experiment.h"
 #include "compat/host_abi_profile.h"
-#include "compat/host_allocator_bridge.h"
 #include "jnivm/jnivm.h"
 #include "legacy/jni_onload_watchdog.h"
 #include "legacy/legacy_runtime.h"
@@ -83,7 +82,6 @@
 #include "runtime/custom_font.h"
 #include "runtime/roblox_cookie_store.h"
 #include "runtime/roblox_cursor_hook.h"
-#include "runtime/roblox_sky_hook.h"
 #include "runtime/roblox_http_failure_body_hook.h"
 #include "runtime/roblox_app_lifecycle.h"
 #include "runtime/roblox_capability_resolver.h"
@@ -159,7 +157,6 @@ thread_local volatile sig_atomic_t g_post_client_settings_recovery_in_progress =
 constexpr sig_atomic_t kStage6RecoveryInactive = 0;
 constexpr sig_atomic_t kStage6RecoveryInline = 1;
 
-static uintptr_t NullVtableStub();
 
 using JniOnLoadFn = jint (*)(JavaVM*, void*);
 using NativeGameGlobalInitFn = void (*)(JNIEnv*, jclass);
@@ -1510,17 +1507,18 @@ void PrintNativeBypass(const char* name, const char* flag) {
 }
 
 
-// Free counterpart for host-owned allocations. Pointers without the Mocktail
-// alloc header are ignored so native freelist walks do not touch uninit state
-// after constructors are skipped on the host.
-
-
 mocktail::compat::HostAbiExperimentResult g_host_abi_install_result;
 bool g_host_abi_install_attempted = false;
 
 bool HostAbiExperimentRequested() {
   return g_allow_host_abi_bridges.load(std::memory_order_acquire) &&
          !IsDisabled("MOCKTAIL_HOST_ABI_BRIDGES");
+}
+
+// Roblox's own mimalloc is in use exactly when the profile installed.
+bool HostAbiInstalled() {
+  return g_host_abi_install_attempted &&
+         static_cast<bool>(g_host_abi_install_result);
 }
 
 bool InstallActiveHostAbiExperiment(uintptr_t libroblox_base) {
@@ -1542,36 +1540,8 @@ bool InstallActiveHostAbiExperiment(uintptr_t libroblox_base) {
     return false;
   }
 
-  const mocktail::compat::HostAbiBridgeTargets targets{
-      reinterpret_cast<void*>(&mocktail::compat::HostAllocate),
-      reinterpret_cast<void*>(&mocktail::compat::HostReallocate),
-      reinterpret_cast<void*>(&mocktail::compat::HostAlignedAllocate),
-      reinterpret_cast<void*>(&mocktail::compat::HostFree),
-      reinterpret_cast<void*>(&mocktail::compat::HostUsableSize),
-      reinterpret_cast<void*>(&mocktail::compat::HostAllocatorObjectAllocate),
-      reinterpret_cast<void*>(&NullVtableStub),
-  };
-  const char* allocator_bridge_override =
-      std::getenv("MOCKTAIL_HOST_ALLOCATOR_BRIDGES");
-  const mocktail::compat::HostAllocatorStrategy allocator_strategy =
-      profile->ResolveAllocatorStrategy(
-          allocator_bridge_override != nullptr,
-          IsEnabled("MOCKTAIL_HOST_ALLOCATOR_BRIDGES"));
-  const bool install_allocator_bridges =
-      allocator_strategy ==
-      mocktail::compat::HostAllocatorStrategy::kHostBridges;
-  const mocktail::compat::HostAbiExperimentOptions options{
-      install_allocator_bridges,
-      install_allocator_bridges &&
-          !IsDisabled("MOCKTAIL_HOST_ALLOCATOR_OBJECT"),
-      install_allocator_bridges && !IsDisabled("MOCKTAIL_HOST_EMPTY_STRING"),
-      install_allocator_bridges &&
-          !IsDisabled("MOCKTAIL_HOST_ALLOC_ARENA_INIT"),
-      install_allocator_bridges &&
-          !IsDisabled("MOCKTAIL_HOST_JNI_SINGLETON_SEED"),
-  };
-  g_host_abi_install_result = mocktail::compat::InstallHostAbiExperiment(
-      libroblox_base, *profile, targets, options);
+  g_host_abi_install_result =
+      mocktail::compat::InstallHostAbiExperiment(libroblox_base, *profile);
   return static_cast<bool>(g_host_abi_install_result);
 }
 
@@ -1586,9 +1556,6 @@ bool InitializeActiveHostAbiThread() {
   }
   return mocktail::compat::InitializeHostAbiThread(g_libroblox_base, *profile);
 }
-
-
-static uintptr_t NullVtableStub() { return 0; }
 
 bool OffsetListContains(const char* skip_list, uintptr_t offset) {
   if (skip_list == nullptr || *skip_list == '\0') {
@@ -1823,19 +1790,14 @@ extern "C" void MocktailConstructorWrapper() {
   }
   const mocktail::compat::HostAbiProfile* active_host_profile =
       g_active_host_abi_profile.load(std::memory_order_acquire);
-  const bool use_native_mimalloc =
-      g_host_abi_install_attempted &&
-      g_host_abi_install_result.uses_native_mimalloc;
+  const bool use_native_mimalloc = HostAbiInstalled();
   if (g_allow_host_constructor_replay.load(std::memory_order_acquire) &&
       active_host_profile != nullptr &&
-      !(use_native_mimalloc
-            ? active_host_profile->AllowsNativeMimallocConstructor(idx)
-            : active_host_profile->AllowsConstructor(idx))) {
+      !active_host_profile->AllowsNativeMimallocConstructor(idx)) {
     ++g_libroblox_ctor_skipped_range_count;
     if (trace_constructor) {
-      std::cout << "  [ctor] [" << idx << "] Skipped by typed "
-                << (use_native_mimalloc ? "native Mimalloc" : "host bridge")
-                << " run ranges.\n"
+      std::cout << "  [ctor] [" << idx
+                << "] Skipped by typed native Mimalloc run ranges.\n"
                 << std::flush;
     }
     MaybePrintLibRobloxConstructorSummary(idx);
@@ -2142,25 +2104,6 @@ void InstallCursorHooks(uintptr_t base) {
   }
 }
 
-// Must run before any libroblox code does: it patches the texture load.
-void InstallSkyHook(uintptr_t base) {
-  const std::filesystem::path overlay = ActiveAssetOverlayDir();
-  mocktail::runtime::SkyReplacements replace;
-  replace.faces = mocktail::runtime::OverlayHasCustomSky(overlay);
-  replace.sun = mocktail::runtime::OverlayHasSkyBody(overlay, "sun");
-  replace.moon = mocktail::runtime::OverlayHasSkyBody(overlay, "moon");
-  if (!replace.faces && !replace.sun && !replace.moon) {
-    return;
-  }
-  std::string error;
-  if (!mocktail::runtime::InstallRobloxSkyHook(base, replace, &error)) {
-    std::cerr << "  [sky] custom sky unavailable for this Roblox version, "
-                 "games keep their own skies: "
-              << error << '\n'
-              << std::flush;
-  }
-}
-
 void InstallHttpFailureBodyHook(uintptr_t base) {
   std::string error;
   if (!mocktail::runtime::InstallRobloxHttpFailureBodyHook(base, &error)) {
@@ -2180,7 +2123,6 @@ extern "C" void mocktail_before_soinfo_constructors(const char* realpath,
 
   g_libroblox_base = base;
   InstallCursorHooks(base);
-  InstallSkyHook(base);
   InstallHttpFailureBodyHook(base);
   DisableOverlaidAssetMappings(base);
   g_mocktail_abort_libroblox_base = base;
@@ -2202,9 +2144,7 @@ extern "C" void mocktail_before_soinfo_constructors(const char* realpath,
       IsEnabled("MOCKTAIL_RUN_LIBROBLOX_CTORS");
   const bool want_light_wrap =
       IsEnabled("MOCKTAIL_WRAP_LIBROBLOX_CTORS") || force_run_ctors;
-  const bool use_native_mimalloc =
-      g_host_abi_install_attempted &&
-      g_host_abi_install_result.uses_native_mimalloc;
+  const bool use_native_mimalloc = HostAbiInstalled();
   mocktail::compat::NativeThreadInitializer thread_initializer = nullptr;
   if (use_native_mimalloc && host_abi != nullptr &&
       host_abi->data_seeds.allocator_thread_initializer != 0) {
@@ -2222,10 +2162,8 @@ extern "C" void mocktail_before_soinfo_constructors(const char* realpath,
   }
   libc_shim::ConfigureGuestAllocator(guest_allocator);
   const bool has_selected_constructor_ranges =
-      host_abi != nullptr &&
-      (use_native_mimalloc
-           ? host_abi->HasValidNativeMimallocConstructorRanges()
-           : host_abi->HasValidConstructorRanges());
+      use_native_mimalloc && host_abi != nullptr &&
+      host_abi->HasValidNativeMimallocConstructorRanges();
   const bool have_init_array =
       g_allow_host_constructor_replay.load(std::memory_order_acquire) &&
       HostAbiExperimentRequested() &&
@@ -2252,17 +2190,10 @@ extern "C" void mocktail_before_soinfo_constructors(const char* realpath,
     kCtorCount = host_abi->init_array_count;
   }
   const size_t profile_ctor_start =
-      have_init_array
-          ? (use_native_mimalloc
-                 ? host_abi->NativeMimallocConstructorRangeBegin()
-                 : host_abi->ConstructorRangeBegin())
-          : 0;
+      have_init_array ? host_abi->NativeMimallocConstructorRangeBegin() : 0;
   const size_t profile_ctor_end =
-      have_init_array
-          ? (use_native_mimalloc
-                 ? host_abi->NativeMimallocConstructorRangeEndExclusive()
-                 : host_abi->ConstructorRangeEndExclusive())
-          : kCtorCount;
+      have_init_array ? host_abi->NativeMimallocConstructorRangeEndExclusive()
+                      : kCtorCount;
   g_libroblox_ctor_start_index = std::max(
       profile_ctor_start,
       GetCtorIndexEnv("MOCKTAIL_LIBROBLOX_CTOR_START_INDEX",
@@ -2281,30 +2212,15 @@ extern "C" void mocktail_before_soinfo_constructors(const char* realpath,
   if (g_libroblox_ctor_end_index < g_libroblox_ctor_start_index) {
     g_libroblox_ctor_end_index = g_libroblox_ctor_start_index;
   }
-  uintptr_t* init_array =
-      reinterpret_cast<uintptr_t*>(base + init_array_offset);
-
-  long ctor_page_size = sysconf(_SC_PAGESIZE);
-  if (ctor_page_size > 0) {
-    uintptr_t addr = reinterpret_cast<uintptr_t>(init_array);
-    uintptr_t page = addr & ~(static_cast<uintptr_t>(ctor_page_size) - 1);
-    const size_t span =
-        (kCtorCount * sizeof(uintptr_t)) + static_cast<size_t>(ctor_page_size);
-    mprotect(reinterpret_cast<void*>(page), span, PROT_READ | PROT_WRITE);
-  }
-
-  g_original_ctors.clear();
-  g_original_ctors.reserve(kCtorCount);
-  for (size_t i = 0; i < kCtorCount; ++i) {
-    g_original_ctors.push_back(init_array[i]);
-    init_array[i] = reinterpret_cast<uintptr_t>(MocktailConstructorWrapper);
-  }
-  std::cout << "  [compat] wrapping .init_array @+0x" << std::hex
+  const uintptr_t* init_array =
+      reinterpret_cast<const uintptr_t*>(base + init_array_offset);
+  g_original_ctors.assign(init_array, init_array + kCtorCount);
+  std::cout << "  [compat] copied .init_array @+0x" << std::hex
             << init_array_offset << std::dec << " count=" << kCtorCount
             << '\n'
             << std::flush;
-  std::cout << "  [compat] Wrapped " << kCtorCount
-            << " constructors for typed replay"
+  std::cout << "  [compat] Replaying " << kCtorCount
+            << " constructors from the copy"
             << (LibRobloxConstructorTraceEnabled() ? " with trace" : "")
             << '\n'
             << std::flush;
@@ -2327,6 +2243,18 @@ extern "C" void mocktail_before_soinfo_constructors(const char* realpath,
               << std::flush;
   }
 
+}
+
+// Runs the copy taken before the linker's pass, through the wrapper's index
+// filter; true when it ran, so the linker skips Roblox's untouched table.
+static bool RunCopiedLibRobloxConstructors() {
+  if (g_original_ctors.empty()) {
+    return false;
+  }
+  while (g_current_ctor_index < g_original_ctors.size()) {
+    MocktailConstructorWrapper();
+  }
+  return true;
 }
 
 extern "C" bool mocktail_should_skip_soinfo_constructors(const char* realpath) {
@@ -2360,7 +2288,7 @@ extern "C" bool mocktail_should_skip_soinfo_constructors(const char* realpath) {
       std::cout << "  [compat] running libroblox static constructors "
                    "(MOCKTAIL_SKIP_LIBROBLOX_CTORS=0)\n"
                 << std::flush;
-      return false;
+      return RunCopiedLibRobloxConstructors();
     }
     std::cout << "  [compat] skipping libroblox static constructors "
                  "(MOCKTAIL_SKIP_LIBROBLOX_CTORS)\n"
@@ -2373,7 +2301,7 @@ extern "C" bool mocktail_should_skip_soinfo_constructors(const char* realpath) {
     std::cout << "  [compat] running libroblox static constructors "
                  "(MOCKTAIL_RUN_LIBROBLOX_CTORS)\n"
               << std::flush;
-    return false;
+    return RunCopiedLibRobloxConstructors();
   }
 
   if (typed_replay_allowed) {
@@ -6148,8 +6076,7 @@ int mocktail::legacy::Run(const runtime::CommandLineOptions& options,
 
   const mocktail::compat::HostAbiProfile* stage5_host_profile =
       g_active_host_abi_profile.load(std::memory_order_acquire);
-  if (g_host_abi_install_attempted &&
-      g_host_abi_install_result.uses_native_mimalloc &&
+  if (HostAbiInstalled() &&
       stage5_host_profile != nullptr) {
     const mocktail::compat::NativePreJniBootstrapStatus bootstrap_status =
         mocktail::compat::InitializeNativePreJniRegistry(
@@ -7335,14 +7262,20 @@ int mocktail::legacy::Run(const runtime::CommandLineOptions& options,
           raw_vm, jni_vm.get(), &RestoreGameSessionJniEnvironment};
       mocktail::runtime::RobloxInputSymbols input_symbols =
           roblox_capabilities.input;
-      input_symbols.mouse_lock_compare =
-          mocktail::runtime::PrepareLockCenterCompare(reinterpret_cast<void*>(
+      input_symbols.mouse_behavior =
+          mocktail::runtime::FindMouseBehaviorRead(reinterpret_cast<void*>(
               input_symbols.get_main_window_is_mouse_locked_center));
-      std::cerr << (input_symbols.mouse_lock_compare != nullptr
-                        ? "  [input] right drag follows Roblox's camera pan\n"
-                        : "  [input] right drag captures on every press: "
-                          "Roblox's pan state is unreadable\n")
-                << std::flush;
+      if (input_symbols.mouse_behavior.has_value()) {
+        std::fprintf(stderr,
+                     "  [input] right drag follows Roblox's camera pan "
+                     "(MouseBehavior at +0x%x, +0x%x)\n",
+                     input_symbols.mouse_behavior->offsets.window,
+                     input_symbols.mouse_behavior->offsets.behavior);
+      } else {
+        std::cerr << "  [input] right drag captures on every press: "
+                     "Roblox's pan state is unreadable\n"
+                  << std::flush;
+      }
       window_input_runtime =
           std::make_shared<mocktail::runtime::RobloxWindowInputRuntime>(
               input_environment, input_symbols);

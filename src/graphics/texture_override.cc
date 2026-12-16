@@ -5,12 +5,12 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
-#if defined(__SSE2__)
-#include <emmintrin.h>
-#endif
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#if defined(__SSE2__)
+#include <emmintrin.h>
+#endif
 
 namespace mocktail::graphics {
 

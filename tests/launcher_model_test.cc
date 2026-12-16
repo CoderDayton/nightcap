@@ -48,7 +48,12 @@ TEST(LauncherModelTest, DefaultsToFourUsefulSettings) {
             (std::vector<std::string>{"graphics.frame_rate_limit",
                                       "overlay.fps",
                                       "integrations.discord_rpc.enabled",
-                                      "integrations.fleasion.enabled"}));
+                                      "input.raw_mouse"}));
+}
+
+TEST(LauncherModelTest, DropsTheRetiredFleasionTile) {
+  EXPECT_EQ(Keys(ChosenQuickSettings("overlay.fps,integrations.fleasion.enabled")),
+            (std::vector<std::string>{"overlay.fps"}));
 }
 
 TEST(LauncherModelTest, KeepsTheSavedOrderAndDropsWhatItCannotShow) {
@@ -59,7 +64,7 @@ TEST(LauncherModelTest, KeepsTheSavedOrderAndDropsWhatItCannotShow) {
 
 TEST(LauncherModelTest, ShowsAtMostFour) {
   EXPECT_EQ(ChosenQuickSettings("overlay.fps,overlay.ping,"
-                                "integrations.fleasion.enabled,"
+                                "input.raw_mouse,"
                                 "integrations.discord_rpc.enabled,"
                                 "graphics.frame_rate_limit")
                 .size(),
@@ -166,7 +171,7 @@ TEST(LauncherModelTest, FormatsWhatItParses) {
   const std::string saved = FormatQuickSettings(ChosenQuickSettings(""));
   EXPECT_EQ(saved,
             "graphics.frame_rate_limit,overlay.fps,"
-            "integrations.discord_rpc.enabled,integrations.fleasion.enabled");
+            "integrations.discord_rpc.enabled,input.raw_mouse");
   EXPECT_EQ(Keys(ChosenQuickSettings(saved)),
             Keys(ChosenQuickSettings("")));
 }
@@ -217,6 +222,84 @@ TEST(LauncherModelTest, NamesAndLabels) {
   EXPECT_EQ(PlayedAgo(now - 3 * 86400, now), "Monday");
   EXPECT_EQ(PlayedAgo(now - 30 * 86400, now), "Nov 10");
   EXPECT_EQ(PlayedAgo(now - 366 * 86400, now), "Dec 9, 2025");
+}
+
+UpdateStripFacts Behind() {
+  UpdateStripFacts facts;
+  facts.roblox_installed = "2.749.1427";
+  facts.roblox_newer = "2.750.100";
+  facts.nightcap_version = "0.6.1";
+  return facts;
+}
+
+TEST(UpdateStripTest, RobloxBehindOffersUpdate) {
+  const UpdateStrip strip = DescribeUpdateStrip(Behind());
+  EXPECT_EQ(strip.title, "Roblox 2.750.100 is out. You have 2.749.1427.");
+  EXPECT_FALSE(strip.urgent);
+  EXPECT_EQ(strip.button, "Update");
+  EXPECT_TRUE(strip.button_enabled);
+  EXPECT_EQ(strip.action, UpdateStripAction::kRoblox);
+}
+
+TEST(UpdateStripTest, ARefusedRobloxIsUrgent) {
+  UpdateStripFacts facts = Behind();
+  facts.roblox_refused = true;
+  const UpdateStrip strip = DescribeUpdateStrip(facts);
+  EXPECT_EQ(strip.title,
+            "Roblox 2.749.1427 is too old to join games. Roblox 2.750.100 is out.");
+  EXPECT_TRUE(strip.urgent);
+  EXPECT_EQ(strip.action, UpdateStripAction::kRoblox);
+}
+
+TEST(UpdateStripTest, AnUpdateWaitsForTheGameToClose) {
+  UpdateStripFacts facts = Behind();
+  facts.game_running = true;
+  UpdateStrip strip = DescribeUpdateStrip(facts);
+  EXPECT_EQ(strip.title, "Roblox 2.750.100 is out. Update once the game closes.");
+  EXPECT_FALSE(strip.button_enabled);
+
+  facts.roblox_newer.clear();
+  facts.nightcap_latest = "0.6.2";
+  facts.nightcap_can_install = true;
+  strip = DescribeUpdateStrip(facts);
+  EXPECT_EQ(strip.title, "Nightcap 0.6.2 is out. Update once the game closes.");
+  EXPECT_FALSE(strip.button_enabled);
+}
+
+TEST(UpdateStripTest, RobloxComesBeforeNightcap) {
+  UpdateStripFacts facts = Behind();
+  facts.nightcap_latest = "0.6.2";
+  EXPECT_EQ(DescribeUpdateStrip(facts).action, UpdateStripAction::kRoblox);
+  facts.roblox_newer.clear();
+  const UpdateStrip strip = DescribeUpdateStrip(facts);
+  EXPECT_EQ(strip.title, "Nightcap 0.6.2 is out. You have 0.6.1.");
+  EXPECT_EQ(strip.button, "How to update");
+  EXPECT_EQ(strip.action, UpdateStripAction::kNightcapHowTo);
+  facts.nightcap_can_install = true;
+  EXPECT_EQ(DescribeUpdateStrip(facts).action, UpdateStripAction::kNightcap);
+}
+
+TEST(UpdateStripTest, ShowsProgressAndHidesWhenCurrent) {
+  UpdateStripFacts facts = Behind();
+  facts.roblox_updating = true;
+  UpdateStrip strip = DescribeUpdateStrip(facts);
+  EXPECT_EQ(strip.title, "Updating Roblox…");
+  EXPECT_TRUE(strip.button.empty());
+  facts = UpdateStripFacts{};
+  facts.nightcap_installing = true;
+  EXPECT_EQ(DescribeUpdateStrip(facts).title, "Updating Nightcap…");
+  EXPECT_TRUE(DescribeUpdateStrip(UpdateStripFacts{}).title.empty());
+}
+
+TEST(UpdateStripTest, NamesTheDownloadWhileRobloxIsMissing) {
+  EXPECT_EQ(DownloadSizeText(162667656), "163 MB");
+  EXPECT_EQ(DownloadSizeText(1250000000), "1.3 GB");
+  EXPECT_EQ(DownloadSizeText(800), "1 MB");
+  EXPECT_EQ(HomeStatusText(false, "", 162667656),
+            "Roblox downloads when you play · 163 MB");
+  EXPECT_EQ(HomeStatusText(false, "", 0), "Roblox downloads when you play");
+  EXPECT_EQ(HomeStatusText(false, "2.749.1427", 0), "Ready · Roblox 2.749.1427");
+  EXPECT_EQ(HomeStatusText(true, "2.749.1427", 0), "Nightcap is running");
 }
 
 }  // namespace

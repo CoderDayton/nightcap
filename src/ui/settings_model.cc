@@ -498,7 +498,7 @@ const std::vector<SettingsPage>& SettingsPages() {
   static std::vector<SettingsPage> built = {
       {"graphics",
        "Graphics",
-       "video-display-symbolic",
+       "nightcap-display-symbolic",
        "Display & input",
        {
            {"Rendering",
@@ -675,7 +675,7 @@ const std::vector<SettingsPage>& SettingsPages() {
        }},
       {"input",
        "Input",
-       "input-mouse-symbolic",
+       "nightcap-mouse-symbolic",
        "Display & input",
        {
            {"Mouse and touch",
@@ -760,7 +760,7 @@ const std::vector<SettingsPage>& SettingsPages() {
        }},
       {"appearance",
        "Appearance",
-       "applications-graphics-symbolic",
+       "nightcap-look-symbolic",
        "Customize",
        {
            {"Font",
@@ -794,28 +794,6 @@ const std::vector<SettingsPage>& SettingsPages() {
             false,
             "Click one to pick a PNG, right-click it for Roblox's. A new pick "
             "shows the next time Nightcap starts."},
-           {"Sky",
-            {
-                {"sky",
-                 "Sky",
-                 "",
-                 SettingKind::kSky,
-                 {},
-                 "",
-                 {}},
-                {"sky_library",
-                 "Open sky library",
-                 "Imported skies, one folder each.",
-                 SettingKind::kFolder,
-                 {},
-                 "",
-                 {}},
-            },
-            {},
-            {},
-            false,
-            "The sky in games. A new pick shows the next time Nightcap "
-            "starts. Right-click a sky to remove it."},
            {"Launcher",
             {
                 {"launcher.home_background",
@@ -850,7 +828,7 @@ const std::vector<SettingsPage>& SettingsPages() {
        }},
       {"sounds",
        "Sounds",
-       "audio-volume-high-symbolic",
+       "nightcap-music-symbolic",
        "Customize",
        {
            {"Character sounds",
@@ -873,14 +851,14 @@ const std::vector<SettingsPage>& SettingsPages() {
        }},
       {"files",
        "Files",
-       "folder-symbolic",
+       "nightcap-folder-symbolic",
        "Customize",
        {
            {"Custom files",
             {
                 {"assets.overlay",
                  "Custom assets",
-                 "Use the cursors, fonts, sounds and sky in the asset folder.",
+                 "Use the cursors, fonts and sounds in the asset folder.",
                  SettingKind::kToggle,
                  {},
                  "true",
@@ -894,7 +872,7 @@ const std::vector<SettingsPage>& SettingsPages() {
                  {}},
                 {"asset_folder",
                  "Open asset folder",
-                 "Cursors, fonts and the sky, laid out like Roblox's "
+                 "Cursors, fonts and sounds, laid out like Roblox's "
                  "content folder.",
                  SettingKind::kFolder,
                  {},
@@ -911,7 +889,7 @@ const std::vector<SettingsPage>& SettingsPages() {
        }},
       {"performance",
        "Performance",
-       "power-profile-performance-symbolic",
+       "nightcap-gauge-symbolic",
        "System",
        {
            {"Processor",
@@ -972,7 +950,7 @@ const std::vector<SettingsPage>& SettingsPages() {
        }},
       {"audio",
        "Audio",
-       "audio-speakers-symbolic",
+       "nightcap-sound-symbolic",
        "System",
        {
            {"Devices",
@@ -995,7 +973,7 @@ const std::vector<SettingsPage>& SettingsPages() {
        }},
       {"network",
        "Network",
-       "network-wired-symbolic",
+       "nightcap-network-symbolic",
        "System",
        {
            {"Proxy",
@@ -1037,7 +1015,7 @@ const std::vector<SettingsPage>& SettingsPages() {
        }},
       {"discord",
        "Discord",
-       "user-available-symbolic",
+       "nightcap-discord-symbolic",
        "Integrations",
        {
            {"Rich Presence",
@@ -1131,46 +1109,11 @@ const std::vector<SettingsPage>& SettingsPages() {
             "experience's icon. The text shows on hover and can use "
             "{place_name}."},
        }},
-      {"fleasion",
-       "Fleasion",
-       "application-x-addon-symbolic",
-       "Integrations",
-       {
-           {"Connection",
-            {
-                {"integrations.fleasion.enabled", "Use Fleasion", "",
-                 SettingKind::kToggle, {}, "false", {}},
-                {"integrations.fleasion.proxy_mode",
-                 "Routing",
-                 "Match the mode set in Fleasion.",
-                 SettingKind::kChoice,
-                 {
-                     {"env", "Proxy"},
-                     {"hosts", "Hosts file"},
-                 },
-                 "env",
-                 {}},
-                {"integrations.fleasion.proxy_port", "Proxy port",
-                 "Fleasion's local proxy port, used by Proxy routing.",
-                 SettingKind::kNumber, {}, "58443", {}, 1, 65535, 1},
-                {"integrations.fleasion.ca_certificate", "CA certificate",
-                 "", SettingKind::kFile, {}, "", {}},
-                {"integrations.fleasion.clear_cache_on_launch",
-                 "Clear Roblox cache on launch",
-                 "Loads new replacements. Roblox downloads assets again.",
-                 SettingKind::kToggle, {}, "false", {}},
-            },
-            "Use Fleasion",
-            "Trust Fleasion's certificate without editing Roblox files.",
-            true,
-            "Empty CA certificate uses Fleasion's own, in "
-            "~/.config/Fleasion/proxy_ca."},
-       }},
       // Built by plugins_page.cc from plugins/, not from config.yaml.
-      {"plugins", "Plugins", "view-app-grid-symbolic", "Integrations", {}},
+      {"plugins", "Plugins", "nightcap-addons-symbolic", "Integrations", {}},
       {"advanced",
        "Advanced",
-       "applications-engineering-symbolic",
+       "nightcap-system-symbolic",
        "Other",
        {
            {"Fast flags",
@@ -1308,7 +1251,7 @@ const std::vector<SettingsPage>& SettingsPages() {
        }},
       {"about",
        "About",
-       "help-about-symbolic",
+       "nightcap-info-symbolic",
        "Other",
        {
            {"Updates",
@@ -1404,51 +1347,6 @@ std::vector<DeviceChoice> DeviceChoices(const Setting& setting,
       {std::string(value),
        std::string(value) + (shared ? " (name not unique)" : " (not found)")});
   return choices;
-}
-
-FleasionState GetFleasionState(bool enabled, std::string_view mode,
-                               bool proxy_reachable, bool sober_missing) {
-  if (!enabled) return FleasionState::kOff;
-  if (mode == "hosts") return FleasionState::kNotChecked;
-  if (mode != "env") return FleasionState::kOff;
-  if (proxy_reachable) return FleasionState::kRunning;
-  return sober_missing ? FleasionState::kNeedsSober : FleasionState::kNotRunning;
-}
-
-std::string FleasionBadge(FleasionState state) {
-  switch (state) {
-    case FleasionState::kRunning:
-      return "Running";
-    case FleasionState::kNotRunning:
-      return "Not running";
-    case FleasionState::kNeedsSober:
-      return "Needs Sober";
-    case FleasionState::kNotChecked:
-      return "Not checked";
-    case FleasionState::kOff:
-      break;
-  }
-  return {};
-}
-
-std::string FleasionStatus(FleasionState state, int port) {
-  const std::string where = "on port " + std::to_string(port) + ".";
-  switch (state) {
-    case FleasionState::kRunning:
-      return "Fleasion's proxy is running " + where;
-    case FleasionState::kNotRunning:
-      return "Fleasion's proxy is not running " + where +
-             " Start Fleasion first.";
-    case FleasionState::kNeedsSober:
-      return "Fleasion's proxy is not running " + where +
-             " On Linux, Fleasion's Proxy mode only starts when Sober is "
-             "installed.";
-    case FleasionState::kNotChecked:
-      return "Hosts routing can't be checked from here.";
-    case FleasionState::kOff:
-      break;
-  }
-  return {};
 }
 
 bool ToggleState(const Setting& setting, std::string_view value) {
@@ -1605,7 +1503,7 @@ bool SettingsDocument::IsActive(std::string_view key) const {
   if (key == kProxyPasswordKey && Value(kProxyUsernameKey).empty()) {
     return false;
   }
-  if ((key == "sky" || key == "font" || key == "cursor") &&
+  if ((key == "font" || key == "cursor") &&
       !IsSwitchedOn("assets.overlay")) {
     return false;
   }
@@ -1620,10 +1518,6 @@ bool SettingsDocument::IsActive(std::string_view key) const {
   }
   if (key == "overlay.position" && !IsSwitchedOn("overlay.fps") &&
       !IsSwitchedOn("overlay.ping")) {
-    return false;
-  }
-  if (key == "integrations.fleasion.proxy_port" &&
-      Value("integrations.fleasion.proxy_mode") == "hosts") {
     return false;
   }
   if (key == "graphics.present_mode" &&
@@ -1679,7 +1573,6 @@ bool SettingsDocument::IsChanged(const Setting& setting) const {
     case SettingKind::kFolder:
     case SettingKind::kCache:
     case SettingKind::kNightcapRelease:
-    case SettingKind::kSky:
     case SettingKind::kFont:
     case SettingKind::kCursor:
     case SettingKind::kSound:

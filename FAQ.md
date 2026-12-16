@@ -15,8 +15,8 @@ included.
 By default Nightcap changes nothing inside Roblox's code. A few optional
 features change how the client looks, and they do it in memory while it runs:
 
-- A font or sky picked in Settings → Appearance.
-- Custom assets (cursors, fonts and sky from the asset folder).
+- A font picked in Settings → Appearance.
+- Custom assets (cursors and fonts from the asset folder).
 - System cursor and Desktop-drawn game cursor in Settings → Input.
 
 Each one first checks that the code matches the exact Roblox build it was made
@@ -154,33 +154,7 @@ they load. If textures are still black, turn off **Compress Textures** too;
 that uses more video memory, and Nightcap still compresses new textures while
 the GPU is low on it.
 
-## How do I use Fleasion?
-
-Install [Sober](https://flathub.org/apps/org.vinegarhq.Sober) first, even if
-you don't play through it. On Linux, Fleasion stops its proxy in both Env Proxy
-and Hosts mode when it finds no Sober install to add its certificate to.
-
-1. Start Fleasion and leave it running.
-2. In Nightcap's Settings, turn on **Use Fleasion** and **Clear Roblox cache on
-   launch**. Without the cache clear, Roblox keeps showing assets it already
-   downloaded.
-3. Start Nightcap.
-
-If the Fleasion badge in Settings says **Needs Sober**, Sober isn't installed.
-Older builds say **Not running** instead.
-
-Also add this flag in **Advanced → FFlag overrides** (see
-[FFLAGS.md](docs/FFLAGS.md)). Without it, Roblox 2.746 rejects Fleasion's
-certificate and no replaced assets load. Newer builds set it for you, and
-having it in your overrides as well does no harm.
-
-```json
-{
-  "DFFlagHttpUseEmbeddedCaCerts": false
-}
-```
-
-## Can I use mitmproxy or another proxy instead of Fleasion?
+## Can I use mitmproxy or another proxy?
 
 Yes. Roblox has to trust the proxy's certificate, so give Nightcap a CA bundle
 that holds it. For mitmproxy on its default port:
@@ -195,7 +169,7 @@ that holds it. For mitmproxy on its default port:
 
 3. In Settings → Network, set **Fixed proxy** to `127.0.0.1:8080` and
    **CA bundle (PEM)** to the full path of that file, for example
-   `/home/you/.config/mocktail/cacert.pem`. Leave **Use Fleasion** off.
+   `/home/you/.config/mocktail/cacert.pem`.
 
 Older builds also need `"DFFlagHttpUseEmbeddedCaCerts": false` in
 **Advanced → FFlag overrides**. Without it Roblox ignores the bundle and shows

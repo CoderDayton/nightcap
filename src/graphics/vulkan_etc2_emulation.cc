@@ -535,9 +535,7 @@ struct ImageRecord {
   // Application-side level-0 extent; mip extents derive from it.
   std::uint32_t width = 0;
   std::uint32_t height = 0;
-  // Replacement pixels chosen from the level-0 upload; smaller mip levels
-  // are resampled from it.
-  std::shared_ptr<const RgbaImage> override;
+  std::shared_ptr<const RgbaImage> override_image;
   EmulatedTextureBytes bytes;
   // The host image is BC7/BC4/BC5 and uploads are transcoded on the GPU.
   bool transcoded = false;
@@ -2208,13 +2206,13 @@ struct VulkanEtc2Emulation::State {
       std::lock_guard<std::mutex> lock(mutex);
       const auto record = images.find(upload.image);
       if (record != images.end()) {
-        record->second.override = replacement;
+        record->second.override_image = replacement;
       }
     } else {
       std::lock_guard<std::mutex> lock(mutex);
       const auto record = images.find(upload.image);
       if (record != images.end()) {
-        replacement = record->second.override;
+        replacement = record->second.override_image;
       }
     }
     return replacement;
@@ -2474,7 +2472,7 @@ struct VulkanEtc2Emulation::State {
     for (const EmitJob* job : picks.jobs) {
       const auto record = images.find(job->upload->image);
       if (record != images.end()) {
-        record->second.override = job->replacement;
+        record->second.override_image = job->replacement;
       }
     }
   }

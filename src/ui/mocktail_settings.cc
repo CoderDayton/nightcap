@@ -6,7 +6,6 @@
 #include <fontconfig/fcfreetype.h>
 
 #include <array>
-#include <atomic>
 #include <cerrno>
 #include <chrono>
 #include <cstdio>
@@ -14,10 +13,8 @@
 #include <cstring>
 #include <deque>
 #include <filesystem>
-#include <fstream>
 #include <functional>
 #include <iostream>
-#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -31,8 +28,9 @@
 #include "runtime/place_cache.h"
 #include "runtime/server_history.h"
 #include "runtime/environment.h"
+#include "compat/elf_build_id.h"
 #include "runtime/payload_update_preflight.h"
-#include "runtime/fleasion.h"
+#include "update/roblox_update_offer.h"
 #include "runtime/roblox_launch_uri.h"
 #include "runtime/session_log.h"
 #include "runtime/roblox_cache.h"
@@ -44,11 +42,10 @@
 #include "launcher_pages.h"
 #include "ui/launcher_model.h"
 #include "plugins_page.h"
-#include "icon_names.h"
+#include "nightcap/ui/icon_resource_data.h"
 #include "ui/cursor_slots.h"
 #include "ui/link_handler.h"
 #include "ui/settings_model.h"
-#include "ui/sky_pack.h"
 #include "ui/sound_slots.h"
 
 namespace {
@@ -56,11 +53,9 @@ namespace {
 using mocktail::ui::ChoiceIndex;
 using mocktail::ui::DeviceChoice;
 using mocktail::ui::FFlagsDocument;
-using mocktail::ui::ThemedIconName;
 using mocktail::ui::NewNumberRow;
 using mocktail::ui::SetAccessibleLabel;
 using mocktail::ui::SpinOf;
-using mocktail::ui::FleasionState;
 using mocktail::ui::FrameRate;
 using mocktail::ui::FrameRateMode;
 using mocktail::ui::kNoChoice;
@@ -75,6 +70,9 @@ using mocktail::platform::kApplicationId;
 // Night theme: always dark, neutral greys and one muted violet accent. Dialogs
 // read the same variables, so they match.
 constexpr char kWindowStyle[] = R"(
+/* GTK sets symbolic stroke width from this weight, not the SVG; 400 reads
+   faint at 16 px next to the labels. */
+image { -gtk-icon-weight: 700; }
 :root {
   --accent-bg-color: #5b4a9c; --accent-color: #a594e0; --accent-fg-color: #ffffff;
   --window-bg-color: #1f1f23; --window-fg-color: #e6e6ea;
@@ -121,6 +119,9 @@ list.boxed-list, .card, .shelf-empty {
 .notice-bar {
   min-height: 54px; padding-right: 6px; background-color: var(--window-bg-color);
   box-shadow: inset 0 1px alpha(@window_fg_color, 0.1);
+}
+banner.update-strip.urgent > revealer > widget {
+  background-color: color-mix(in srgb, var(--error-bg-color) 35%, transparent);
 }
 .status-badge {
   border-radius: 99px; padding: 2px 10px; font-weight: bold;
@@ -240,8 +241,6 @@ struct Row {
   // The text a kText row was last filled with. A field that holds anything
   // else has an edit that is not saved yet.
   std::string shown;
-  // The badge on an expander row that shows a status, such as Fleasion's.
-  GtkWidget* badge = nullptr;
   GtkWidget* sound_play = nullptr;
   GtkWidget* sound_clear = nullptr;
   bool sound_shown = false;
@@ -286,12 +285,9 @@ struct SettingsWindow {
   bool refreshing = false;
   Row* stepped = nullptr;
   guint stepped_timer = 0;
-  guint fleasion_timer = 0;
   // Hides the saved notice when nothing is left to do about it.
   guint notice_timer = 0;
   bool notice_hovered = false;
-  // Set while a probe of Fleasion's proxy is running.
-  bool fleasion_probing = false;
   std::filesystem::path android_data_root;
   std::filesystem::path roblox_data_lock;
   Row* cache = nullptr;
@@ -308,22 +304,6 @@ struct SettingsWindow {
   std::string roblox_version;
   std::filesystem::path asset_overlay_dir;
   std::filesystem::path textures_dir;
-  std::filesystem::path sky_library;
-  GtkWidget* sky_import = nullptr;
-  GtkWidget* sky_grid = nullptr;
-  // The right-click menu of a library sky, and which sky it is for.
-  GtkWidget* sky_menu = nullptr;
-  std::string sky_menu_target;
-  GSimpleAction* sky_remove = nullptr;
-  // The "Importing…" toast, and the flag its Cancel button sets.
-  AdwToast* sky_progress = nullptr;
-  std::shared_ptr<std::atomic<bool>> sky_stop;
-  bool sky_previews_running = false;
-  // Greying the grid during a job drops its focus; this puts it back after.
-  bool sky_refocus = false;
-  // Set while a sky import or switch runs on a worker thread; the Sky row is
-  // locked until it ends.
-  bool sky_busy = false;
   std::filesystem::path font_dir;
   std::filesystem::path plugins_dir;
   std::filesystem::path plugins_storage_dir;
@@ -358,7 +338,16 @@ struct SettingsWindow {
   AdwHeaderBar* content_header = nullptr;
   std::function<void()> launcher_refresh;
   std::function<void(bool running)> launcher_game_running;
+  std::function<void(bool updating)> launcher_updating;
+  std::function<void(const std::string& version)> launcher_roblox_version;
   guint game_timer = 0;
+  // Over Home while Roblox or Nightcap is out of date.
+  AdwBanner* update_strip = nullptr;
+  nightcap::ui::UpdateStripFacts strip_facts;
+  nightcap::ui::UpdateStripAction strip_action = nightcap::ui::UpdateStripAction::kNone;
+  std::filesystem::path catalog;
+  std::string runtime_build_id;
+  std::uint64_t roblox_download_bytes = 0;
 };
 
 std::string Text(std::string_view text) { return std::string(text); }
@@ -436,288 +425,6 @@ void RefreshDeviceRow(Row* row, const std::string& value) {
   adw_combo_row_set_model(ADW_COMBO_ROW(row->widget), G_LIST_MODEL(labels));
   g_object_unref(labels);
   adw_combo_row_set_selected(ADW_COMBO_ROW(row->widget), selected);
-}
-
-// Stands for a sky put in the overlay by hand; no library name can be it.
-constexpr char kOtherSky[] = "\n";
-
-// Cached beside each pack's faces; a re-import replaces the folder, so a
-// stale preview cannot outlive its pack.
-std::filesystem::path PreviewFile(const SettingsWindow* window,
-                                  const std::string& name) {
-  return window->sky_library / name / ".preview.png";
-}
-std::filesystem::path NoPreviewFile(const SettingsWindow* window,
-                                    const std::string& name) {
-  return window->sky_library / name / ".no-preview";
-}
-
-constexpr int kSkyTileSize = 112;
-// Twice the tile size, for 2x displays.
-constexpr int kSkyPreviewSize = 224;
-
-bool HasPreview(const std::filesystem::path& preview) {
-  std::error_code error;
-  return !preview.empty() && std::filesystem::exists(preview, error);
-}
-
-GtkWidget* NewSkyTileImage(const char* icon,
-                           const std::filesystem::path& preview) {
-  GtkWidget* image;
-  // GtkImage, unlike GtkPicture, asks only for its pixel size, so tiles stay
-  // small and more fit on a line.
-  if (HasPreview(preview)) {
-    image = gtk_image_new_from_file(preview.c_str());
-    gtk_image_set_pixel_size(GTK_IMAGE(image), kSkyTileSize);
-  } else {
-    GtkWidget* icon_image = gtk_image_new_from_icon_name(icon);
-    gtk_image_set_pixel_size(GTK_IMAGE(icon_image), 40);
-    gtk_widget_add_css_class(icon_image, "dim-label");
-    image = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
-    gtk_widget_set_valign(icon_image, GTK_ALIGN_CENTER);
-    gtk_widget_set_vexpand(icon_image, TRUE);
-    gtk_box_append(GTK_BOX(image), icon_image);
-  }
-  gtk_widget_set_size_request(image, kSkyTileSize, kSkyTileSize);
-  gtk_widget_set_halign(image, GTK_ALIGN_CENTER);
-  gtk_widget_add_css_class(image, "card");
-  gtk_widget_set_overflow(image, GTK_OVERFLOW_HIDDEN);
-  return image;
-}
-
-// Shows or hides the tile's check mark and bold name.
-void MarkSkyTile(GtkWidget* tile, bool selected) {
-  gtk_widget_set_visible(
-      GTK_WIDGET(g_object_get_data(G_OBJECT(tile), "check")), selected);
-  GtkWidget* text = GTK_WIDGET(g_object_get_data(G_OBJECT(tile), "text"));
-  if (selected) {
-    gtk_widget_add_css_class(text, "heading");
-  } else {
-    gtk_widget_remove_css_class(text, "heading");
-  }
-}
-
-GtkWidget* NewSkyTile(const std::string& label, const char* icon,
-                      const std::filesystem::path& preview, bool selected) {
-  GtkWidget* overlay = gtk_overlay_new();
-  gtk_overlay_set_child(GTK_OVERLAY(overlay), NewSkyTileImage(icon, preview));
-  GtkWidget* check = gtk_image_new_from_icon_name("object-select-symbolic");
-  gtk_widget_add_css_class(check, "osd");
-  gtk_widget_add_css_class(check, "circular");
-  gtk_widget_set_halign(check, GTK_ALIGN_END);
-  gtk_widget_set_valign(check, GTK_ALIGN_START);
-  gtk_widget_set_margin_top(check, 6);
-  gtk_widget_set_margin_end(check, 6);
-  gtk_overlay_add_overlay(GTK_OVERLAY(overlay), check);
-  GtkWidget* text = gtk_label_new(label.c_str());
-  gtk_label_set_ellipsize(GTK_LABEL(text), PANGO_ELLIPSIZE_END);
-  gtk_label_set_max_width_chars(GTK_LABEL(text), 1);
-  gtk_widget_set_size_request(text, kSkyTileSize, -1);
-  gtk_widget_add_css_class(text, "caption");
-  GtkWidget* box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
-  gtk_box_append(GTK_BOX(box), overlay);
-  gtk_box_append(GTK_BOX(box), text);
-  gtk_widget_set_tooltip_text(box, label.c_str());
-  g_object_set_data(G_OBJECT(box), "overlay", overlay);
-  g_object_set_data(G_OBJECT(box), "check", check);
-  g_object_set_data(G_OBJECT(box), "text", text);
-  g_object_set_data(G_OBJECT(box), "has-preview",
-                    GINT_TO_POINTER(HasPreview(preview)));
-  MarkSkyTile(box, selected);
-  return box;
-}
-
-void OpenSkyMenu(Row* row, GtkWidget* tile, double x, double y) {
-  SettingsWindow* window = row->window;
-  const char* name = static_cast<const char*>(g_object_get_data(
-      G_OBJECT(tile), "sky"));
-  graphene_rect_t bounds;
-  if (name == nullptr || window->sky_busy ||
-      !gtk_widget_compute_bounds(tile, row->widget, &bounds)) {
-    return;
-  }
-  window->sky_menu_target = name;
-  // The sky in use cannot leave the library.
-  g_simple_action_set_enabled(
-      window->sky_remove,
-      mocktail::ui::InstalledSky(window->asset_overlay_dir,
-                                 window->sky_library) != name);
-  const GdkRectangle at = {static_cast<int>(bounds.origin.x + x),
-                           static_cast<int>(bounds.origin.y + y), 1, 1};
-  gtk_popover_set_pointing_to(GTK_POPOVER(window->sky_menu), &at);
-  gtk_popover_popup(GTK_POPOVER(window->sky_menu));
-}
-
-void OnSkyTileClicked(GtkGestureClick* gesture, int, double x, double y,
-                      gpointer row) {
-  OpenSkyMenu(static_cast<Row*>(row),
-              gtk_event_controller_get_widget(GTK_EVENT_CONTROLLER(gesture)),
-              x, y);
-}
-
-void OnSkyTilePressed(GtkGestureLongPress* gesture, double x, double y,
-                      gpointer row) {
-  OpenSkyMenu(static_cast<Row*>(row),
-              gtk_event_controller_get_widget(GTK_EVENT_CONTROLLER(gesture)),
-              x, y);
-}
-
-// Menu or Shift+F10 opens the focused sky's menu.
-gboolean OnSkyGridKey(GtkEventControllerKey*, guint key, guint,
-                      GdkModifierType state, gpointer user_data) {
-  Row* row = static_cast<Row*>(user_data);
-  const bool shift = (state & GDK_SHIFT_MASK) != 0;
-  if (key != GDK_KEY_Menu && !(key == GDK_KEY_F10 && shift)) return FALSE;
-  GtkWidget* child = gtk_widget_get_focus_child(row->window->sky_grid);
-  if (child == nullptr || !GTK_IS_FLOW_BOX_CHILD(child)) return FALSE;
-  GtkWidget* tile = gtk_flow_box_child_get_child(GTK_FLOW_BOX_CHILD(child));
-  OpenSkyMenu(row, tile, gtk_widget_get_width(tile) / 2.0,
-              gtk_widget_get_height(tile) / 2.0);
-  return TRUE;
-}
-
-void StartSkyPreviews(Row* row);
-void AppendImportTile(SettingsWindow* window);
-
-void RefreshSkyRow(Row* row) {
-  SettingsWindow* window = row->window;
-  const std::optional<std::string> installed = mocktail::ui::InstalledSky(
-      window->asset_overlay_dir, window->sky_library);
-  const std::string chosen = installed.value_or(kOtherSky);
-  std::vector<DeviceChoice> choices = {{"", "Roblox's own"}};
-  if (!installed) choices.push_back({kOtherSky, "Custom"});
-  for (std::string& name : mocktail::ui::ListSkyLibrary(window->sky_library)) {
-    choices.push_back({name, name});
-  }
-  GtkFlowBox* grid = GTK_FLOW_BOX(window->sky_grid);
-  // Rebuilding the grid empties it for a moment, which scrolls the page to
-  // the top, so a new pick only updates the tiles in place.
-  bool same = gtk_flow_box_get_child_at_index(
-                  grid, static_cast<int>(choices.size())) != nullptr &&
-              gtk_flow_box_get_child_at_index(
-                  grid, static_cast<int>(choices.size()) + 1) == nullptr &&
-              choices.size() == row->devices.size();
-  for (std::size_t index = 0; same && index < choices.size(); ++index) {
-    same = choices[index].value == row->devices[index].value;
-  }
-  row->devices = std::move(choices);
-  bool previews_missing = false;
-  if (same) {
-    for (std::size_t index = 0; index < row->devices.size(); ++index) {
-      const DeviceChoice& choice = row->devices[index];
-      const bool selected = choice.value == chosen;
-      GtkWidget* child = GTK_WIDGET(
-          gtk_flow_box_get_child_at_index(grid, static_cast<int>(index)));
-      GtkWidget* tile = gtk_flow_box_child_get_child(GTK_FLOW_BOX_CHILD(child));
-      MarkSkyTile(tile, selected);
-      const bool library = !choice.value.empty() && choice.value != kOtherSky;
-      if (library && !g_object_get_data(G_OBJECT(tile), "has-preview")) {
-        const std::filesystem::path preview =
-            PreviewFile(window, choice.value);
-        if (HasPreview(preview)) {
-          gtk_overlay_set_child(
-              GTK_OVERLAY(g_object_get_data(G_OBJECT(tile), "overlay")),
-              NewSkyTileImage("weather-overcast-symbolic", preview));
-          g_object_set_data(G_OBJECT(tile), "has-preview",
-                            GINT_TO_POINTER(TRUE));
-        } else if (!HasPreview(NoPreviewFile(window, choice.value))) {
-          previews_missing = true;
-        }
-      }
-      if (selected) {
-        gtk_flow_box_select_child(grid, GTK_FLOW_BOX_CHILD(child));
-        if (window->sky_refocus && !window->sky_busy) {
-          window->sky_refocus = false;
-          gtk_widget_grab_focus(child);
-        }
-      }
-    }
-  } else {
-    while (GtkFlowBoxChild* child = gtk_flow_box_get_child_at_index(grid, 0)) {
-      gtk_flow_box_remove(grid, GTK_WIDGET(child));
-    }
-  }
-  for (std::size_t index = 0; !same && index < row->devices.size(); ++index) {
-    const DeviceChoice& choice = row->devices[index];
-    const bool selected = choice.value == chosen;
-    const bool library = !choice.value.empty() && choice.value != kOtherSky;
-    std::filesystem::path preview;
-    if (library) {
-      preview = PreviewFile(window, choice.value);
-      std::error_code error;
-      if (!std::filesystem::exists(preview, error) &&
-          !std::filesystem::exists(NoPreviewFile(window, choice.value),
-                                   error)) {
-        previews_missing = true;
-      }
-    }
-    const char* icon = choice.value.empty()     ? "weather-few-clouds-symbolic"
-                       : choice.value == kOtherSky ? "image-x-generic-symbolic"
-                                                   : "weather-overcast-symbolic";
-    GtkWidget* tile = NewSkyTile(choice.label, icon, preview, selected);
-    if (library) {
-      g_object_set_data_full(G_OBJECT(tile), "sky",
-                             g_strdup(choice.value.c_str()), g_free);
-      GtkGesture* click = gtk_gesture_click_new();
-      gtk_gesture_single_set_button(GTK_GESTURE_SINGLE(click),
-                                    GDK_BUTTON_SECONDARY);
-      g_signal_connect(click, "pressed", G_CALLBACK(OnSkyTileClicked), row);
-      gtk_widget_add_controller(tile, GTK_EVENT_CONTROLLER(click));
-      GtkGesture* hold = gtk_gesture_long_press_new();
-      gtk_gesture_single_set_touch_only(GTK_GESTURE_SINGLE(hold), TRUE);
-      g_signal_connect(hold, "pressed", G_CALLBACK(OnSkyTilePressed), row);
-      gtk_widget_add_controller(tile, GTK_EVENT_CONTROLLER(hold));
-    }
-    gtk_flow_box_append(grid, tile);
-    SetAccessibleLabel(gtk_widget_get_parent(tile), choice.label);
-    if (selected) {
-      GtkWidget* child = gtk_widget_get_parent(tile);
-      gtk_flow_box_select_child(grid, GTK_FLOW_BOX_CHILD(child));
-      if (window->sky_refocus && !window->sky_busy) {
-        window->sky_refocus = false;
-        gtk_widget_grab_focus(child);
-      }
-    }
-  }
-
-  if (!same) AppendImportTile(window);
-
-  if (previews_missing && !window->sky_previews_running && !window->sky_busy) {
-    StartSkyPreviews(row);
-  }
-  // An import could replace a pack whose preview is being made.
-  gtk_widget_set_sensitive(window->sky_import, !window->sky_busy &&
-                                                   !window->sky_previews_running);
-  gtk_widget_set_tooltip_text(
-      window->sky_import,
-      window->sky_previews_running
-          ? "Making previews. Import is back in a moment."
-          : "Add sky packs from a zip or folder. Each pack has six images "
-            "named like sky_bk … sky_up: PNG, JPEG, WebP, DDS or Roblox "
-            ".tex files.");
-}
-
-void AppendImportTile(SettingsWindow* window) {
-  GtkFlowBox* grid = GTK_FLOW_BOX(window->sky_grid);
-  GtkWidget* plus = gtk_image_new_from_icon_name("list-add-symbolic");
-  gtk_image_set_pixel_size(GTK_IMAGE(plus), 32);
-  GtkWidget* plus_label = gtk_label_new("Import");
-  GtkWidget* import_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
-  gtk_widget_set_valign(import_box, GTK_ALIGN_CENTER);
-  gtk_box_append(GTK_BOX(import_box), plus);
-  gtk_box_append(GTK_BOX(import_box), plus_label);
-  window->sky_import = gtk_menu_button_new();
-  gtk_menu_button_set_child(GTK_MENU_BUTTON(window->sky_import), import_box);
-  GMenu* menu = g_menu_new();
-  g_menu_append(menu, "Zip File…", "sky.import-zip");
-  g_menu_append(menu, "Folder…", "sky.import-folder");
-  gtk_menu_button_set_menu_model(GTK_MENU_BUTTON(window->sky_import),
-                                 G_MENU_MODEL(menu));
-  g_object_unref(menu);
-  gtk_widget_set_size_request(window->sky_import, kSkyTileSize, kSkyTileSize);
-  gtk_widget_set_valign(window->sky_import, GTK_ALIGN_START);
-  gtk_widget_set_halign(window->sky_import, GTK_ALIGN_CENTER);
-  gtk_flow_box_append(grid, window->sky_import);
 }
 
 void SetRowText(GtkWidget* widget, std::string_view title,
@@ -806,8 +513,8 @@ void RefreshCursorRow(Row* row) {
       gtk_widget_remove_css_class(image, "empty");
     } else {
       gtk_image_set_from_icon_name(GTK_IMAGE(image),
-                                   custom.empty() ? "list-add-symbolic"
-                                                  : "image-missing-symbolic");
+                                   custom.empty() ? "nightcap-plus-symbolic"
+                                                  : "nightcap-image-symbolic");
       gtk_image_set_pixel_size(GTK_IMAGE(image), kCursorTileSize / 2);
       gtk_widget_add_css_class(image, "empty");
     }
@@ -899,10 +606,6 @@ void RefreshRow(Row* row, bool keep_edit) {
     case SettingKind::kDevice:
       RefreshDeviceRow(row, value);
       break;
-    case SettingKind::kSky:
-      // A 65-sky library costs ~1000 stats a scan, too many for every save.
-      if (row->devices.empty()) RefreshSkyRow(row);
-      break;
     case SettingKind::kFont:
       // Reading the font file costs too much for every save.
       if (!row->window->font_shown) RefreshFontRow(row);
@@ -930,139 +633,12 @@ void RefreshRow(Row* row, bool keep_edit) {
 void ShowChanged(SettingsWindow* window) {
   for (Row& row : window->rows) {
     gtk_widget_set_sensitive(
-        row.widget, window->document.IsActive(row.setting->key) &&
-                        !(row.setting->kind == SettingKind::kSky &&
-                          window->sky_busy));
+        row.widget, window->document.IsActive(row.setting->key));
     if (row.reset != nullptr) {
       gtk_widget_set_visible(row.reset,
                              window->document.IsChanged(*row.setting));
     }
   }
-}
-
-// The file's value for `key`, or the setting's default when the file has none.
-std::string ValueOrDefault(SettingsWindow* window, std::string_view key) {
-  std::string value = window->document.Value(key);
-  if (!value.empty()) return value;
-  for (const Row& row : window->rows) {
-    if (row.setting->key == key) return Text(row.setting->default_value);
-  }
-  return value;
-}
-
-int FleasionPort(SettingsWindow* window) {
-  return static_cast<int>(g_ascii_strtod(
-      ValueOrDefault(window, "integrations.fleasion.proxy_port").c_str(),
-      nullptr));
-}
-
-void ShowFleasionState(const Row& row, FleasionState state, int port) {
-  const std::string badge = mocktail::ui::FleasionBadge(state);
-  const std::string status = mocktail::ui::FleasionStatus(state, port);
-  // The timer shows the same state again and again; leave the widgets alone.
-  const char* tooltip = gtk_widget_get_tooltip_text(row.badge);
-  if (gtk_widget_get_visible(row.badge) == (state != FleasionState::kOff) &&
-      badge == gtk_label_get_text(GTK_LABEL(row.badge)) &&
-      status == (tooltip != nullptr ? tooltip : "")) {
-    return;
-  }
-  gtk_label_set_text(GTK_LABEL(row.badge), badge.c_str());
-  gtk_widget_set_tooltip_text(row.badge,
-                              status.empty() ? nullptr : status.c_str());
-  gtk_widget_set_visible(row.badge, state != FleasionState::kOff);
-  gtk_widget_remove_css_class(row.badge, "ok");
-  gtk_widget_remove_css_class(row.badge, "warn");
-  if (state == FleasionState::kRunning) {
-    gtk_widget_add_css_class(row.badge, "ok");
-  } else if (state == FleasionState::kNotRunning ||
-             state == FleasionState::kNeedsSober) {
-    gtk_widget_add_css_class(row.badge, "warn");
-  }
-}
-
-void RefreshFleasionStatus(SettingsWindow* window);
-
-// A connect to Fleasion's proxy port, made off the main thread.
-struct FleasionProbe {
-  SettingsWindow* window = nullptr;
-  Row* row = nullptr;
-  int port = 0;
-  bool reachable = false;
-  bool sober_missing = false;
-};
-
-void ProbeFleasion(GTask* task, gpointer, gpointer data, GCancellable*) {
-  auto* probe = static_cast<FleasionProbe*>(data);
-  probe->reachable =
-      mocktail::runtime::FleasionProxyReachable(probe->port, 100);
-  if (!probe->reachable) {
-    const mocktail::runtime::ProcessEnvironment environment;
-    probe->sober_missing =
-        mocktail::runtime::SoberInstalled(
-            environment,
-            mocktail::runtime::RuntimePaths::FromEnvironment(environment).home()) ==
-        std::optional<bool>(false);
-  }
-  g_task_return_boolean(task, TRUE);
-}
-
-void OnFleasionProbed(GObject*, GAsyncResult* result, gpointer) {
-  auto* probe = static_cast<FleasionProbe*>(
-      g_task_get_task_data(G_TASK(result)));
-  probe->window->fleasion_probing = false;
-  if (probe->window->closed) return;
-  // The port changed while this probe ran, so its answer is for another port.
-  if (FleasionPort(probe->window) != probe->port) {
-    RefreshFleasionStatus(probe->window);
-    return;
-  }
-  ShowFleasionState(
-      *probe->row,
-      mocktail::ui::GetFleasionState(true, "env", probe->reachable,
-                                     probe->sober_missing),
-      probe->port);
-}
-
-// Puts whether Fleasion's proxy answers under its switch. Only Proxy routing
-// is probed, and only while the Fleasion page is showing.
-void RefreshFleasionStatus(SettingsWindow* window) {
-  for (Row& row : window->rows) {
-    if (row.setting->key != "integrations.fleasion.enabled" ||
-        row.badge == nullptr) {
-      continue;
-    }
-    const bool enabled = mocktail::ui::ToggleState(
-        *row.setting, window->document.Value(row.setting->key));
-    const std::string mode =
-        ValueOrDefault(window, "integrations.fleasion.proxy_mode");
-    const int port = FleasionPort(window);
-    // Showing the page triggers a refresh, so a hidden page does no work.
-    if (!gtk_widget_get_mapped(row.widget)) continue;
-    if (!enabled || mode != "env") {
-      ShowFleasionState(row, mocktail::ui::GetFleasionState(enabled, mode, false),
-                        port);
-    } else if (!window->fleasion_probing) {
-      window->fleasion_probing = true;
-      auto* probe = new FleasionProbe{window, &row, port, false};
-      GTask* task = g_task_new(nullptr, nullptr, OnFleasionProbed, nullptr);
-      g_task_set_task_data(task, probe, [](gpointer data) {
-        delete static_cast<FleasionProbe*>(data);
-      });
-      g_task_run_in_thread(task, ProbeFleasion);
-      g_object_unref(task);
-    }
-  }
-}
-
-void OnFleasionPageMapped(GtkWidget*, gpointer user_data) {
-  RefreshFleasionStatus(static_cast<SettingsWindow*>(user_data));
-}
-
-gboolean OnFleasionTimer(gpointer user_data) {
-  auto* window = static_cast<SettingsWindow*>(user_data);
-  if (window->closed) return G_SOURCE_REMOVE;
-  RefreshFleasionStatus(window);
-  return G_SOURCE_CONTINUE;
 }
 
 // Only the window's own fills turn translucent; text, controls, popovers and
@@ -1106,7 +682,6 @@ void RefreshRows(SettingsWindow* window, const Row* saved_row = nullptr) {
   }
   window->refreshing = false;
   ShowChanged(window);
-  RefreshFleasionStatus(window);
   ApplyWindowOpacity(window);
   if (window->launcher_refresh) window->launcher_refresh();
 }
@@ -1390,6 +965,24 @@ void OnSteppedValueChanged(GObject*, GParamSpec*, gpointer user_data) {
         return G_SOURCE_REMOVE;
       },
       window);
+}
+
+// A spin button keeps typed text until Enter or focus loss; rows that change
+// this window commit it as soon as it is a number in range.
+void OnNumberTextChanged(GtkEditable* editable, gpointer user_data) {
+  Row* row = static_cast<Row*>(user_data);
+  if (row->window->refreshing) return;
+  GtkSpinButton* spin = SpinOf(row->widget);
+  const char* text = gtk_editable_get_text(editable);
+  char* end = nullptr;
+  const double typed = std::strtod(text, &end);
+  double lower = 0, upper = 0;
+  gtk_spin_button_get_range(spin, &lower, &upper);
+  if (end == text || *end != '\0' || typed < lower || typed > upper ||
+      typed == gtk_spin_button_get_value(spin)) {
+    return;
+  }
+  gtk_spin_button_update(spin);
 }
 
 gboolean OnNumberOutput(GtkSpinButton* spin, gpointer user_data) {
@@ -1865,9 +1458,8 @@ void OnFolderActivated(AdwActionRow*, gpointer user_data) {
     g_object_unref(file);
     return;
   }
-  const std::filesystem::path& folder =
-      row->setting->key == "asset_folder"   ? window->asset_overlay_dir
-      : row->setting->key == "sky_library" ? window->sky_library
+  const std::filesystem::path& folder = row->setting->key == "asset_folder"
+                                            ? window->asset_overlay_dir
                                             : window->textures_dir;
   std::error_code error;
   std::filesystem::create_directories(folder, error);
@@ -1882,15 +1474,6 @@ void OnFolderActivated(AdwActionRow*, gpointer user_data) {
                            OnFolderLaunched, window);
   g_object_unref(launcher);
   g_object_unref(file);
-}
-
-// Undo cannot take back a change to the sky files.
-void OnSkyChanged(Row* row) {
-  SettingsWindow* window = row->window;
-  window->document.ForgetUndo();
-  OnChangeSaved(window, false);
-  gtk_widget_set_visible(window->undo, FALSE);
-  RefreshSkyRow(row);
 }
 
 void OnFontChanged(Row* row) {
@@ -2148,275 +1731,10 @@ void OnPlaySound(GtkButton*, gpointer user_data) {
   gtk_media_stream_play(window->sound_player);
 }
 
-void SetSkyBusy(Row* row, bool busy) {
-  SettingsWindow* window = row->window;
-  window->sky_busy = busy;
-  gtk_widget_set_sensitive(window->sky_import, !busy);
-  gtk_widget_set_sensitive(row->widget,
-                           !busy && window->document.IsActive("sky"));
-}
-
-// Copying faces can take seconds on a slow disk, so imports and switches run
-// on a worker thread.
-struct SkyJob {
-  Row* row = nullptr;
-  std::filesystem::path library;
-  std::filesystem::path overlay;
-  // An import when set, else a switch to `sky` (empty for Roblox's own).
-  std::filesystem::path import_from;
-  std::string sky;
-  std::shared_ptr<std::atomic<bool>> stop;
-  mocktail::ui::SkyImport imported;
-  bool switched = false;
-  std::string kept;
-  std::string error;
-};
-
-void RunSkyJob(GTask* task, gpointer, gpointer task_data, GCancellable*) {
-  auto* job = static_cast<SkyJob*>(task_data);
-  if (!job->import_from.empty()) {
-    job->imported = mocktail::ui::ImportSkies(job->import_from, job->library,
-                                              {}, job->stop.get());
-    // One pack is what the user means to use.
-    if (job->imported.added.size() != 1 || job->imported.cancelled) {
-      g_task_return_boolean(task, TRUE);
-      return;
-    }
-    job->sky = job->imported.added.front();
-  }
-  job->switched =
-      job->sky.empty()
-          ? mocktail::ui::UseRobloxSky(job->library, job->overlay, &job->error,
-                                       &job->kept)
-          : mocktail::ui::UseLibrarySky(job->sky, job->library, job->overlay,
-                                        &job->error, &job->kept);
-  g_task_return_boolean(task, TRUE);
-}
-
 void Toast(SettingsWindow* window, const std::string& message) {
   AdwToast* toast = adw_toast_new(message.c_str());
   adw_toast_set_use_markup(toast, FALSE);
   adw_toast_overlay_add_toast(window->toasts, toast);
-}
-
-void OnSkyJobDone(GObject*, GAsyncResult* result, gpointer) {
-  const auto* job =
-      static_cast<const SkyJob*>(g_task_get_task_data(G_TASK(result)));
-  g_application_release(g_application_get_default());
-  Row* row = job->row;
-  SettingsWindow* window = row->window;
-  if (window->closed) return;
-  SetSkyBusy(row, false);
-  if (window->sky_progress != nullptr) {
-    adw_toast_dismiss(window->sky_progress);
-    g_object_unref(window->sky_progress);
-    window->sky_progress = nullptr;
-  }
-  window->sky_stop.reset();
-  std::string message;
-  if (!job->import_from.empty() && job->imported.cancelled) {
-    const std::size_t added = job->imported.added.size();
-    message = added == 0 ? "Import cancelled."
-                         : "Import cancelled after " + std::to_string(added) +
-                               (added == 1 ? " sky." : " skies.");
-  } else if (!job->import_from.empty()) {
-    const mocktail::ui::SkyImport& imported = job->imported;
-    for (const std::string& skipped : imported.skipped) {
-      std::fprintf(stderr, "  [sky] not imported: %s\n", skipped.c_str());
-    }
-    std::string skipped;
-    for (std::size_t index = 0; index < imported.skipped.size() && index < 2;
-         ++index) {
-      skipped += " " + imported.skipped[index] + ".";
-    }
-    if (imported.skipped.size() > 2) {
-      skipped += " " + std::to_string(imported.skipped.size() - 2) + " more.";
-    }
-    if (!imported.error.empty()) {
-      ShowError(window, imported.error + skipped);
-      RefreshSkyRow(row);
-      return;
-    }
-    message = imported.added.size() == 1
-                  ? "Added " + imported.added.front() + "."
-                  : "Added " + std::to_string(imported.added.size()) +
-                        " skies.";
-    if (!imported.skipped.empty()) message += " Not added:" + skipped;
-  }
-  if (!job->kept.empty()) {
-    message += (message.empty() ? "" : " ") +
-               std::string("The sky you had is kept as ") + job->kept + ".";
-  }
-  if (!message.empty()) Toast(window, message);
-  if (!job->error.empty()) ShowError(window, job->error);
-  if (job->switched) {
-    OnSkyChanged(row);
-  } else {
-    RefreshSkyRow(row);
-  }
-}
-
-void StartSkyJob(Row* row, std::filesystem::path import_from,
-                 std::string sky) {
-  SettingsWindow* window = row->window;
-  window->sky_refocus =
-      gtk_widget_get_focus_child(window->sky_grid) != nullptr;
-  SetSkyBusy(row, true);
-  g_application_hold(g_application_get_default());
-  auto* job = new SkyJob;
-  job->row = row;
-  job->library = window->sky_library;
-  job->overlay = window->asset_overlay_dir;
-  job->import_from = std::move(import_from);
-  job->sky = std::move(sky);
-  if (!job->import_from.empty()) {
-    job->stop = std::make_shared<std::atomic<bool>>(false);
-    window->sky_stop = job->stop;
-    const std::string text =
-        "Importing " + job->import_from.filename().string() + "…";
-    window->sky_progress = adw_toast_new(text.c_str());
-    adw_toast_set_use_markup(window->sky_progress, FALSE);
-    adw_toast_set_timeout(window->sky_progress, 0);
-    adw_toast_set_button_label(window->sky_progress, "Cancel");
-    g_signal_connect(window->sky_progress, "button-clicked",
-                     G_CALLBACK(+[](AdwToast*, gpointer data) {
-                       auto* window = static_cast<SettingsWindow*>(data);
-                       if (window->sky_stop) window->sky_stop->store(true);
-                     }),
-                     window);
-    g_object_ref(window->sky_progress);
-    adw_toast_overlay_add_toast(window->toasts, window->sky_progress);
-  }
-  GTask* task = g_task_new(nullptr, nullptr, OnSkyJobDone, nullptr);
-  g_task_set_task_data(task, job, [](gpointer data) {
-    delete static_cast<SkyJob*>(data);
-  });
-  g_task_run_in_thread(task, RunSkyJob);
-  g_object_unref(task);
-}
-
-struct SkyPreviewJob {
-  Row* row = nullptr;
-  // Each pack's front face and where its preview goes.
-  std::vector<std::pair<std::filesystem::path, std::filesystem::path>> todo;
-  int made = 0;
-  gint64 started = 0;
-};
-
-void RunSkyPreviews(GTask* task, gpointer, gpointer task_data,
-                    GCancellable*) {
-  auto* job = static_cast<SkyPreviewJob*>(task_data);
-  for (const auto& [face, preview] : job->todo) {
-    GError* error = nullptr;
-    GdkPixbuf* pixbuf = gdk_pixbuf_new_from_file_at_scale(
-        face.c_str(), kSkyPreviewSize, kSkyPreviewSize, TRUE, &error);
-    std::filesystem::path partial = preview;
-    partial += ".part";
-    std::error_code ignored;
-    if (pixbuf != nullptr &&
-        gdk_pixbuf_save(pixbuf, partial.c_str(), "png", &error, nullptr)) {
-      std::filesystem::rename(partial, preview, ignored);
-      ++job->made;
-    } else {
-      // KTX and DDS faces, which GdkPixbuf cannot read, keep the plain tile.
-      std::filesystem::remove(partial, ignored);
-      std::ofstream(preview.parent_path() / ".no-preview");
-    }
-    if (pixbuf != nullptr) g_object_unref(pixbuf);
-    if (error != nullptr) g_error_free(error);
-  }
-  g_task_return_boolean(task, TRUE);
-}
-
-void OnSkyPreviewsMade(GObject*, GAsyncResult* result, gpointer) {
-  const auto* job = static_cast<const SkyPreviewJob*>(
-      g_task_get_task_data(G_TASK(result)));
-  g_application_release(g_application_get_default());
-  std::fprintf(stderr, "  [sky] made %d of %zu previews in %lld ms\n",
-               job->made, job->todo.size(),
-               static_cast<long long>((g_get_monotonic_time() - job->started) /
-                                      1000));
-  SettingsWindow* window = job->row->window;
-  window->sky_previews_running = false;
-  if (window->closed || window->sky_busy) return;
-  RefreshSkyRow(job->row);
-}
-
-// One worker makes every missing preview, so a 2-core machine keeps a core
-// free for the window.
-void StartSkyPreviews(Row* row) {
-  SettingsWindow* window = row->window;
-  auto* job = new SkyPreviewJob;
-  job->row = row;
-  job->started = g_get_monotonic_time();
-  for (const DeviceChoice& choice : row->devices) {
-    if (choice.value.empty() || choice.value == kOtherSky) continue;
-    std::error_code error;
-    if (std::filesystem::exists(PreviewFile(window, choice.value), error) ||
-        std::filesystem::exists(NoPreviewFile(window, choice.value), error)) {
-      continue;
-    }
-    std::filesystem::path face =
-        mocktail::ui::SkyPreviewFace(window->sky_library, choice.value);
-    if (!face.empty()) {
-      job->todo.emplace_back(std::move(face),
-                             PreviewFile(window, choice.value));
-    }
-  }
-  if (job->todo.empty()) {
-    delete job;
-    return;
-  }
-  window->sky_previews_running = true;
-  g_application_hold(g_application_get_default());
-  GTask* task = g_task_new(nullptr, nullptr, OnSkyPreviewsMade, nullptr);
-  g_task_set_task_data(task, job, [](gpointer data) {
-    delete static_cast<SkyPreviewJob*>(data);
-  });
-  g_task_run_in_thread(task, RunSkyPreviews);
-  g_object_unref(task);
-}
-
-void OnRemoveSky(GSimpleAction*, GVariant*, gpointer user_data) {
-  Row* row = static_cast<Row*>(user_data);
-  SettingsWindow* window = row->window;
-  if (window->sky_busy || window->sky_menu_target.empty()) return;
-  std::string error;
-  if (!mocktail::ui::RemoveLibrarySky(window->sky_menu_target,
-                                      window->sky_library,
-                                      window->asset_overlay_dir, &error)) {
-    ShowError(window, error);
-    return;
-  }
-  Toast(window, "Removed " + window->sky_menu_target + ".");
-  RefreshSkyRow(row);
-}
-
-void OnSkyTileActivated(GtkFlowBox*, GtkFlowBoxChild* child,
-                        gpointer user_data) {
-  Row* row = static_cast<Row*>(user_data);
-  SettingsWindow* window = row->window;
-  if (window->sky_busy) return;
-  const int index = gtk_flow_box_child_get_index(child);
-  if (index >= 0 && static_cast<std::size_t>(index) == row->devices.size()) {
-    // The Import tile, reached with the keyboard.
-    if (gtk_widget_get_sensitive(window->sky_import)) {
-      gtk_menu_button_popup(GTK_MENU_BUTTON(window->sky_import));
-    }
-    return;
-  }
-  if (index < 0 || static_cast<std::size_t>(index) >= row->devices.size()) {
-    return;
-  }
-  const std::size_t selected = static_cast<std::size_t>(index);
-  if (row->devices[selected].value == kOtherSky) return;
-  const std::string value = row->devices[selected].value;
-  if (mocktail::ui::InstalledSky(window->asset_overlay_dir,
-                                 window->sky_library) == value &&
-      !mocktail::ui::IndoorSkyMissing(window->asset_overlay_dir)) {
-    return;
-  }
-  StartSkyJob(row, {}, value);
 }
 
 // The picked path, or empty when the dialog was closed or failed.
@@ -2435,58 +1753,6 @@ std::filesystem::path PickedPath(Row* row, GFile* file, GError* error) {
   std::filesystem::path picked = path != nullptr ? path : "";
   g_free(path);
   return window->closed ? std::filesystem::path() : picked;
-}
-
-void OnSkyZipPicked(GObject* source, GAsyncResult* result,
-                    gpointer user_data) {
-  Row* row = static_cast<Row*>(user_data);
-  GError* error = nullptr;
-  GFile* file =
-      gtk_file_dialog_open_finish(GTK_FILE_DIALOG(source), result, &error);
-  std::filesystem::path path = PickedPath(row, file, error);
-  if (!path.empty() && !row->window->sky_busy &&
-      !row->window->sky_previews_running) {
-    StartSkyJob(row, std::move(path), {});
-  }
-}
-
-void OnSkyFolderPicked(GObject* source, GAsyncResult* result,
-                       gpointer user_data) {
-  Row* row = static_cast<Row*>(user_data);
-  GError* error = nullptr;
-  GFile* folder = gtk_file_dialog_select_folder_finish(GTK_FILE_DIALOG(source),
-                                                       result, &error);
-  std::filesystem::path path = PickedPath(row, folder, error);
-  if (!path.empty() && !row->window->sky_busy &&
-      !row->window->sky_previews_running) {
-    StartSkyJob(row, std::move(path), {});
-  }
-}
-
-void OnImportSkyZip(GSimpleAction*, GVariant*, gpointer user_data) {
-  Row* row = static_cast<Row*>(user_data);
-  GtkFileDialog* dialog = gtk_file_dialog_new();
-  gtk_file_dialog_set_title(dialog, "Import Skies From a Zip File");
-  GtkFileFilter* filter = gtk_file_filter_new();
-  gtk_file_filter_set_name(filter, "Zip files");
-  gtk_file_filter_add_suffix(filter, "zip");
-  GListStore* filters = g_list_store_new(GTK_TYPE_FILE_FILTER);
-  g_list_store_append(filters, filter);
-  gtk_file_dialog_set_filters(dialog, G_LIST_MODEL(filters));
-  g_object_unref(filters);
-  g_object_unref(filter);
-  gtk_file_dialog_open(dialog, GTK_WINDOW(row->window->widget), nullptr,
-                       OnSkyZipPicked, row);
-  g_object_unref(dialog);
-}
-
-void OnImportSkyFolder(GSimpleAction*, GVariant*, gpointer user_data) {
-  Row* row = static_cast<Row*>(user_data);
-  GtkFileDialog* dialog = gtk_file_dialog_new();
-  gtk_file_dialog_set_title(dialog, "Import Skies From a Folder");
-  gtk_file_dialog_select_folder(dialog, GTK_WINDOW(row->window->widget),
-                                nullptr, OnSkyFolderPicked, row);
-  g_object_unref(dialog);
 }
 
 void SetRowText(GtkWidget* widget, std::string_view title,
@@ -2510,7 +1776,7 @@ void AddToContainer(GtkWidget* container, GtkWidget* widget) {
 }
 
 GtkWidget* NewResetButton(Row* row) {
-  GtkWidget* button = gtk_button_new_from_icon_name("edit-undo-symbolic");
+  GtkWidget* button = gtk_button_new_from_icon_name("nightcap-reset-symbolic");
   gtk_widget_set_tooltip_text(button, "Reset to default");
   SetAccessibleLabel(button, "Reset " + Text(row->setting->title));
   gtk_widget_set_valign(button, GTK_ALIGN_CENTER);
@@ -2621,8 +1887,9 @@ void RunNightcapJob(GTask* task, gpointer, gpointer task_data, GCancellable*) {
   const mocktail::runtime::ProcessEnvironment environment;
   const auto paths = mocktail::runtime::RuntimePaths::FromEnvironment(environment);
   using mocktail::runtime::NightcapCheck;
+  // Every launcher start and game close asks GitHub, unless that is off.
   NightcapCheck check = job->mode == "off" ? NightcapCheck::kOffline
-                                           : NightcapCheck::kCached;
+                                           : NightcapCheck::kForce;
   if (job->action == NightcapJob::kCheck) check = NightcapCheck::kForce;
   if (job->action == NightcapJob::kInstall) {
     const auto installed = mocktail::runtime::RunNightcapInstall(environment, paths);
@@ -2653,6 +1920,118 @@ std::string NightcapSubtitle(const mocktail::runtime::NightcapUpdaterStatus& sta
 }
 
 void StartNightcapJob(SettingsWindow* window, NightcapJob::Action action);
+void OpenPage(SettingsWindow* window, std::string_view name);
+
+void ShowUpdateStrip(SettingsWindow* window) {
+  if (window->update_strip == nullptr) return;
+  const nightcap::ui::UpdateStrip strip =
+      nightcap::ui::DescribeUpdateStrip(window->strip_facts);
+  window->strip_action = strip.action;
+  adw_banner_set_title(window->update_strip, strip.title.c_str());
+  adw_banner_set_button_label(
+      window->update_strip,
+      strip.button_enabled && !strip.button.empty() ? strip.button.c_str() : nullptr);
+  if (strip.urgent) {
+    gtk_widget_add_css_class(GTK_WIDGET(window->update_strip), "urgent");
+  } else {
+    gtk_widget_remove_css_class(GTK_WIDGET(window->update_strip), "urgent");
+  }
+  const bool home =
+      g_strcmp0(gtk_stack_get_visible_child_name(window->stack), "home") == 0;
+  adw_banner_set_revealed(window->update_strip, home && !strip.title.empty());
+}
+
+struct RobloxJob {
+  bool install = false;
+  std::filesystem::path catalog;
+  std::string runtime_build_id;
+  mocktail::update::RobloxUpdateOffer offer;
+  bool refused = false;
+  std::string error;
+};
+
+void RunRobloxJob(GTask* task, gpointer, gpointer task_data, GCancellable*) {
+  auto* job = static_cast<RobloxJob*>(task_data);
+  const mocktail::runtime::ProcessEnvironment environment;
+  const auto paths = mocktail::runtime::RuntimePaths::FromEnvironment(environment);
+  if (job->install) {
+    const auto updated = mocktail::runtime::RunRobloxUpdate(environment, paths);
+    if (!updated) {
+      job->error = updated.details.empty() ? updated.error : updated.details;
+    }
+  }
+  job->offer = mocktail::update::ReadRobloxUpdateOffer(
+      paths.data_root(), job->catalog, job->runtime_build_id);
+  job->refused = !job->offer.installed_name.empty() && !job->offer.newer_name.empty() &&
+                 mocktail::runtime::QueryRobloxUpgradeAction(
+                     job->offer.installed_name, nullptr) == "Required";
+  g_task_return_boolean(task, TRUE);
+}
+
+void OnRobloxJobDone(GObject*, GAsyncResult* result, gpointer user_data) {
+  auto* window = static_cast<SettingsWindow*>(user_data);
+  GTask* task = G_TASK(result);
+  const auto* job = static_cast<const RobloxJob*>(g_task_get_task_data(task));
+  (void)g_task_propagate_boolean(task, nullptr);
+  if (job->install) g_application_release(g_application_get_default());
+  if (window->closed) return;
+  nightcap::ui::UpdateStripFacts& facts = window->strip_facts;
+  if (job->install) {
+    facts.roblox_updating = false;
+    if (window->launcher_updating) window->launcher_updating(false);
+  }
+  facts.roblox_installed = job->offer.installed_name;
+  facts.roblox_newer = job->offer.newer_name;
+  facts.roblox_refused = job->refused;
+  if (job->offer.installed_name != window->roblox_version) {
+    window->roblox_version = job->offer.installed_name;
+    if (window->launcher_roblox_version) {
+      window->launcher_roblox_version(window->roblox_version);
+    }
+  }
+  if (!job->error.empty()) {
+    ShowError(window, "Roblox could not update: " + job->error);
+  } else if (job->install) {
+    Toast(window, "Roblox " + job->offer.installed_name + " is installed.");
+  }
+  ShowUpdateStrip(window);
+}
+
+void StartRobloxJob(SettingsWindow* window, bool install) {
+  if (window->strip_facts.roblox_updating) return;
+  if (install) {
+    g_application_hold(g_application_get_default());
+    window->strip_facts.roblox_updating = true;
+    if (window->launcher_updating) window->launcher_updating(true);
+    ShowUpdateStrip(window);
+  }
+  auto* job = new RobloxJob;
+  job->install = install;
+  job->catalog = window->catalog;
+  job->runtime_build_id = window->runtime_build_id;
+  GTask* task = g_task_new(nullptr, nullptr, OnRobloxJobDone, window);
+  g_task_set_task_data(task, job,
+                       [](gpointer data) { delete static_cast<RobloxJob*>(data); });
+  g_task_run_in_thread(task, RunRobloxJob);
+  g_object_unref(task);
+}
+
+void OnUpdateStripClicked(AdwBanner*, gpointer user_data) {
+  auto* window = static_cast<SettingsWindow*>(user_data);
+  switch (window->strip_action) {
+    case nightcap::ui::UpdateStripAction::kRoblox:
+      StartRobloxJob(window, true);
+      break;
+    case nightcap::ui::UpdateStripAction::kNightcap:
+      StartNightcapJob(window, NightcapJob::kInstall);
+      break;
+    case nightcap::ui::UpdateStripAction::kNightcapHowTo:
+      OpenPage(window, "about");
+      break;
+    case nightcap::ui::UpdateStripAction::kNone:
+      break;
+  }
+}
 
 // Beside Home's wordmark: this version, or the release waiting for the user.
 void ShowVersionPill(SettingsWindow* window,
@@ -2709,6 +2088,15 @@ void OnNightcapJobDone(GObject*, GAsyncResult* result, gpointer user_data) {
   adw_action_row_set_subtitle(ADW_ACTION_ROW(window->nightcap_command),
                               status.command.c_str());
   gtk_widget_set_visible(window->nightcap_command, show_command);
+  if (job->action == NightcapJob::kInstall) {
+    window->strip_facts.nightcap_installing = false;
+  }
+  window->strip_facts.nightcap_latest =
+      status.error.empty() && status.newer && status.installed_pending.empty()
+          ? status.latest
+          : std::string();
+  window->strip_facts.nightcap_can_install = window->nightcap_can_install;
+  ShowUpdateStrip(window);
   if (!job->install_error.empty()) {
     ShowError(window, "Nightcap could not update itself: " + job->install_error);
   } else if (job->action == NightcapJob::kInstall) {
@@ -2722,6 +2110,8 @@ void StartNightcapJob(SettingsWindow* window, NightcapJob::Action action) {
   gtk_widget_set_sensitive(window->nightcap_button, FALSE);
   if (action == NightcapJob::kInstall) {
     g_application_hold(g_application_get_default());
+    window->strip_facts.nightcap_installing = true;
+    ShowUpdateStrip(window);
   }
   auto* job = new NightcapJob;
   job->action = action;
@@ -2825,6 +2215,10 @@ void AddRow(SettingsWindow* window, GtkWidget* container,
           NewNumberRow(setting.minimum, setting.maximum, setting.step);
       g_signal_connect(SpinOf(row.widget), "notify::value",
                        G_CALLBACK(OnSteppedValueChanged), &row);
+      if (setting.applies_here && setting.zero_label.empty()) {
+        g_signal_connect(SpinOf(row.widget), "changed",
+                         G_CALLBACK(OnNumberTextChanged), &row);
+      }
       if (!setting.zero_label.empty()) {
         // A numeric spin button drops the label's letters.
         GtkSpinButton* spin = SpinOf(row.widget);
@@ -2844,7 +2238,7 @@ void AddRow(SettingsWindow* window, GtkWidget* container,
       adw_entry_row_add_suffix(ADW_ENTRY_ROW(row.widget), row.reset);
       g_signal_connect(row.widget, "apply", G_CALLBACK(OnTextApplied), &row);
       if (setting.kind == SettingKind::kFile) {
-        row.pick = gtk_button_new_from_icon_name("document-open-symbolic");
+        row.pick = gtk_button_new_from_icon_name("nightcap-folder-open-symbolic");
         gtk_widget_set_tooltip_text(row.pick, "Choose a file");
         SetAccessibleLabel(row.pick, "Choose a file for " + Text(setting.title));
         gtk_widget_set_valign(row.pick, GTK_ALIGN_CENTER);
@@ -2859,7 +2253,7 @@ void AddRow(SettingsWindow* window, GtkWidget* container,
       row.widget = adw_action_row_new();
       adw_action_row_add_suffix(
           ADW_ACTION_ROW(row.widget),
-          gtk_image_new_from_icon_name("go-next-symbolic"));
+          gtk_image_new_from_icon_name("nightcap-go-next-symbolic"));
       gtk_list_box_row_set_activatable(GTK_LIST_BOX_ROW(row.widget), TRUE);
       g_signal_connect(row.widget, "activated",
                        G_CALLBACK(OnFFlagsActivated), window);
@@ -2868,65 +2262,11 @@ void AddRow(SettingsWindow* window, GtkWidget* container,
       row.widget = adw_action_row_new();
       adw_action_row_add_suffix(
           ADW_ACTION_ROW(row.widget),
-          gtk_image_new_from_icon_name("folder-open-symbolic"));
+          gtk_image_new_from_icon_name("nightcap-folder-open-symbolic"));
       gtk_list_box_row_set_activatable(GTK_LIST_BOX_ROW(row.widget), TRUE);
       g_signal_connect(row.widget, "activated",
                        G_CALLBACK(OnFolderActivated), &row);
       break;
-    case SettingKind::kSky: {
-      row.widget = adw_preferences_row_new();
-      gtk_list_box_row_set_activatable(GTK_LIST_BOX_ROW(row.widget), FALSE);
-      window->sky_grid = gtk_flow_box_new();
-      GtkFlowBox* grid = GTK_FLOW_BOX(window->sky_grid);
-      gtk_flow_box_set_selection_mode(grid, GTK_SELECTION_SINGLE);
-      gtk_flow_box_set_activate_on_single_click(grid, TRUE);
-      gtk_flow_box_set_homogeneous(grid, TRUE);
-      gtk_flow_box_set_min_children_per_line(grid, 2);
-      gtk_flow_box_set_max_children_per_line(grid, 8);
-      gtk_flow_box_set_row_spacing(grid, 12);
-      gtk_flow_box_set_column_spacing(grid, 12);
-      gtk_widget_set_margin_top(window->sky_grid, 12);
-      gtk_widget_set_margin_bottom(window->sky_grid, 12);
-      gtk_widget_set_margin_start(window->sky_grid, 12);
-      gtk_widget_set_margin_end(window->sky_grid, 12);
-      gtk_list_box_row_set_child(GTK_LIST_BOX_ROW(row.widget),
-                                 window->sky_grid);
-      SetAccessibleLabel(row.widget, Text(setting.title));
-      SetAccessibleLabel(window->sky_grid, Text(setting.title));
-      g_signal_connect(window->sky_grid, "child-activated",
-                       G_CALLBACK(OnSkyTileActivated), &row);
-      GtkEventController* keys = gtk_event_controller_key_new();
-      g_signal_connect(keys, "key-pressed", G_CALLBACK(OnSkyGridKey), &row);
-      gtk_widget_add_controller(window->sky_grid, keys);
-      GMenu* remove_menu = g_menu_new();
-      g_menu_append(remove_menu, "Remove From Library", "sky.remove");
-      window->sky_menu =
-          gtk_popover_menu_new_from_model(G_MENU_MODEL(remove_menu));
-      g_object_unref(remove_menu);
-      gtk_popover_set_has_arrow(GTK_POPOVER(window->sky_menu), FALSE);
-      gtk_widget_set_halign(window->sky_menu, GTK_ALIGN_START);
-      gtk_widget_set_parent(window->sky_menu, row.widget);
-      // A popover is not a child the row knows to drop.
-      g_signal_connect(row.widget, "destroy",
-                       G_CALLBACK(+[](GtkWidget*, gpointer menu) {
-                         gtk_widget_unparent(GTK_WIDGET(menu));
-                       }),
-                       window->sky_menu);
-      const GActionEntry entries[] = {
-          {"import-zip", OnImportSkyZip, nullptr, nullptr, nullptr, {}},
-          {"import-folder", OnImportSkyFolder, nullptr, nullptr, nullptr, {}},
-          {"remove", OnRemoveSky, nullptr, nullptr, nullptr, {}},
-      };
-      GSimpleActionGroup* actions = g_simple_action_group_new();
-      g_action_map_add_action_entries(G_ACTION_MAP(actions), entries,
-                                      G_N_ELEMENTS(entries), &row);
-      gtk_widget_insert_action_group(row.widget, "sky",
-                                     G_ACTION_GROUP(actions));
-      window->sky_remove = G_SIMPLE_ACTION(
-          g_action_map_lookup_action(G_ACTION_MAP(actions), "remove"));
-      g_object_unref(actions);
-      break;
-    }
     case SettingKind::kFont: {
       row.widget = adw_action_row_new();
       window->font_clear = gtk_button_new_with_label("Use Roblox's");
@@ -3024,7 +2364,7 @@ void AddRow(SettingsWindow* window, GtkWidget* container,
     case SettingKind::kSound: {
       row.widget = adw_action_row_new();
       row.sound_play =
-          gtk_button_new_from_icon_name("media-playback-start-symbolic");
+          gtk_button_new_from_icon_name("nightcap-play-symbolic");
       gtk_widget_set_valign(row.sound_play, GTK_ALIGN_CENTER);
       gtk_widget_add_css_class(row.sound_play, "flat");
       gtk_widget_set_tooltip_text(row.sound_play, "Play your sound");
@@ -3060,7 +2400,7 @@ void AddRow(SettingsWindow* window, GtkWidget* container,
       gtk_list_box_row_set_activatable(GTK_LIST_BOX_ROW(row.custom), TRUE);
       gtk_widget_set_tooltip_text(row.custom, "Click to copy");
       adw_action_row_add_suffix(ADW_ACTION_ROW(row.custom),
-                                gtk_image_new_from_icon_name("edit-copy-symbolic"));
+                                gtk_image_new_from_icon_name("nightcap-copy-symbolic"));
       g_signal_connect(row.custom, "activated",
                        G_CALLBACK(OnCopyNightcapCommand), window);
       gtk_widget_set_visible(row.custom, FALSE);
@@ -3081,7 +2421,6 @@ void AddRow(SettingsWindow* window, GtkWidget* container,
       setting.kind != SettingKind::kFolder &&
       setting.kind != SettingKind::kCache &&
       setting.kind != SettingKind::kNightcapRelease &&
-      setting.kind != SettingKind::kSky &&
       setting.kind != SettingKind::kFont &&
       setting.kind != SettingKind::kCursor &&
       setting.kind != SettingKind::kSound &&
@@ -3123,8 +2462,8 @@ const std::vector<SidebarEntry>& SidebarEntries() {
   }();
   static const std::vector<SidebarEntry> with_launcher = [] {
     std::vector<SidebarEntry> entries = {
-        {"home", "Home", "go-home-symbolic", "Play"},
-        {"servers", "Servers", "network-server-symbolic", "Play"}};
+        {"home", "Home", "nightcap-home-symbolic", "Play"},
+        {"servers", "Servers", "nightcap-servers-symbolic", "Play"}};
     entries.insert(entries.end(), settings.begin(), settings.end());
     return entries;
   }();
@@ -3175,7 +2514,6 @@ void OnPageActivated(GtkListBox*, GtkListBoxRow*, gpointer user_data) {
       static_cast<SettingsWindow*>(user_data)->split, TRUE);
 }
 
-
 // KDE's layout adds the window icon to each header bar, doubling the artwork.
 // Empty when the layout has no icon.
 std::string DecorationLayoutWithoutIcon() {
@@ -3212,6 +2550,8 @@ GtkWidget* BuildSidebarTitle() {
   // The artwork has clear space around it, so the gap to the name is small.
   GtkWidget* box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 4);
   if (GtkWidget* image = NewLogo(28, "sidebar-logo")) {
+    // Puts the artwork's left corner on the sidebar icons' left edge.
+    gtk_widget_set_margin_start(image, 10);
     gtk_box_append(GTK_BOX(box), image);
   }
   GtkWidget* label = gtk_label_new("Nightcap");
@@ -3274,8 +2614,7 @@ GtkWidget* BuildSidebar(SettingsWindow* window) {
   for (const SidebarEntry& page : SidebarEntries()) {
     GtkWidget* box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 12);
     gtk_box_append(GTK_BOX(box),
-                   gtk_image_new_from_icon_name(
-                       ThemedIconName(Text(page.icon_name)).c_str()));
+                   gtk_image_new_from_icon_name(Text(page.icon_name).c_str()));
     GtkWidget* label = gtk_label_new(Text(page.title).c_str());
     gtk_label_set_xalign(GTK_LABEL(label), 0);
     gtk_widget_set_hexpand(label, TRUE);
@@ -3316,7 +2655,7 @@ GtkWidget* BuildSidebar(SettingsWindow* window) {
 
 GtkWidget* BuildNotice(SettingsWindow* window) {
   GtkWidget* icon =
-      gtk_image_new_from_icon_name("dialog-information-symbolic");
+      gtk_image_new_from_icon_name("nightcap-info-symbolic");
   GtkWidget* label = gtk_label_new(kSavedText);
   window->notice_label = GTK_LABEL(label);
   gtk_label_set_xalign(GTK_LABEL(label), 0);
@@ -3465,7 +2804,7 @@ GtkWidget* BuildLinksGroup(SettingsWindow* window) {
     gtk_list_box_row_set_activatable(GTK_LIST_BOX_ROW(row), TRUE);
     adw_action_row_add_suffix(
         ADW_ACTION_ROW(row),
-        gtk_image_new_from_icon_name("adw-external-link-symbolic"));
+        gtk_image_new_from_icon_name("nightcap-external-symbolic"));
     g_object_set_data(G_OBJECT(row), "link", const_cast<char*>(link.link));
     g_signal_connect(row, "activated", G_CALLBACK(OnLinkActivated), window);
     adw_preferences_group_add(ADW_PREFERENCES_GROUP(group), row);
@@ -3480,7 +2819,7 @@ GtkWidget* BuildAboutGroup(SettingsWindow* window) {
   adw_preferences_row_set_title(ADW_PREFERENCES_ROW(row), "Version");
   adw_action_row_set_subtitle(ADW_ACTION_ROW(row), BuildVersionText().c_str());
   adw_action_row_set_subtitle_selectable(ADW_ACTION_ROW(row), TRUE);
-  GtkWidget* copy = gtk_button_new_from_icon_name("edit-copy-symbolic");
+  GtkWidget* copy = gtk_button_new_from_icon_name("nightcap-copy-symbolic");
   gtk_widget_set_valign(copy, GTK_ALIGN_CENTER);
   gtk_widget_set_tooltip_text(copy, "Copy for a bug report");
   SetAccessibleLabel(copy, "Copy Version");
@@ -3527,7 +2866,21 @@ bool UpdateGameRunning(SettingsWindow* window) {
 }
 
 gboolean OnGameTimer(gpointer user_data) {
-  UpdateGameRunning(static_cast<SettingsWindow*>(user_data));
+  auto* window = static_cast<SettingsWindow*>(user_data);
+  const bool running = UpdateGameRunning(window);
+  if (running != window->strip_facts.game_running) {
+    const bool closed = window->strip_facts.game_running && !running;
+    window->strip_facts.game_running = running;
+    // What came out while it ran.
+    if (closed) {
+      // A check finishing first would offer the install again.
+      if (!window->strip_facts.nightcap_installing) {
+        StartNightcapJob(window, NightcapJob::kShow);
+      }
+      StartRobloxJob(window, false);
+    }
+    ShowUpdateStrip(window);
+  }
   return G_SOURCE_CONTINUE;
 }
 
@@ -3562,6 +2915,10 @@ void LaunchGame(SettingsWindow* window, const std::string& link) {
   // The game may have opened since the last check. A join while it runs is
   // sent to it by the `mocktail` started below.
   if (UpdateGameRunning(window) && link.empty()) return;
+  if (window->strip_facts.roblox_updating) {
+    Toast(window, "Roblox is updating. Play once it is done.");
+    return;
+  }
   // Mid-restart there is no game holding the lock to send a join to yet.
   if (window->restarting) {
     Toast(window, "Nightcap is restarting. Join once it is back.");
@@ -3582,6 +2939,7 @@ void AddLauncherPages(SettingsWindow* window, GtkWidget* stack) {
   host.servers_file = window->servers_file;
   host.place_cache = window->place_cache;
   host.roblox_version = window->roblox_version;
+  host.roblox_download_bytes = window->roblox_download_bytes;
   host.nightcap_version =
       mocktail::runtime::CurrentSessionBuildInformation().version;
   host.value = [window](std::string_view key) {
@@ -3622,7 +2980,9 @@ void AddLauncherPages(SettingsWindow* window, GtkWidget* stack) {
   window->tile_rows = pages.tile_rows;
   window->launcher_refresh = std::move(pages.refresh);
   window->launcher_game_running = std::move(pages.set_game_running);
-  UpdateGameRunning(window);
+  window->launcher_updating = std::move(pages.set_updating);
+  window->launcher_roblox_version = std::move(pages.set_roblox_version);
+  window->strip_facts.game_running = UpdateGameRunning(window);
   if (!window->instance_lock.empty()) {
     window->game_timer = g_timeout_add_seconds(1, OnGameTimer, window);
   }
@@ -3681,16 +3041,6 @@ GtkWidget* BuildPages(SettingsWindow* window) {
           adw_expander_row_set_show_enable_switch(ADW_EXPANDER_ROW(container),
                                                   TRUE);
           AddRow(window, container, group.settings.front(), true);
-          if (group.settings.front().key == "integrations.fleasion.enabled") {
-            GtkWidget* badge = gtk_label_new("");
-            gtk_widget_add_css_class(badge, "status-badge");
-            gtk_widget_set_valign(badge, GTK_ALIGN_CENTER);
-            gtk_widget_set_visible(badge, FALSE);
-            adw_expander_row_add_suffix(ADW_EXPANDER_ROW(container), badge);
-            window->rows.back().badge = badge;
-            g_signal_connect(container, "map",
-                             G_CALLBACK(OnFleasionPageMapped), window);
-          }
           first = 1;
         }
         adw_preferences_group_add(ADW_PREFERENCES_GROUP(group_widget),
@@ -3738,6 +3088,7 @@ void OnVisiblePage(GObject*, GParamSpec*, gpointer user_data) {
   } else {
     gtk_widget_remove_css_class(GTK_WIDGET(window->content_header), "over-banner");
   }
+  ShowUpdateStrip(window);
 }
 
 // The sidebar of pages beside the settings of the chosen one.
@@ -3756,9 +3107,16 @@ GtkWidget* BuildSplitView(SettingsWindow* window,
   window->content_toolbar = ADW_TOOLBAR_VIEW(toolbar);
   window->content_header = ADW_HEADER_BAR(header);
   adw_toolbar_view_add_top_bar(ADW_TOOLBAR_VIEW(toolbar), header);
+  // A top bar, so Home's banner runs under it and nothing on the page moves.
+  GtkWidget* strip = adw_banner_new("");
+  gtk_widget_add_css_class(strip, "update-strip");
+  window->update_strip = ADW_BANNER(strip);
+  g_signal_connect(strip, "button-clicked", G_CALLBACK(OnUpdateStripClicked), window);
+  adw_toolbar_view_add_top_bar(ADW_TOOLBAR_VIEW(toolbar), strip);
   g_signal_connect(window->stack, "notify::visible-child-name",
                    G_CALLBACK(OnVisiblePage), window);
   OnVisiblePage(nullptr, nullptr, window);
+  StartRobloxJob(window, false);
   adw_toolbar_view_add_bottom_bar(ADW_TOOLBAR_VIEW(toolbar),
                                   BuildNotice(window));
   if (window->launch_bar != nullptr) {
@@ -3808,7 +3166,7 @@ GtkWidget* BuildProblemPage(const SettingsWindow& window,
                             const std::string& error) {
   GtkWidget* page = adw_status_page_new();
   adw_status_page_set_icon_name(ADW_STATUS_PAGE(page),
-                                "dialog-warning-symbolic");
+                                "nightcap-warn-symbolic");
   adw_status_page_set_title(ADW_STATUS_PAGE(page),
                             "The settings file has a problem");
   char* description = g_markup_printf_escaped(
@@ -3863,10 +3221,6 @@ gboolean OnCloseRequest(GtkWindow*, gpointer user_data) {
 void OnWindowDestroy(GtkWidget*, gpointer user_data) {
   auto* window = static_cast<SettingsWindow*>(user_data);
   window->closed = true;
-  if (window->fleasion_timer != 0) {
-    g_source_remove(window->fleasion_timer);
-    window->fleasion_timer = 0;
-  }
   StopNoticeTimer(window);
   if (window->game_timer != 0) {
     g_source_remove(window->game_timer);
@@ -3879,6 +3233,27 @@ void OnWindowDestroy(GtkWidget*, gpointer user_data) {
   window->stepped = nullptr;
 }
 
+// Nightcap's own icons, the same on every desktop whatever its icon theme.
+void RegisterNightcapIcons() {
+  GBytes* bytes = g_bytes_new_static(
+      nightcap::ui::internal::kNightcapIconResource,
+      nightcap::ui::internal::kNightcapIconResourceSize);
+  GError* error = nullptr;
+  GResource* resource = g_resource_new_from_data(bytes, &error);
+  g_bytes_unref(bytes);
+  if (resource == nullptr) {
+    std::cerr << "  [launcher] built-in icons failed to load: "
+              << (error != nullptr ? error->message : "unknown") << "\n";
+    g_clear_error(&error);
+    return;
+  }
+  g_resources_register(resource);
+  g_resource_unref(resource);
+  gtk_icon_theme_add_resource_path(
+      gtk_icon_theme_get_for_display(gdk_display_get_default()),
+      "/io/github/CoderDayton/nightcap/icons");
+}
+
 void OnActivate(GtkApplication* application, gpointer user_data) {
   auto* window = static_cast<SettingsWindow*>(user_data);
   if (GtkWindow* existing = gtk_application_get_active_window(application)) {
@@ -3888,6 +3263,7 @@ void OnActivate(GtkApplication* application, gpointer user_data) {
 
   adw_style_manager_set_color_scheme(adw_style_manager_get_default(),
                                      ADW_COLOR_SCHEME_FORCE_DARK);
+  RegisterNightcapIcons();
   GtkCssProvider* style = gtk_css_provider_new();
   gtk_css_provider_load_from_string(style, kWindowStyle);
   gtk_style_context_add_provider_for_display(
@@ -3914,7 +3290,6 @@ void OnActivate(GtkApplication* application, gpointer user_data) {
     FindAudioDevices(window);
     content = BuildSplitView(window, ADW_APPLICATION_WINDOW(window_widget));
     RefreshRows(window);
-    window->fleasion_timer = g_timeout_add_seconds(2, OnFleasionTimer, window);
   } else {
     content = adw_toolbar_view_new();
     adw_toolbar_view_add_top_bar(ADW_TOOLBAR_VIEW(content),
@@ -3951,7 +3326,6 @@ int main(int argc, char* argv[]) {
   window.android_data_root = paths.android_data_root();
   window.asset_overlay_dir = paths.asset_overlay_dir();
   window.textures_dir = paths.texture_override_dir();
-  window.sky_library = paths.sky_library_dir();
   window.font_dir = paths.custom_font_dir();
   window.plugins_dir = paths.config_root() / "plugins";
   window.plugins_storage_dir = paths.data_root() / "plugins" / "storage";
@@ -3965,6 +3339,27 @@ int main(int argc, char* argv[]) {
   window.links_marker = nightcap::ui::LinksAskedMarker(paths.state_root());
   window.place_cache = nightcap::places::PlaceCacheDir(paths.cache_root());
   window.play_program = absolute_path(nightcap::launcher::kPlayProgramVariable);
+  {
+    std::error_code error;
+    window.catalog = mocktail::update::RobloxCatalogPath(
+        std::filesystem::read_symlink("/proc/self/exe", error),
+        MOCKTAIL_DEFAULT_COMPATIBILITY_MANIFEST);
+  }
+  // The updater records a failed build against the game's binary.
+  const std::filesystem::path runtime_binary =
+      absolute_path("MOCKTAIL_UPDATE_RUNTIME_BINARY");
+  if (const mocktail::compat::BuildIdResult runtime = mocktail::compat::ReadElfBuildId(
+          (runtime_binary.empty() ? window.play_program : runtime_binary).string());
+      runtime) {
+    window.runtime_build_id = runtime.build_id;
+  }
+  const mocktail::update::RobloxUpdateOffer offer = mocktail::update::ReadRobloxUpdateOffer(
+      paths.data_root(), window.catalog, window.runtime_build_id);
+  window.roblox_download_bytes = offer.download_bytes;
+  window.strip_facts.roblox_installed = offer.installed_name;
+  window.strip_facts.roblox_newer = offer.newer_name;
+  window.strip_facts.nightcap_version =
+      mocktail::runtime::CurrentSessionBuildInformation().version;
   // `mocktail` passes these; GApplication must not see them.
   int options = 1;
   if (argc >= 3 && std::string_view(argv[1]) == "--page" &&

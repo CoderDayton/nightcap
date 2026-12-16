@@ -179,7 +179,7 @@ class RuntimeConfig {
   bool texture_compression() const { return texture_compression_; }
   // Budget BC encodes, switching to the fast encoder when it runs dry.
   bool smooth_texture_loading() const { return smooth_texture_loading_; }
-  // Off, the asset_overlay folder and the texture override PNGs are ignored.
+  // Off, the asset_overlay folder is ignored.
   bool asset_overlay() const { return asset_overlay_; }
   bool texture_overrides() const { return texture_overrides_; }
   const std::string& present_mode() const { return present_mode_; }
@@ -204,16 +204,6 @@ class RuntimeConfig {
   }
   bool ca_bundle_valid() const { return ca_bundle_valid_; }
   bool use_system_proxy() const { return use_system_proxy_; }
-  bool fleasion_enabled() const { return fleasion_enabled_; }
-  bool fleasion_valid() const { return fleasion_valid_; }
-  const std::string& fleasion_proxy_mode() const { return fleasion_proxy_mode_; }
-  int fleasion_proxy_port() const { return fleasion_proxy_port_; }
-  bool fleasion_clear_cache_on_launch() const {
-    return fleasion_clear_cache_on_launch_;
-  }
-  const std::optional<std::filesystem::path>& fleasion_ca_certificate() const {
-    return fleasion_ca_certificate_;
-  }
   const DiscordRpcConfig& discord_rpc() const { return discord_rpc_; }
   bool discord_rpc_valid() const { return discord_rpc_valid_; }
   const OverlayConfig& overlay() const { return overlay_; }
@@ -257,12 +247,6 @@ class RuntimeConfig {
   std::string audio_input_device_ = "default";
   bool audio_input_device_valid_ = true;
   bool use_system_proxy_ = false;
-  bool fleasion_enabled_ = false;
-  bool fleasion_valid_ = true;
-  std::string fleasion_proxy_mode_ = "env";
-  int fleasion_proxy_port_ = 58443;
-  bool fleasion_clear_cache_on_launch_ = false;
-  std::optional<std::filesystem::path> fleasion_ca_certificate_;
   std::optional<NetworkProxyConfig> network_proxy_;
   std::optional<std::filesystem::path> ca_bundle_;
   bool ca_bundle_valid_ = true;

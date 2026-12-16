@@ -51,7 +51,6 @@ const Setting& Find(std::string_view key) {
 std::string TextSample(std::string_view key) {
   if (key == "runtime.roblox_library") return "/opt/roblox/libroblox.so";
   if (key == "network.ca_bundle") return "/etc/ssl/custom.pem";
-  if (key == "integrations.fleasion.ca_certificate") return "/etc/ssl/ca.crt";
   if (key == "launcher.home_background_image") return "/home/a/dusk.jpg";
   if (key == "integrations.discord_rpc.application_id") {
     return "123456789012345678";
@@ -123,7 +122,7 @@ TEST_F(SettingsModelTest, PagesListEverySettingOnce) {
   EXPECT_EQ(titles, (std::vector<std::string_view>{
                         "Graphics", "Input", "Appearance", "Sounds", "Files",
                         "Performance", "Audio",
-                        "Network", "Discord", "Fleasion", "Plugins", "Advanced",
+                        "Network", "Discord", "Plugins", "Advanced",
                         "About"}));
 }
 
@@ -183,10 +182,6 @@ TEST_F(SettingsModelTest, EveryConfigKeyHasARow) {
            "network.use_system_proxy", "network.proxy_scheme",
            "network.proxy_username", "network.proxy_password",
            "network.ca_bundle",
-           "integrations.fleasion.enabled", "integrations.fleasion.proxy_mode",
-           "integrations.fleasion.proxy_port",
-           "integrations.fleasion.ca_certificate",
-           "integrations.fleasion.clear_cache_on_launch",
            "integrations.discord_rpc.enabled",
            "integrations.discord_rpc.show_place_name",
            "integrations.discord_rpc.show_elapsed_time",
@@ -251,7 +246,6 @@ TEST_F(SettingsModelTest, TheCustomizeSectionHoldsAppearanceAndFiles) {
   for (const SoundSlot slot : kSoundSlots) {
     EXPECT_EQ(Find(SoundSlotKey(slot)).kind, SettingKind::kSound);
   }
-  EXPECT_EQ(Find("sky").kind, SettingKind::kSky);
   EXPECT_EQ(Find("font").kind, SettingKind::kFont);
   EXPECT_EQ(Find("cursor").kind, SettingKind::kCursor);
   for (const std::string_view key :
@@ -261,17 +255,23 @@ TEST_F(SettingsModelTest, TheCustomizeSectionHoldsAppearanceAndFiles) {
   }
   EXPECT_EQ(Find("asset_folder").kind, SettingKind::kFolder);
   EXPECT_EQ(Find("textures_folder").kind, SettingKind::kFolder);
-  EXPECT_EQ(Find("sky_library").kind, SettingKind::kFolder);
+  for (const SettingsPage& page : SettingsPages()) {
+    for (const SettingsGroup& group : page.groups) {
+      for (const Setting& setting : group.settings) {
+        EXPECT_EQ(std::string_view(setting.key).find("sky"),
+                  std::string_view::npos)
+            << setting.key;
+      }
+    }
+  }
 }
 
-TEST_F(SettingsModelTest, TheSkyIsGreyedOutWhileCustomAssetsAreOff) {
+TEST_F(SettingsModelTest, CustomAssetRowsAreGreyedOutWhileCustomAssetsAreOff) {
   SettingsDocument document(file_);
   std::string error;
   ASSERT_TRUE(document.Load(&error)) << error;
-  EXPECT_TRUE(document.IsActive("sky"));
   EXPECT_TRUE(document.IsActive("font"));
   ASSERT_TRUE(document.Set("assets.overlay", "false", &error)) << error;
-  EXPECT_FALSE(document.IsActive("sky"));
   EXPECT_FALSE(document.IsActive("font"));
   EXPECT_FALSE(document.IsActive("cursor"));
   EXPECT_FALSE(document.IsActive("sound_death"));
@@ -1375,8 +1375,6 @@ TEST_F(SettingsModelTest, ProxyTypeAndLoginNeedAFixedProxy) {
 TEST_F(SettingsModelTest, NumberRowsKeepToTheRangeTheLoaderAccepts) {
   EXPECT_EQ(Find("window.width").minimum, 1);
   EXPECT_EQ(Find("window.height").minimum, 1);
-  EXPECT_EQ(Find("integrations.fleasion.proxy_port").minimum, 1);
-  EXPECT_EQ(Find("integrations.fleasion.proxy_port").maximum, 65535);
   EXPECT_EQ(Find("performance.memory_limit_mb").minimum, 0);
 }
 
@@ -1389,8 +1387,6 @@ TEST_F(SettingsModelTest, TheNewRowsReachTheLoadedConfig) {
   ASSERT_TRUE(document.Set("runtime.headless", "true", &error)) << error;
   ASSERT_TRUE(document.Set("network.use_system_proxy", "true", &error))
       << error;
-  ASSERT_TRUE(document.Set("integrations.fleasion.proxy_mode", "hosts", &error))
-      << error;
   ASSERT_TRUE(document.SetText("integrations.discord_rpc.application_id",
                                "123456789012345678", &error))
       << error;
@@ -1402,7 +1398,6 @@ TEST_F(SettingsModelTest, TheNewRowsReachTheLoadedConfig) {
   EXPECT_EQ(loaded.config.window().title, "Nightcap");
   EXPECT_TRUE(loaded.config.headless());
   EXPECT_TRUE(loaded.config.use_system_proxy());
-  EXPECT_EQ(loaded.config.fleasion_proxy_mode(), "hosts");
   EXPECT_EQ(loaded.config.discord_rpc().application_id, "123456789012345678");
   const update::UpdateConfigResult updates = update::LoadUpdateConfig(file_);
   ASSERT_TRUE(updates) << updates.error;
@@ -1440,7 +1435,6 @@ std::optional<std::string> ChangedSample(const Setting& setting) {
     case SettingKind::kFolder:
     case SettingKind::kCache:
     case SettingKind::kNightcapRelease:
-    case SettingKind::kSky:
     case SettingKind::kFont:
     case SettingKind::kCursor:
     case SettingKind::kSound:
@@ -1623,79 +1617,6 @@ TEST_F(SettingsModelTest, TheSystemProxyLeavesAnEmptyFixedProxyInactive) {
   Write("network:\n  proxy_host: 127.0.0.1\n  proxy_port: 8080\n");
   ASSERT_TRUE(document.Load(&error)) << error;
   EXPECT_TRUE(document.IsActive("network.proxy"));
-}
-
-TEST_F(SettingsModelTest, HostsRoutingLeavesTheFleasionPortInactive) {
-  Write("integrations:\n  fleasion:\n    enabled: true\n");
-  SettingsDocument document(file_);
-  std::string error;
-  ASSERT_TRUE(document.Load(&error)) << error;
-  EXPECT_TRUE(document.IsActive("integrations.fleasion.proxy_port"));
-
-  ASSERT_TRUE(
-      document.Set("integrations.fleasion.proxy_mode", "hosts", &error))
-      << error;
-  EXPECT_FALSE(document.IsActive("integrations.fleasion.proxy_port"));
-  EXPECT_TRUE(document.IsActive("integrations.fleasion.ca_certificate"));
-}
-
-TEST_F(SettingsModelTest, ClearingOnLaunchNeedsFleasion) {
-  Write("integrations:\n  fleasion:\n    enabled: false\n");
-  SettingsDocument document(file_);
-  std::string error;
-  ASSERT_TRUE(document.Load(&error)) << error;
-  EXPECT_FALSE(
-      document.IsActive("integrations.fleasion.clear_cache_on_launch"));
-  ASSERT_TRUE(document.Set("integrations.fleasion.enabled", "true", &error))
-      << error;
-  EXPECT_TRUE(
-      document.IsActive("integrations.fleasion.clear_cache_on_launch"));
-}
-
-TEST(FleasionStatusTest, IsOffWhileFleasionIsOffOrTheModeIsUnknown) {
-  EXPECT_EQ(GetFleasionState(false, "env", true), FleasionState::kOff);
-  EXPECT_EQ(GetFleasionState(false, "hosts", false), FleasionState::kOff);
-  EXPECT_EQ(GetFleasionState(true, "other", true), FleasionState::kOff);
-}
-
-TEST(FleasionStatusTest, ProxyRoutingReportsWhetherTheProxyAnswers) {
-  EXPECT_EQ(GetFleasionState(true, "env", true), FleasionState::kRunning);
-  EXPECT_EQ(GetFleasionState(true, "env", false), FleasionState::kNotRunning);
-}
-
-TEST(FleasionStatusTest, HostsRoutingCannotBeChecked) {
-  EXPECT_EQ(GetFleasionState(true, "hosts", false),
-            FleasionState::kNotChecked);
-}
-
-TEST(FleasionStatusTest, ProxyRoutingWithoutSoberNeedsSober) {
-  EXPECT_EQ(GetFleasionState(true, "env", false, true),
-            FleasionState::kNeedsSober);
-  EXPECT_EQ(GetFleasionState(true, "env", true, true), FleasionState::kRunning);
-  EXPECT_EQ(GetFleasionState(true, "hosts", false, true),
-            FleasionState::kNotChecked);
-  EXPECT_EQ(FleasionBadge(FleasionState::kNeedsSober), "Needs Sober");
-  EXPECT_EQ(FleasionStatus(FleasionState::kNeedsSober, 58443),
-            "Fleasion's proxy is not running on port 58443. On Linux, Fleasion's "
-            "Proxy mode only starts when Sober is installed.");
-}
-
-TEST(FleasionStatusTest, TheBadgeIsShortAndEmptyWhileOff) {
-  EXPECT_EQ(FleasionBadge(FleasionState::kOff), "");
-  EXPECT_EQ(FleasionBadge(FleasionState::kRunning), "Running");
-  EXPECT_EQ(FleasionBadge(FleasionState::kNotRunning), "Not running");
-  EXPECT_EQ(FleasionBadge(FleasionState::kNotChecked), "Not checked");
-}
-
-TEST(FleasionStatusTest, TheTooltipExplainsEachState) {
-  EXPECT_EQ(FleasionStatus(FleasionState::kOff, 58443), "");
-  EXPECT_EQ(FleasionStatus(FleasionState::kRunning, 58443),
-            "Fleasion's proxy is running on port 58443.");
-  EXPECT_EQ(FleasionStatus(FleasionState::kNotRunning, 58443),
-            "Fleasion's proxy is not running on port 58443. Start Fleasion "
-            "first.");
-  EXPECT_EQ(FleasionStatus(FleasionState::kNotChecked, 58443),
-            "Hosts routing can't be checked from here.");
 }
 
 TEST(SettingsPagesTest, TextGroupsExplainTheirPlaceholders) {

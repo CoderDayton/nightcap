@@ -39,8 +39,6 @@ enum class SettingKind {
   kCache,
   // This Nightcap's version and the newest release, with Check or Update.
   kNightcapRelease,
-  // Installs a sky pack into the asset overlay, or removes it.
-  kSky,
   // Picks the font that replaces Roblox's, or goes back to Roblox's.
   kFont,
   kCursor,
@@ -132,28 +130,6 @@ bool ToggleState(const Setting& setting, std::string_view value);
 std::string PresentModeDefaultLabel(std::string_view vsync,
                                     std::string_view frame_rate_limit);
 
-// What the Fleasion switch's badge shows. Only Proxy routing ("env") can be
-// checked from here.
-enum class FleasionState {
-  kOff,
-  kRunning,
-  kNotRunning,
-  kNeedsSober,
-  kNotChecked,
-};
-
-// `mode` is "env" or "hosts"; anything else, like Fleasion being off, is kOff.
-// `proxy_reachable` is what a connect to Fleasion's proxy port found.
-// `sober_missing` is true only when Sober is known not to be installed.
-FleasionState GetFleasionState(bool enabled, std::string_view mode,
-                               bool proxy_reachable, bool sober_missing = false);
-
-// "Running", "Not running", "Needs Sober" or "Not checked". Empty for kOff.
-std::string FleasionBadge(FleasionState state);
-
-// The badge's tooltip. Empty for kOff.
-std::string FleasionStatus(FleasionState state, int port);
-
 enum class FrameRateMode {
   kRoblox,
   kDisplay,
@@ -208,8 +184,7 @@ class SettingsDocument {
 
   // False while an `enabled` switch of a block `key` is in, such as
   // integrations.discord_rpc.enabled, is off. The switch itself stays active.
-  // An empty fixed proxy is inactive while the system proxy is on, and the
-  // Fleasion port while Fleasion routes through the hosts file.
+  // An empty fixed proxy is inactive while the system proxy is on.
   bool IsActive(std::string_view key) const;
 
   std::string DefaultChoiceLabel(const Setting& setting) const;

@@ -215,6 +215,7 @@ add_library(mocktail_update STATIC
   src/update/payload_store.cc
   src/update/pinned_apk_provider.cc
   src/update/readiness_canary.cc
+  src/update/roblox_update_offer.cc
   src/update/state_file.cc
   src/update/unsafe_latest_runner.cc
   src/update/update_config.cc
@@ -295,7 +296,7 @@ add_library(mocktail_runtime STATIC
   src/runtime/environment.cc
   src/runtime/external_launch_broker.cc
   src/runtime/frame_rate_policy.cc
-  src/runtime/fleasion.cc
+  src/runtime/ca_bundle_client_settings.cc
   src/runtime/roblox_cache.cc
   src/runtime/android_device_id.cc
   src/runtime/game_mode.cc
@@ -334,7 +335,6 @@ add_library(mocktail_runtime STATIC
   src/runtime/custom_font.cc
   src/runtime/roblox_code_patch.cc
   src/runtime/roblox_cursor_hook.cc
-  src/runtime/roblox_sky_hook.cc
   src/runtime/roblox_http_failure_body_hook.cc
   src/platform/log_redaction.cc
   src/runtime/roblox_mouse_behavior_query.cc
@@ -498,7 +498,6 @@ add_library(mocktail_settings_model STATIC
   src/ui/plugins_page_model.cc
   "${CMAKE_BINARY_DIR}/generated/plugin_starter.cc"
   src/ui/settings_model.cc
-  src/ui/sky_pack.cc
   src/ui/slot_files.cc
   src/ui/sound_slots.cc
 )
@@ -519,8 +518,14 @@ add_executable(mocktail_settings
   src/ui/mocktail_settings.cc
   src/ui/plugins_page.cc
 )
+include(${CMAKE_SOURCE_DIR}/cmake/NightcapIcons.cmake)
+add_dependencies(mocktail_settings nightcap_icon_resource)
 target_include_directories(mocktail_settings PRIVATE
   ${MOCKTAIL_PLATFORM_GENERATED_INCLUDE_DIR}
+  ${CMAKE_CURRENT_BINARY_DIR}/generated
+)
+target_compile_definitions(mocktail_settings PRIVATE
+  "MOCKTAIL_DEFAULT_COMPATIBILITY_MANIFEST=\"${MOCKTAIL_DEFAULT_COMPATIBILITY_MANIFEST}\""
 )
 target_link_libraries(mocktail_settings PRIVATE
   Mocktail::SettingsModel

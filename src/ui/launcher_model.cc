@@ -21,7 +21,7 @@ constexpr std::array<std::string_view, 2> kNotQuickSettings = {
 
 constexpr std::array<std::string_view, kQuickSettingsMax> kDefaultQuickSettings =
     {"graphics.frame_rate_limit", "overlay.fps",
-     "integrations.discord_rpc.enabled", "integrations.fleasion.enabled"};
+     "integrations.discord_rpc.enabled", "input.raw_mouse"};
 
 const Setting* Candidate(std::string_view key) {
   for (const QuickSettingCandidate& candidate : QuickSettingCandidates()) {
@@ -222,6 +222,64 @@ std::string ServerName(const PastServer& server) {
 std::string ServerKind(const PastServer& server) {
   if (server.public_server) return "Public";
   return server.join_type == "reserved" ? "Reserved" : "Private";
+}
+
+UpdateStrip DescribeUpdateStrip(const UpdateStripFacts& facts) {
+  UpdateStrip strip;
+  constexpr std::string_view kWaits = " Update once the game closes.";
+  if (facts.roblox_updating) {
+    strip.title = "Updating Roblox…";
+  } else if (!facts.roblox_newer.empty() && !facts.roblox_installed.empty()) {
+    strip.urgent = facts.roblox_refused;
+    strip.title = strip.urgent ? "Roblox " + facts.roblox_installed +
+                                     " is too old to join games."
+                               : "Roblox " + facts.roblox_newer + " is out.";
+    if (facts.game_running) {
+      strip.title += kWaits;
+    } else {
+      strip.title += strip.urgent ? " Roblox " + facts.roblox_newer + " is out."
+                                  : " You have " + facts.roblox_installed + ".";
+    }
+    strip.button = "Update";
+    strip.button_enabled = !facts.game_running;
+    strip.action = UpdateStripAction::kRoblox;
+  } else if (facts.nightcap_installing) {
+    strip.title = "Updating Nightcap…";
+  } else if (!facts.nightcap_latest.empty()) {
+    strip.title = "Nightcap " + facts.nightcap_latest + " is out.";
+    if (facts.nightcap_can_install) {
+      strip.button = "Update";
+      strip.button_enabled = !facts.game_running;
+      strip.action = UpdateStripAction::kNightcap;
+    } else {
+      strip.button = "How to update";
+      strip.action = UpdateStripAction::kNightcapHowTo;
+    }
+    strip.title += facts.nightcap_can_install && facts.game_running
+                       ? std::string(kWaits)
+                       : " You have " + facts.nightcap_version + ".";
+  }
+  return strip;
+}
+
+std::string DownloadSizeText(std::uint64_t bytes) {
+  constexpr std::uint64_t kMegabyte = 1000 * 1000;
+  constexpr std::uint64_t kGigabyte = 1000 * kMegabyte;
+  if (bytes >= kGigabyte) {
+    const std::uint64_t tenths = (bytes + kGigabyte / 20) / (kGigabyte / 10);
+    return std::to_string(tenths / 10) + "." + std::to_string(tenths % 10) + " GB";
+  }
+  return std::to_string(std::max<std::uint64_t>(1, (bytes + kMegabyte / 2) / kMegabyte)) +
+         " MB";
+}
+
+std::string HomeStatusText(bool game_running, std::string_view roblox_version,
+                           std::uint64_t download_bytes) {
+  if (game_running) return "Nightcap is running";
+  if (!roblox_version.empty()) return "Ready · Roblox " + std::string(roblox_version);
+  std::string text = "Roblox downloads when you play";
+  if (download_bytes > 0) text += " · " + DownloadSizeText(download_bytes);
+  return text;
 }
 
 std::string PlayedAgo(std::int64_t played, std::time_t now) {
