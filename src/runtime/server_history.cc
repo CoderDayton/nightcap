@@ -8,9 +8,11 @@
 #include <algorithm>
 #include <cctype>
 #include <charconv>
+#include <chrono>
 #include <cstring>
 #include <iterator>
 #include <system_error>
+#include <thread>
 #include <utility>
 
 #include "runtime/json_file.h"
@@ -74,9 +76,15 @@ class FileLock {
     const std::string lock = file.native() + ".lock";
     fd_ = ::open(lock.c_str(), O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0600);
     if (fd_ < 0) return;
-    while (::flock(fd_, LOCK_EX) != 0) {
-      if (errno == EINTR) continue;
+    // Bounded, so a stuck instance holding the lock cannot hang shutdown.
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+    while (::flock(fd_, LOCK_EX | LOCK_NB) != 0) {
       const int lock_errno = errno;
+      if (lock_errno == EINTR) continue;
+      if (lock_errno == EWOULDBLOCK && std::chrono::steady_clock::now() < deadline) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        continue;
+      }
       ::close(fd_);
       fd_ = -1;
       errno = lock_errno;
@@ -154,6 +162,11 @@ bool ReadyToRewrite(const fs::path& file, std::string* error) {
   if (read.status == mocktail::runtime::JsonFileStatus::kReady &&
       read.value.contains("servers") && read.value["servers"].is_array()) {
     return true;
+  }
+  // A failed read may pass; only a file whose contents are bad is set aside.
+  if (read.status != mocktail::runtime::JsonFileStatus::kReady && !read.malformed) {
+    *error = read.error;
+    return false;
   }
   std::error_code rename_error;
   fs::rename(file, file.string() + ".bad", rename_error);

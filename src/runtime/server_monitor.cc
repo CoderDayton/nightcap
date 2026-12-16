@@ -72,6 +72,22 @@ void Packet(bool outgoing, std::int64_t now) {
   if (!outgoing) State().last_packet_us.store(now, std::memory_order_relaxed);
 }
 
+// Both in network byte order.
+bool IsStunHostBeside(std::uint32_t server, std::uint32_t candidate) {
+  const std::uint32_t host = ntohl(candidate);
+  return (host & 0xFFFFFF00u) == (ntohl(server) & 0xFFFFFF00u) &&
+         (host & 0xFFu) >= StunSocket::kFirstHost && (host & 0xFFu) <= StunSocket::kLastHost;
+}
+
+void SetBit(std::atomic<unsigned>& bits, ServerMonitor::Wanter who, bool wanted) {
+  const unsigned bit = static_cast<unsigned>(who);
+  if (wanted) {
+    bits.fetch_or(bit, std::memory_order_relaxed);
+  } else {
+    bits.fetch_and(~bit, std::memory_order_relaxed);
+  }
+}
+
 void ObserveLog(int, const char*, const char* message) {
   if (message == nullptr) return;
   const std::optional<GameServerEndpoint> endpoint = ParseGameServerLog(message);
@@ -83,7 +99,7 @@ void ObserveLog(int, const char*, const char* message) {
 
 void ObserveDatagram(bool outgoing, const sockaddr* peer, socklen_t peer_length,
                      ssize_t, const char* call) {
-  if (peer->sa_family != AF_INET || peer_length < sizeof(sockaddr_in)) return;
+  if (peer_length < sizeof(sockaddr_in) || peer->sa_family != AF_INET) return;
   Shared& shared = State();
   const std::uint64_t target = shared.target.load(std::memory_order_acquire);
   const auto* address = reinterpret_cast<const sockaddr_in*>(peer);
@@ -96,7 +112,7 @@ void ObserveDatagram(bool outgoing, const sockaddr* peer, socklen_t peer_length,
     std::fprintf(stderr, "  [server-info] first game packet %s through %s\n",
                  outgoing ? "sent" : "received", call);
   }
-  Packet(outgoing, MonotonicMicros());
+  if (!outgoing) Packet(false, MonotonicMicros());
 }
 
 std::string LookupPlace(const std::string& address, const std::atomic<bool>* cancel) {
@@ -172,23 +188,9 @@ ServerSnapshot ServerMonitor::Snapshot() const {
   return snapshot_;
 }
 
-void ServerMonitor::WantLocation(Wanter who, bool wanted) {
-  const unsigned bit = static_cast<unsigned>(who);
-  if (wanted) {
-    wanted_.fetch_or(bit, std::memory_order_relaxed);
-  } else {
-    wanted_.fetch_and(~bit, std::memory_order_relaxed);
-  }
-}
+void ServerMonitor::WantLocation(Wanter who, bool wanted) { SetBit(wanted_, who, wanted); }
 
-void ServerMonitor::WantPing(Wanter who, bool wanted) {
-  const unsigned bit = static_cast<unsigned>(who);
-  if (wanted) {
-    ping_wanted_.fetch_or(bit, std::memory_order_relaxed);
-  } else {
-    ping_wanted_.fetch_and(~bit, std::memory_order_relaxed);
-  }
-}
+void ServerMonitor::WantPing(Wanter who, bool wanted) { SetBit(ping_wanted_, who, wanted); }
 
 void ServerMonitor::SetListener(Listener listener) {
   std::lock_guard<std::mutex> lock(listener_mutex_);
@@ -285,7 +287,10 @@ void ServerMonitor::Tick(std::int64_t now) {
 void ServerMonitor::Ping(std::int64_t now, bool in_game) {
   if (!options_.ping_send || server_address_ == 0) return;
   for (const PingReply& reply : options_.ping_drain()) {
-    if (responder_ != 0 && reply.from != responder_) continue;
+    if (responder_ != 0 ? reply.from != responder_
+                        : !IsStunHostBeside(server_address_, reply.from)) {
+      continue;
+    }
     if (!ping_.OnReply(reply.sequence, reply.arrived_us, now)) continue;
     heard_at_ = now;
     if (responder_ == 0) {

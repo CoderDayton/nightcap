@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <cerrno>
+#include <cstdio>
 #include <cstring>
 
 namespace mocktail::runtime {
@@ -74,7 +75,12 @@ std::optional<int> PingEstimator::EstimateMs(std::int64_t now_us) const {
   return static_cast<int>((*middle + 500) / 1000);
 }
 
-void PingEstimator::Reset() { *this = PingEstimator(); }
+// The sequence carries on, so a late reply to the last server matches nothing.
+void PingEstimator::Reset() {
+  const std::uint16_t sequence = sequence_;
+  *this = PingEstimator();
+  sequence_ = sequence;
+}
 
 StunSocket::StunSocket(std::uint16_t port) : port_(port) {
   fd_ = ::socket(AF_INET, SOCK_DGRAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
@@ -83,7 +89,11 @@ StunSocket::StunSocket(std::uint16_t port) : port_(port) {
     return;
   }
   const int on = 1;
-  (void)::setsockopt(fd_, SOL_SOCKET, SO_TIMESTAMPNS, &on, sizeof(on));
+  if (::setsockopt(fd_, SOL_SOCKET, SO_TIMESTAMPNS, &on, sizeof(on)) != 0) {
+    std::fprintf(stderr,
+                 "  [server-info] STUN arrival stamps unavailable (%s); ping may read high\n",
+                 std::strerror(errno));
+  }
   // Replies are told apart from stray ones by this per-socket prefix.
   if (::getrandom(id_prefix_.data(), id_prefix_.size(), 0) !=
       static_cast<ssize_t>(id_prefix_.size())) {
@@ -140,7 +150,8 @@ std::vector<PingReply> StunSocket::Drain() {
     message.msg_controllen = sizeof(control);
     const ssize_t received = ::recvmsg(fd_, &message, MSG_DONTWAIT);
     if (received < 0) break;
-    if (received < static_cast<ssize_t>(kHeaderBytes) || ReadBig16(packet) != kBindingSuccess ||
+    if (received < static_cast<ssize_t>(kHeaderBytes) || from.sin_port != htons(port_) ||
+        ReadBig16(packet) != kBindingSuccess ||
         ReadBig32(packet + 4) != kMagicCookie ||
         !std::equal(id_prefix_.begin(), id_prefix_.end(), packet + 8)) {
       continue;

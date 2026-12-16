@@ -153,6 +153,32 @@ TEST(ServerMonitorTest, PingsTheFirstStunServerToAnswerBesideTheGame) {
   EXPECT_EQ(monitor.Snapshot().ping_ms, 39) << "now .72, which still answers";
 }
 
+TEST(ServerMonitorTest, IgnoresAnswersFromOutsideTheStunHosts) {
+  Fakes fakes;
+  ServerMonitor::Options options = fakes.Options();
+  std::vector<PingReply> waiting;
+  options.ping_send = [&](std::uint32_t address,
+                          std::uint16_t sequence) -> std::optional<std::int64_t> {
+    if (address == Host(65)) {
+      waiting.push_back({htonl(0x01020304u), sequence, 1000 * kSecond + 5000});
+      waiting.push_back({Host(2), sequence, 1000 * kSecond + 6000});
+    }
+    if (address == Host(70)) waiting.push_back({address, sequence, 1000 * kSecond + 37000});
+    return 1000 * kSecond;
+  };
+  options.ping_drain = [&] { return std::exchange(waiting, {}); };
+  ServerMonitor monitor(options);
+  monitor.WantPing(ServerMonitor::Wanter::kOverlay, true);
+  std::int64_t now = 10 * kSecond;
+  monitor.NoteJoin("128.116.1.2", 50000);
+  for (int tick = 0; tick < 12; ++tick) {
+    now += kSecond / 4;
+    monitor.NotePacket(false, now);
+    monitor.Tick(now);
+  }
+  EXPECT_EQ(monitor.Snapshot().ping_ms, 37);
+}
+
 TEST(ServerMonitorTest, ShowsNoPingWithoutAMeasurement) {
   Fakes fakes;
   ServerMonitor monitor(fakes.Options());

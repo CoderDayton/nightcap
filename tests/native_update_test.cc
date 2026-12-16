@@ -2876,6 +2876,7 @@ TEST_P(UpdateCoordinatorTest, AnUntestableBuildIsStillInstalled) {
   EXPECT_EQ(spawns, 1);
   EXPECT_NE(result.message.find("could not be tested"), std::string::npos)
       << result.message;
+  EXPECT_EQ(RejectedVersion(), 0U) << "an untested build did not fail";
 }
 
 TEST_P(UpdateCoordinatorTest, ASpawnFailureStillInstallsTheBuild) {

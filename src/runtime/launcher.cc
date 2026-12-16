@@ -83,7 +83,10 @@ std::optional<std::string> JoinLinkFromInput(std::string_view input,
                                              std::string* error) {
   input = Trim(input);
   if (AllDigits(input) && input.find_first_not_of('0') != std::string_view::npos) {
-    return std::string(kExperiencePrefix) + std::string(input);
+    std::string link = std::string(kExperiencePrefix) + std::string(input);
+    if (Launchable(link)) return link;
+    *error = kPasteHint;
+    return std::nullopt;
   }
   if (StartsWith(input, "roblox://") || StartsWith(input, "roblox-player:")) {
     if (Launchable(input)) return std::string(input);

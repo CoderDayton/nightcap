@@ -65,10 +65,6 @@ class OpenSlSimpleBufferQueueAdapter final {
   std::shared_ptr<State> state_;
 };
 
-// Capture is outside the current compatibility boundary. Callers get an
-// explicit unsupported result instead of a successful recorder-shaped no-op.
-Status OpenSlRecorderSupportStatus();
-
 }  // namespace mocktail::audio
 
 #endif  // MOCKTAIL_AUDIO_OPENSL_SIMPLE_BUFFER_QUEUE_H_

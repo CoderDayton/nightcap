@@ -36,10 +36,13 @@ std::uint64_t ArchiveBytes(const std::filesystem::path& catalog,
   const nlohmann::json document = ReadCompatibilityCatalog(catalog, &error);
   if (document.is_null()) return 0;
   for (const nlohmann::json& entry : document["profiles"]) {
-    if (ReadVersion(entry).code != version_code ||
-        entry.value("abi", std::string("x86_64")) != compat::kGuestAbi) {
-      continue;
-    }
+    const nlohmann::json& abi = Field(entry, "abi");
+    const bool guest_abi = abi.is_null()
+                               ? std::string_view("x86_64") == compat::kGuestAbi
+                               : abi.is_string() &&
+                                     abi.get_ref<const std::string&>() ==
+                                         compat::kGuestAbi;
+    if (ReadVersion(entry).code != version_code || !guest_abi) continue;
     const nlohmann::json& archives = Field(entry, "archives");
     if (!archives.is_array()) return 0;
     std::uint64_t total = 0;

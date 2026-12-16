@@ -1061,12 +1061,6 @@ TEST(OpenSlQueueTest, GetStatePollsWhilePlaybackReleasesBuffers) {
   EXPECT_EQ(drained.index, 1u);
 }
 
-TEST(OpenSlQueueTest, RecorderIsExplicitlyUnsupported) {
-  const Status status = OpenSlRecorderSupportStatus();
-  EXPECT_FALSE(status.ok());
-  EXPECT_EQ(status.code(), StatusCode::kUnsupported);
-}
-
 TEST(LegacyOpenSlStubTest, RequiresExactTestOptIn) {
   unsetenv("MOCKTAIL_ENABLE_TEST_AUDIO_STUBS");
   void* engine = reinterpret_cast<void*>(0x1);

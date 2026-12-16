@@ -2,10 +2,13 @@
 #include "runtime/server_history_recorder.h"
 
 #include <gtest/gtest.h>
+#include <fcntl.h>
 #include <stdlib.h>
+#include <sys/file.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -283,6 +286,20 @@ TEST_F(ServerHistoryTest, AnUpdateLeavesAFileItHasNoPermissionToReadAlone) {
   EXPECT_TRUE(fs::exists(file_));
   EXPECT_FALSE(fs::exists(file_.string() + ".bad"));
   fs::permissions(file_, fs::perms::owner_read | fs::perms::owner_write);
+}
+
+TEST_F(ServerHistoryTest, AnUpdateGivesUpWhileAnotherProcessHoldsTheLock) {
+  fs::create_directories(file_.parent_path());
+  const std::string lock = file_.string() + ".lock";
+  const int held = ::open(lock.c_str(), O_RDWR | O_CREAT | O_CLOEXEC, 0600);
+  ASSERT_GE(held, 0);
+  ASSERT_EQ(::flock(held, LOCK_EX), 0);
+  const auto started = std::chrono::steady_clock::now();
+  EXPECT_FALSE(Update([](ServerList& list) { AddServer(list, Server(1, kJob), 20); }));
+  EXPECT_LT(std::chrono::steady_clock::now() - started, std::chrono::seconds(5));
+  ::close(held);
+  EXPECT_TRUE(Update([](ServerList& list) { AddServer(list, Server(1, kJob), 20); }))
+      << last_error_;
 }
 
 TEST_F(ServerHistoryTest, CodesThatAreNotLinkSafeAreNotWritten) {

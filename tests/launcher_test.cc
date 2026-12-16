@@ -90,6 +90,8 @@ TEST(LauncherTest, SaysWhyItCannotJoin) {
   EXPECT_EQ(JoinError("https://example.com/games/920587237"),
             "Paste a place ID or a roblox.com game link.");
   EXPECT_EQ(JoinError("0"), "Paste a place ID or a roblox.com game link.");
+  EXPECT_EQ(JoinError("99999999999999999999"),
+            "Paste a place ID or a roblox.com game link.");
   EXPECT_EQ(
       JoinError("https://www.roblox.com/share?code=abc&type=Server"),
       "Share links aren't supported yet. Open it in your browser instead.");

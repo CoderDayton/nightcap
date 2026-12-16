@@ -73,7 +73,8 @@ TEST(PingEstimatorTest, ForgetsThePingOnceRepliesStopOrOnReset) {
   Exchange(&estimator, 20 * kSecond, 30 * kMs);
   estimator.Reset();
   EXPECT_FALSE(estimator.EstimateMs(20 * kSecond).has_value());
-  EXPECT_TRUE(estimator.Due(20 * kSecond).has_value());
+  // A late reply to the old server must not match a new request.
+  EXPECT_EQ(estimator.Due(20 * kSecond), std::optional<std::uint16_t>(2));
 }
 
 // A STUN server on loopback that answers each binding request, plus one

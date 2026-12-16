@@ -1,10 +1,5 @@
 #include "runtime/place_cache.h"
 
-#include <fcntl.h>
-#include <unistd.h>
-
-#include <cerrno>
-#include <cstring>
 #include <system_error>
 
 #include "runtime/json_file.h"
@@ -19,37 +14,6 @@ constexpr std::size_t kMaximumNameBytes = 128;
 std::filesystem::path EntryPath(const std::filesystem::path& dir,
                                 std::int64_t place_id, const char* extension) {
   return dir / (std::to_string(place_id) + extension);
-}
-
-bool WriteBytesAtomically(const std::filesystem::path& path,
-                          std::string_view bytes, std::string* error) {
-  const std::filesystem::path temporary =
-      path.parent_path() / (".icon-" + std::to_string(getpid()) + ".tmp");
-  const int fd = open(temporary.c_str(),
-                      O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC | O_NOFOLLOW, 0644);
-  if (fd < 0) {
-    *error = "cannot write " + temporary.string() + ": " + std::strerror(errno);
-    return false;
-  }
-  std::size_t written = 0;
-  while (written < bytes.size()) {
-    const ssize_t count = write(fd, bytes.data() + written, bytes.size() - written);
-    if (count < 0 && errno == EINTR) continue;
-    if (count <= 0) {
-      *error = "cannot write " + temporary.string() + ": " + std::strerror(errno);
-      close(fd);
-      unlink(temporary.c_str());
-      return false;
-    }
-    written += static_cast<std::size_t>(count);
-  }
-  close(fd);
-  if (rename(temporary.c_str(), path.c_str()) != 0) {
-    *error = "cannot replace " + path.string() + ": " + std::strerror(errno);
-    unlink(temporary.c_str());
-    return false;
-  }
-  return true;
 }
 
 }  // namespace
@@ -83,9 +47,10 @@ std::optional<CachedPlace> ReadCachedPlace(const std::filesystem::path& dir,
 }
 
 bool NeedsRefresh(const std::optional<CachedPlace>& place, std::int64_t now) {
-  if (!place) return true;
+  // A stamp from the future is read from a bad file or a clock that stepped.
+  if (!place || place->fetched_at > now) return true;
   const std::int64_t age = place->name.empty() ? kFailedLookupAge : kPlaceInfoAge;
-  return now - place->fetched_at >= age;
+  return place->fetched_at <= now - age;
 }
 
 bool StoreCachedPlace(const std::filesystem::path& dir, std::int64_t place_id,
@@ -102,7 +67,9 @@ bool StoreCachedPlace(const std::filesystem::path& dir, std::int64_t place_id,
     return false;
   }
   const bool png = icon.substr(0, kPngSignature.size()) == kPngSignature;
-  if (png && !WriteBytesAtomically(EntryPath(dir, place_id, ".png"), icon, error)) {
+  if (png && !mocktail::runtime::WriteFileAtomically(
+                 EntryPath(dir, place_id, ".png"), icon,
+                 {"place icon", std::to_string(place_id) + ".png", ".icon-"}, error)) {
     return false;
   }
   std::string kept(name);
