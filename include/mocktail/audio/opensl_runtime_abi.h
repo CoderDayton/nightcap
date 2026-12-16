@@ -312,14 +312,6 @@ inline const void* DataSourceFormat(const DataSource& source) {
 #endif
 }
 
-inline const void* DataSinkFormat(const DataSink& sink) {
-#if defined(MOCKTAIL_USE_SYSTEM_OPENSL_HEADERS)
-  return sink.pFormat;
-#else
-  return sink.format;
-#endif
-}
-
 inline const void* DataSinkLocator(const DataSink& sink) {
 #if defined(MOCKTAIL_USE_SYSTEM_OPENSL_HEADERS)
   return sink.pLocator;

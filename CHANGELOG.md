@@ -37,8 +37,7 @@ Release notes on GitHub are taken from the matching section here.
 
 ### Audio
 
-- **Voice chat without patching Roblox:** the mic uses Nightcap's own Android recorder, and game sound plays
-  through OpenSL ES with 50 ms kept queued so it doesn't crackle. The mic picked in Roblox's menu is saved.
+- The mic picked in Roblox's menu is saved to your settings.
 - Game sound stays at 48 kHz on outputs that prefer 44.1 kHz, instead of being resampled twice.
 
 ### Graphics

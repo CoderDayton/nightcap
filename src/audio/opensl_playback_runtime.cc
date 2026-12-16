@@ -4,7 +4,6 @@
 #include <atomic>
 #include <cmath>
 #include <cstdio>
-#include <cstdlib>
 #include <cstring>
 #include <limits>
 #include <memory>
@@ -15,7 +14,6 @@
 #include <vector>
 
 #include "mocktail/audio/audio_sink.h"
-#include "mocktail/audio/opensl_recorder.h"
 #include "mocktail/audio/opensl_simple_buffer_queue.h"
 #include "mocktail/audio/sdl_audio_sink.h"
 
@@ -59,7 +57,6 @@ enum class RuntimeObjectKind {
   kEngine,
   kOutputMix,
   kPlayer,
-  kRecorder,
 };
 
 struct RuntimeObject;
@@ -163,7 +160,6 @@ struct RuntimeObject {
   abi::Int32 stream_type = abi::kAndroidStreamMedia;
   abi::Uint32 performance_mode = abi::kAndroidPerformanceNone;
   std::unique_ptr<OpenSlSimpleBufferQueueAdapter> queue_adapter;
-  std::unique_ptr<OpenSlRecorder> recorder;
   std::atomic<std::uint64_t> submitted_buffers{0};
   std::atomic<std::uint64_t> consumed_buffers{0};
   std::atomic<bool> submission_reported{false};
@@ -269,17 +265,18 @@ abi::Result ValidateInterfaceArray(abi::Uint32 count,
   return abi::kResultSuccess;
 }
 
-// A player's source and a recorder's sink are both a buffer queue of PCM.
-abi::Result ValidateQueuedPcm(const void* queue_locator,
-                              const void* data_format, PcmSpec* pcm_spec,
+abi::Result ValidatePcmSource(const abi::DataSource* source,
+                              PcmSpec* pcm_spec,
                               abi::Uint32* queue_capacity) {
-  if (queue_locator == nullptr || data_format == nullptr) {
+  if (source == nullptr || pcm_spec == nullptr || queue_capacity == nullptr ||
+      abi::DataSourceLocator(*source) == nullptr ||
+      abi::DataSourceFormat(*source) == nullptr) {
     return abi::kResultParameterInvalid;
   }
 
   const auto* locator =
       static_cast<const abi::DataLocatorAndroidSimpleBufferQueue*>(
-          queue_locator);
+          abi::DataSourceLocator(*source));
   const abi::Uint32 locator_type = abi::QueueLocatorType(*locator);
   const abi::Uint32 locator_capacity = abi::QueueLocatorCapacity(*locator);
   if (locator_type != abi::kDataLocatorAndroidSimpleBufferQueue &&
@@ -290,7 +287,8 @@ abi::Result ValidateQueuedPcm(const void* queue_locator,
     return abi::kResultParameterInvalid;
   }
 
-  const auto* format = static_cast<const abi::DataFormatPcm*>(data_format);
+  const auto* format = static_cast<const abi::DataFormatPcm*>(
+      abi::DataSourceFormat(*source));
   const abi::Uint32 sample_rate_millihertz =
       abi::PcmSampleRateMillihertz(*format);
   const abi::Uint32 channel_count = abi::PcmChannelCount(*format);
@@ -372,7 +370,7 @@ abi::Result ValidateOutputMixSink(const abi::DataSink* sink) {
 }
 
 void OnQueueEvent(void* context, OpenSlBufferQueueEvent event,
-                  std::size_t size_bytes) {
+                  std::size_t /*size_bytes*/) {
   auto* player = static_cast<RuntimeObject*>(context);
   if (player == nullptr || player->magic != kRuntimeObjectMagic) {
     return;
@@ -387,8 +385,7 @@ void OnQueueEvent(void* context, OpenSlBufferQueueEvent event,
                 expected, true, std::memory_order_relaxed)) {
           std::fprintf(stderr,
                        "[nightcap][audio] OpenSL playback activity: "
-                       "submitted_buffers=1 bytes=%zu\n",
-                       size_bytes);
+                       "submitted_buffers=1\n");
         }
       }
       break;
@@ -481,23 +478,6 @@ abi::Result ObjectRealize(abi::Object self, abi::Boolean async) {
                  PcmFormatName(object->pcm_spec.format),
                  static_cast<unsigned>(object->queue_capacity));
   }
-  if (object->kind == RuntimeObjectKind::kRecorder) {
-    const Status status = OpenSlRecorder::Create(
-        object->pcm_spec, object->queue_capacity, &object->recorder);
-    if (!status.ok()) {
-      std::fprintf(stderr,
-                   "[nightcap][audio] OpenSL recorder realize failed: %s\n",
-                   status.message().c_str());
-      return ToOpenSlResult(status);
-    }
-    std::fprintf(stderr,
-                 "[nightcap][audio] OpenSL recorder realized: rate_hz=%d "
-                 "channels=%u format=%s queue_capacity=%u\n",
-                 object->pcm_spec.sample_rate_hz,
-                 static_cast<unsigned>(object->pcm_spec.channels),
-                 PcmFormatName(object->pcm_spec.format),
-                 static_cast<unsigned>(object->queue_capacity));
-  }
   object->state = abi::kObjectStateRealized;
   return abi::kResultSuccess;
 }
@@ -528,7 +508,8 @@ abi::Result ObjectGetInterface(abi::Object self, abi::InterfaceId iid,
   }
 
   std::lock_guard<std::mutex> lock(object->mutex);
-  if (object->expose_configuration &&
+  if (object->kind == RuntimeObjectKind::kPlayer &&
+      object->expose_configuration &&
       InterfaceIdEquals(iid, SL_IID_ANDROIDCONFIGURATION)) {
     *static_cast<abi::AndroidConfiguration*>(interface_out) =
         object->ConfigurationInterface();
@@ -563,16 +544,6 @@ abi::Result ObjectGetInterface(abi::Object self, abi::InterfaceId iid,
           reinterpret_cast<abi::BufferQueue>(
               object->queue_adapter->interface());
     }
-    return abi::kResultSuccess;
-  }
-  if (object->recorder != nullptr && InterfaceIdEquals(iid, SL_IID_RECORD)) {
-    *static_cast<abi::NightcapRecord*>(interface_out) =
-        object->recorder->record_interface();
-    return abi::kResultSuccess;
-  }
-  if (object->recorder != nullptr && IsQueueInterface(iid)) {
-    *static_cast<abi::AndroidSimpleBufferQueue*>(interface_out) =
-        object->recorder->queue_interface();
     return abi::kResultSuccess;
   }
   *static_cast<void**>(interface_out) = nullptr;
@@ -631,15 +602,12 @@ void ObjectDestroy(abi::Object self) {
   }
 
   std::unique_ptr<OpenSlSimpleBufferQueueAdapter> queue_adapter;
-  std::unique_ptr<OpenSlRecorder> recorder;
   const bool is_player = object->kind == RuntimeObjectKind::kPlayer;
   {
     std::lock_guard<std::mutex> lock(object->mutex);
     queue_adapter = std::move(object->queue_adapter);
-    recorder = std::move(object->recorder);
     object->state = abi::kObjectStateUnrealized;
   }
-  recorder.reset();
   if (queue_adapter != nullptr) {
     queue_adapter->Shutdown();
     const OpenSlSimpleBufferQueueStats stats = queue_adapter->GetStats();
@@ -731,12 +699,7 @@ abi::Result EngineCreateAudioPlayer(
 
   PcmSpec pcm_spec;
   abi::Uint32 queue_capacity = 0;
-  if (source == nullptr) {
-    return abi::kResultParameterInvalid;
-  }
-  result = ValidateQueuedPcm(abi::DataSourceLocator(*source),
-                             abi::DataSourceFormat(*source), &pcm_spec,
-                             &queue_capacity);
+  result = ValidatePcmSource(source, &pcm_spec, &queue_capacity);
   if (result != abi::kResultSuccess) {
     return result;
   }
@@ -787,88 +750,17 @@ abi::Result EngineCreateAudioPlayer(
   return abi::kResultSuccess;
 }
 
-abi::Result RefuseRecorder(abi::Result result, const char* reason) {
-  std::fprintf(stderr, "[nightcap][audio] OpenSL recorder refused: %s\n",
-               reason);
-  return result;
-}
-
 abi::Result EngineCreateAudioRecorder(
-    abi::Engine self, abi::Object* recorder, abi::DataSource* source,
-    abi::DataSink* sink, abi::Uint32 num_interfaces,
-    const abi::InterfaceId* ids, const abi::Boolean* required) {
-  if (recorder == nullptr) {
+    abi::Engine self, abi::Object* recorder, abi::DataSource* /*source*/,
+    abi::DataSink* /*sink*/, abi::Uint32 /*num_interfaces*/,
+    const abi::InterfaceId* /*ids*/, const abi::Boolean* /*required*/) {
+  if (recorder != nullptr) {
+    *recorder = nullptr;
+  }
+  if (FromEngine(self) == nullptr || recorder == nullptr) {
     return abi::kResultParameterInvalid;
   }
-  *recorder = nullptr;
-  RuntimeObject* engine = FromEngine(self);
-  if (engine == nullptr || engine->kind != RuntimeObjectKind::kEngine ||
-      !IsObjectRealized(engine)) {
-    return abi::kResultPreconditionsViolated;
-  }
-  abi::Result result = ValidateInterfaceArray(num_interfaces, ids, required);
-  if (result != abi::kResultSuccess) {
-    return result;
-  }
-  const char* input = std::getenv("MOCKTAIL_AUDIO_INPUT_DEVICE");
-  if (input != nullptr && std::strcmp(input, "disabled") == 0) {
-    return RefuseRecorder(abi::kResultFeatureUnsupported,
-                          "the microphone is disabled");
-  }
-  if (source == nullptr || sink == nullptr ||
-      abi::DataSourceLocator(*source) == nullptr) {
-    return RefuseRecorder(abi::kResultParameterInvalid, "no source or sink");
-  }
-  const auto* device = static_cast<const abi::NightcapIoDeviceLocator*>(
-      abi::DataSourceLocator(*source));
-  if (device->locator_type != abi::kNightcapDataLocatorIoDevice ||
-      device->device_type != abi::kNightcapIoDeviceAudioInput) {
-    return RefuseRecorder(abi::kResultContentUnsupported,
-                          "the source is not a microphone");
-  }
-  PcmSpec pcm_spec;
-  abi::Uint32 queue_capacity = 0;
-  result = ValidateQueuedPcm(abi::DataSinkLocator(*sink),
-                             abi::DataSinkFormat(*sink), &pcm_spec,
-                             &queue_capacity);
-  if (result != abi::kResultSuccess) {
-    return RefuseRecorder(result, "unsupported recording format");
-  }
-  bool expose_queue = false;
-  bool expose_configuration = false;
-  for (abi::Uint32 index = 0; index < num_interfaces; ++index) {
-    const bool queue = IsQueueInterface(ids[index]);
-    const bool configuration =
-        InterfaceIdEquals(ids[index], SL_IID_ANDROIDCONFIGURATION);
-    if (!queue && !configuration &&
-        !InterfaceIdEquals(ids[index], SL_IID_RECORD) &&
-        required[index] != abi::kBooleanFalse) {
-      return RefuseRecorder(abi::kResultFeatureUnsupported,
-                            "an unsupported interface is required");
-    }
-    expose_queue = expose_queue || queue;
-    expose_configuration = expose_configuration || configuration;
-  }
-  if (!expose_queue) {
-    return RefuseRecorder(abi::kResultFeatureUnsupported,
-                          "no buffer queue was requested");
-  }
-  auto* object =
-      new (std::nothrow) RuntimeObject(RuntimeObjectKind::kRecorder);
-  if (object == nullptr) {
-    return abi::kResultMemoryFailure;
-  }
-  object->parent_engine = engine;
-  {
-    std::lock_guard<std::mutex> lock(engine->mutex);
-    engine->children.push_back(object);
-  }
-  object->pcm_spec = pcm_spec;
-  object->queue_capacity = queue_capacity;
-  object->expose_configuration = expose_configuration;
-  *recorder = object->ObjectInterface();
-  std::fprintf(stderr, "[nightcap][audio] OpenSL recorder created\n");
-  return abi::kResultSuccess;
+  return abi::kResultFeatureUnsupported;
 }
 
 abi::Result EngineCreateMidiPlayer(
@@ -956,7 +848,6 @@ abi::Uint32 SupportedInterfaceCount(abi::Uint32 object_id) {
     case abi::kObjectIdAudioPlayer:
       return 4;
     case abi::kObjectIdAudioRecorder:
-      return 3;
     case abi::kObjectIdOutputMix:
       return 0;
     default:
@@ -978,18 +869,6 @@ abi::InterfaceId SupportedInterface(abi::Uint32 object_id,
       case 2:
         return SL_IID_VOLUME;
       case 3:
-        return SL_IID_ANDROIDCONFIGURATION;
-      default:
-        break;
-    }
-  }
-  if (object_id == abi::kObjectIdAudioRecorder) {
-    switch (index) {
-      case 0:
-        return SL_IID_RECORD;
-      case 1:
-        return SL_IID_ANDROIDSIMPLEBUFFERQUEUE;
-      case 2:
         return SL_IID_ANDROIDCONFIGURATION;
       default:
         break;
@@ -1258,11 +1137,6 @@ abi::Result ConfigurationSet(abi::AndroidConfiguration self,
                              const abi::Char* key, const void* value,
                              abi::Uint32 value_size) {
   RuntimeObject* player = FromConfiguration(self);
-  // Host capture has no recording presets; accept whatever Roblox asks for.
-  if (player != nullptr && player->kind == RuntimeObjectKind::kRecorder &&
-      key != nullptr && value != nullptr) {
-    return abi::kResultSuccess;
-  }
   if (player == nullptr || player->kind != RuntimeObjectKind::kPlayer ||
       key == nullptr || value == nullptr) {
     return abi::kResultParameterInvalid;

@@ -125,7 +125,6 @@ endif()
 
 add_library(mocktail_opensles SHARED
   ${MOCKTAIL_AUDIO_ROOT}/src/audio/opensl_playback_runtime.cc
-  ${MOCKTAIL_AUDIO_ROOT}/src/audio/opensl_recorder.cc
 )
 target_include_directories(mocktail_opensles PUBLIC
   ${MOCKTAIL_AUDIO_ROOT}/include
