@@ -3,43 +3,24 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <string>
 #include <string_view>
 
-#include "compat/build_profile.h"
+#include "mocktail/vr/vr_pose_math.h"
 #include "mocktail/vr/xr_controller.h"
+#include "vr/roblox_vr_address_resolver.h"
 
 namespace mocktail::vr { struct ScriptedPoseSample; }
 namespace mocktail::vr::internal {
 
-struct VrBuildContract {
-  std::string_view build_id;
-  compat::VrDebugDeviceBridgeProfile device;
-  std::uintptr_t state_memcpy_rva;
-  std::uintptr_t pointer_frame_rva;
-  std::uintptr_t workspace_getter_rva;
-  std::uintptr_t camera_vtable_offset;
-  std::uintptr_t hand_pitch_storage_rva;
-  std::uintptr_t haptic_sink_rva;
-  // Field offsets the pointer hook reads: the hand index in the pointer
-  // service and HeadScale in the workspace camera.
-  std::uintptr_t pointer_hand_selector_offset;
-  std::uintptr_t camera_head_scale_offset;
-  std::uintptr_t keep_haptics_flag_rva;
-  std::uintptr_t vr_haptics_flag_rva;
-  std::uintptr_t support_generic_haptics_flag_rva;
-  std::uintptr_t fix_register_motors_flag_rva;
-  // Roblox version code and name, for messages that list supported builds.
-  std::string_view version;
-  // DebugDeviceVR vtable slot holding the eye initializer (0xd0 through 2.746;
-  // 0xe8 in 2.748).
-  std::size_t eye_initializer_vtable_slot = 0xd0;
-};
-
-const VrBuildContract* FindVrBuildContract(std::string_view build_id);
+// Runs every machine-code, vtable and range check on resolved addresses.
+// Returns an empty string, or the first check that failed.
+std::string ValidateVrAddresses(const VrImageView& view,
+                                const VrAddresses& addresses);
 
 // The hand the pointer service asks about: 1 left, 2 right.
-int ReadPointerHandIndex(const void* service, const VrBuildContract& contract);
-float ReadCameraHeadScale(const void* camera, const VrBuildContract& contract);
+int ReadPointerHandIndex(const void* service, const VrAddresses& addresses);
+float ReadCameraHeadScale(const void* camera, const VrAddresses& addresses);
 
 // Sets the fast flag at `rva` to true only when its name pointer (+8) points
 // at `name` inside the image. Returns whether it wrote.
@@ -109,9 +90,8 @@ bool ApplyAimToWorldFrame(float* frame, const VrHandPose& hand,
                          float head_scale, float native_hand_pitch_degrees,
                          int hand_index = 1);
 
-// Guest ABI layout constants of RBX::Graphics::DebugDeviceVR. They are pinned
-// per exact build by the machine-code contracts below; changing payload
-// requires re-deriving both.
+// Guest ABI layout constants of RBX::Graphics::DebugDeviceVR, checked at
+// launch by the machine-code contracts below.
 inline constexpr std::size_t kObjectNameOffset = 0x8;
 inline constexpr std::size_t kObjectTypeOffset = 0x10;
 inline constexpr std::uint32_t kExpectedObjectType = 6;
@@ -172,7 +152,7 @@ EyeResourceState InspectEyeResources(const void *object);
 // buffer, rsi = device), copies state from self+0x14 and returns the buffer.
 bool HasExpectedVrStateGetterContract(const std::uint8_t* code,
                                       std::size_t size,
-                                      const VrBuildContract& contract);
+                                      const VrAddresses& addresses);
 
 // Exact 16-byte eye framebuffer getter: self + 0x150 + eyeIndex * 16.
 bool HasExpectedVrEyeGetterContract(const std::uint8_t *code, std::size_t size);
@@ -180,25 +160,23 @@ bool HasExpectedVrEyeGetterContract(const std::uint8_t *code, std::size_t size);
 // Constructor: captures rcx (graphics device) into self+0x198, width/height
 // into +0x190/+0x194, type dword 6 into +0x10, and clears the state block.
 bool HasExpectedVrConstructorContract(
-    const std::uint8_t* code, std::size_t size,
-    const compat::VrDebugDeviceBridgeProfile& profile);
+    const std::uint8_t* code, std::size_t size, const VrAddresses& addresses);
 
 bool HasExpectedVrPointerContract(const std::uint8_t* code, std::size_t size,
-                                  const VrBuildContract& contract);
+                                  const VrAddresses& addresses);
 
 // Eye-resource initializer: raises ready byte self+0x147 plus +0x94/+0x144
 // and creates the per-eye resources through the graphics-device vtable slot
-// taken from the profile (2998 uses +0x180; other builds differ).
-bool HasExpectedVrEyeInitializerContract(
-    const std::uint8_t *code, std::size_t size,
-    const compat::VrDebugDeviceBridgeProfile &profile);
+// in device_create_framebuffer_vtable_offset.
+bool HasExpectedVrEyeInitializerContract(const std::uint8_t* code,
+                                         std::size_t size,
+                                         const VrAddresses& addresses);
 
 // DebugDeviceVR vtable must point the three interposed/used slots at the
-// exact profile RVAs before any interposition.
-bool HasExpectedVrDebugDeviceVtable(
-    const std::uintptr_t *vtable, std::uintptr_t image_base,
-    const compat::VrDebugDeviceBridgeProfile &profile,
-    std::size_t eye_initializer_slot = kEyeInitializerVtableSlot);
+// resolved RVAs before any interposition.
+bool HasExpectedVrDebugDeviceVtable(const std::uintptr_t* vtable,
+                                    std::uintptr_t image_base,
+                                    const VrAddresses& addresses);
 
 } // namespace mocktail::vr::internal
 

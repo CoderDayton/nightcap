@@ -3,6 +3,7 @@
 
 #include <atomic>
 #include <cstdint>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <string_view>
@@ -13,21 +14,16 @@
 namespace mocktail::vr {
 namespace internal {
 struct VrBridgeTestAccess;
-struct VrBuildContract;
+struct VrAddresses;
 }
 
-const compat::VrDebugDeviceBridgeProfile* FindRobloxVrDeviceProfile(
-    std::string_view build_id);
+// Checks libroblox.so on disk before it loads, so VR is decided up front.
+// kUnsupported names the step and reason. Costs one image-sized scratch
+// copy, freed on return.
+Status CheckRobloxVrSupport(const std::string& library_path);
 
-// Human-readable list of the Roblox builds VR supports, e.g.
-// "3222 (2.742.1059), 20836 (2.746.1266) and 22294 (2.748.1527)", for error
-// messages.
-std::string DescribeSupportedVrBuilds();
-
-// Experimental native stereo bring-up for the exact Build-ID-scoped
-// RBX::Graphics::DebugDeviceVR object of the guest client.
-//
-// The bridge interposes the state and eye getters of the exact guest build.
+// Activate checks every machine-code contract before it interposes the
+// state and eye getters; any failure leaves VR off.
 // Resource readiness is checked on the live object during each state call;
 // initialization never dereferences cached guest object/device pointers. The
 // guest owns resource destruction. Recreated objects and reused addresses
@@ -39,19 +35,19 @@ public:
   using EyeGetterFn = void *(*)(void *device_object, int eye_index);
   using EyeInitializerFn = void (*)(void *device_object, void *graphics_device);
 
-  RobloxVrDeviceBridge() = default;
+  RobloxVrDeviceBridge();
   ~RobloxVrDeviceBridge();
 
   RobloxVrDeviceBridge(const RobloxVrDeviceBridge &) = delete;
   RobloxVrDeviceBridge &operator=(const RobloxVrDeviceBridge &) = delete;
 
-  // Arms the bridge for an exact-build profile that carries
-  // vr_debug_device_bridge metadata. Claims the process-wide bridge slot.
   Status Install(const compat::BuildProfile &profile);
 
-  // Validates machine contracts at the loaded image base and interposes the
-  // two DebugDeviceVR vtable slots. Called once, after libroblox relocations
-  // and before any guest startup code runs.
+  // Resolves the addresses again at the loaded image base, then interposes
+  // the DebugDeviceVR vtable slots. Called once, after libroblox
+  // relocations and before any guest startup code runs. Returns kUnsupported,
+  // with nothing hooked, when the build's addresses cannot be resolved or
+  // fail validation.
   Status Activate(std::uintptr_t image_base);
 
   // Restores the interposed vtable slots and disarms. Safe to call twice.
@@ -99,8 +95,8 @@ private:
   bool RestoreVtableLocked();
 
   mutable std::mutex mutex_;
-  compat::VrDebugDeviceBridgeProfile profile_{};
-  const internal::VrBuildContract* contract_ = nullptr;
+  // Set by a successful Activate, before any hook is installed.
+  std::unique_ptr<internal::VrAddresses> addresses_;
   bool installed_ = false;
   std::atomic<bool> active_{false};
   std::atomic<std::uintptr_t> image_base_{0};
@@ -122,8 +118,7 @@ private:
 // Process-wide single active bridge, mirroring the audio output-device
 // bridge ownership model. Install claims the slot; the destructor releases
 // it. legacy_runtime forwards the loaded libroblox image base through
-// NotifyRobloxVrImageLoaded; it is a successful no-op while no bridge is
-// armed, and fail-closed once one is.
+// NotifyRobloxVrImageLoaded; a successful no-op while no bridge is armed.
 Status NotifyRobloxVrImageLoaded(std::uintptr_t image_base);
 
 } // namespace mocktail::vr

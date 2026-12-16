@@ -1271,50 +1271,19 @@ int main(int argc, char* argv[]) {
       !environment.HasNonEmpty("ROBLOX_LIB_PATH") &&
       runtime_config.config.roblox_library_path() ==
           std::filesystem::path("rbx_bin/libroblox.so");
-  if (!uses_managed_payload) {
-    const mocktail::runtime::ExplicitRobloxLibrary explicit_library =
-        mocktail::runtime::ResolveExplicitRobloxLibrary(
+  if (!uses_managed_payload &&
+      !environment.HasNonEmpty("MOCKTAIL_ASSET_PATH")) {
+    const std::filesystem::path adjacent_assets =
+        mocktail::runtime::ResolveAdjacentRobloxAssetPath(
             runtime_config.config.roblox_library_path(),
             paths.working_directory());
-    if (explicit_library.payload_layout) {
-      if (!mocktail::runtime::PrepareExplicitPayloadWorkingDirectory(
-              paths, explicit_library, &command_line_error)) {
-        std::cerr << "[FATAL] " << command_line_error << '\n';
-        return EXIT_FAILURE;
-      }
-      if (setenv("ROBLOX_LIB_PATH", explicit_library.library.c_str(), 1) !=
-          0) {
-        std::cerr << "[FATAL] Cannot activate explicit Roblox library\n";
-        return EXIT_FAILURE;
-      }
-      runtime_config = mocktail::runtime::LoadRuntimeConfig(
-          environment, paths.config_file());
-      if (!runtime_config) {
-        std::cerr << "[FATAL] Cannot resolve runtime configuration: "
-                  << runtime_config.error << '\n';
-        return EXIT_FAILURE;
-      }
+    if (adjacent_assets.empty() ||
+        setenv("MOCKTAIL_ASSET_PATH", adjacent_assets.c_str(), 1) != 0) {
+      std::cerr << "[FATAL] Cannot bind assets to explicit Roblox library\n";
+      return EXIT_FAILURE;
     }
-    if (!environment.HasNonEmpty("MOCKTAIL_ASSET_PATH")) {
-      const std::filesystem::path adjacent_assets =
-          explicit_library.payload_layout
-              ? explicit_library.assets_content
-              : mocktail::runtime::ResolveAdjacentRobloxAssetPath(
-                    runtime_config.config.roblox_library_path(),
-                    paths.working_directory());
-      if (adjacent_assets.empty() ||
-          setenv("MOCKTAIL_ASSET_PATH", adjacent_assets.c_str(), 1) != 0) {
-        std::cerr << "[FATAL] Cannot bind assets to explicit Roblox library\n";
-        return EXIT_FAILURE;
-      }
-      const std::filesystem::path adjacent_root =
-          adjacent_assets.filename() == "content"
-              ? adjacent_assets.parent_path()
-              : adjacent_assets;
-      setenv("MOCKTAIL_ASSET_ROOT", adjacent_root.c_str(), 1);
-      std::cout << "  [runtime] explicit Roblox library uses adjacent assets: "
-                << adjacent_assets << '\n';
-    }
+    std::cout << "  [runtime] explicit Roblox library uses adjacent assets: "
+              << adjacent_assets << '\n';
   }
   mocktail::runtime::BackgroundPayloadUpdate background_update;
   if (command_line.options.mode == mocktail::runtime::CommandMode::kRun &&
@@ -1420,13 +1389,8 @@ int main(int argc, char* argv[]) {
       if ((needs_active_library &&
            setenv("ROBLOX_LIB_PATH", active.roblox_library.c_str(), 1) != 0) ||
           (needs_active_assets &&
-           (setenv("MOCKTAIL_ASSET_PATH", active.assets_content.c_str(), 1) != 0 ||
-            setenv("MOCKTAIL_ASSET_ROOT",
-                   (active.assets_content.filename() == "content"
-                        ? active.assets_content.parent_path()
-                        : active.assets_content)
-                       .c_str(),
-                   1) != 0))) {
+           setenv("MOCKTAIL_ASSET_PATH", active.assets_content.c_str(), 1) !=
+               0)) {
         std::cerr << "[FATAL] Cannot activate resolved Roblox payload\n";
         return EXIT_FAILURE;
       }
@@ -1510,35 +1474,28 @@ int main(int argc, char* argv[]) {
       std::cerr << "[FATAL] " << compatibility.error << '\n';
       return EXIT_FAILURE;
     }
-    if (!compatibility.profile.vr_debug_device_bridge.has_value()) {
-      if (const auto* vr_profile =
-              mocktail::vr::FindRobloxVrDeviceProfile(compatibility.build_id)) {
-        compatibility.profile.vr_debug_device_bridge = *vr_profile;
-      }
-    }
-    const bool vr_build_supported =
-        compatibility.profile.vr_debug_device_bridge.has_value();
+    const mocktail::Status vr_support =
+        runtime_config.config.vr_enabled()
+            ? mocktail::vr::CheckRobloxVrSupport(
+                  runtime_config.config.roblox_library_path().string())
+            : mocktail::Status::Ok();
     if (runtime_config.config.vr_enabled() && vr_requested &&
-        !vr_build_supported) {
-      // An explicit --vr on a build without VR support is a user error, not
-      // something to silently ignore; say which builds work and how to pick.
+        !vr_support.ok()) {
+      // An explicit --vr that cannot work is a user error, not something to
+      // silently ignore.
       std::cerr << "[FATAL] VR is not available for Roblox "
                 << compatibility.profile.version_name << " (version "
                 << compatibility.profile.version_code << ", Build ID "
-                << compatibility.build_id << ").\n"
-                << "  VR supports builds "
-                << mocktail::vr::DescribeSupportedVrBuilds()
-                << ". Point --roblox-lib at one of those payloads'\n"
-                << "  libroblox.so, or launch without --vr.\n";
+                << compatibility.build_id << "): " << vr_support.message()
+                << "\n  Launch without --vr.\n";
       return EXIT_FAILURE;
     }
-    vr_active = runtime_config.config.vr_enabled() && vr_build_supported;
+    vr_active = runtime_config.config.vr_enabled() && vr_support.ok();
     if (runtime_config.config.vr_enabled() && !vr_active) {
       std::cerr << "  [vr] Roblox " << compatibility.profile.version_name
                 << " (Build ID " << compatibility.build_id
-                << ") has no VR support (supported: "
-                << mocktail::vr::DescribeSupportedVrBuilds()
-                << "); continuing without VR\n";
+                << ") has no usable VR: " << vr_support.message()
+                << "; continuing without VR\n";
       if (setenv("MOCKTAIL_VR_ENABLED", "0", 1) != 0) {
         std::cerr << "[FATAL] Cannot disable VR for this Roblox build\n";
         return EXIT_FAILURE;

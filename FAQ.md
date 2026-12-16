@@ -190,8 +190,7 @@ after Roblox added measures against running multiple clients.
 ## Can I play in VR?
 
 Yes, as an experiment. VR lives on Nightcap's `vr` branch and is not in the
-releases yet. It works on Roblox 2.742.1059 (build 3222), 2.746.1266 (build
-20836) and 2.748.1527 (build 22294), not yet on 2.749.
+releases yet. It works on the Roblox build Nightcap installs.
 Install the [build dependencies](README.md#building), then switch to that
 branch and build:
 

@@ -355,7 +355,7 @@ bool MergeVrClientSettingsOverrides(bool enabled, std::string_view base_json,
   // them; only an active VR session forces the emulator on.
   if (enabled) {
     overrides["FFlagDebugEnableVREmulator"] = "True";
-    // Roblox 2998's SurfaceController startup throttle renders at 1 Hz while
+    // Roblox's SurfaceController startup throttle renders at 1 Hz while
     // waiting for AppStartRendering. Our XR frame loop is driven by guest
     // presents, so that also stalls head/controller updates in the VR menu.
     // Keep VR rendering continuous; leave the non-VR startup policy alone.
@@ -366,9 +366,6 @@ bool MergeVrClientSettingsOverrides(bool enabled, std::string_view base_json,
     // Place the Avatar Editor character 6 studs in front of the VR camera
     // instead of at the origin when IsVRAppBuild() is active.
     overrides["FFlagFixVRAvatarPlacement"] = "True";
-    // Mobile suppresses vibration when a gamepad connects unless KeepHaptics
-    // is enabled; VR controllers connect as Gamepad1.
-    overrides["FFlagKeepHapticsOnMobileWhenGamepadConnected"] = "True";
     overrides["FFlagVRHaptics"] = "True";
   }
   *merged_json = overrides.dump();

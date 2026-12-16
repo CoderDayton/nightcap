@@ -104,37 +104,34 @@ Release builds ignore them.
 | `MOCKTAIL_VR_XR_EVIDENCE_DIR` | unset | Writes submitted eye images to this directory. |
 | `MOCKTAIL_VR_XR_EVIDENCE_INTERVAL` | `20` | Frames between evidence images. |
 
-## Adding a Roblox build
+## Roblox build addresses
 
-VR needs addresses that are specific to each Roblox build. To use a supported
-build that is not the active one, point `--roblox-lib` at its `libroblox.so`.
+VR hooks addresses that change with every Roblox build. Before Roblox loads,
+Nightcap finds them in `libroblox.so` from RTTI, anchor strings, fast-flag
+entries and code shape, and checks each one against Roblox's code. This reads
+the library into a scratch copy of about 130 MiB that is freed right after.
+It finds them again in the loaded library before it hooks anything. The log
+shows the cost:
 
-To add a build, run the offset finder on its library:
-
-```bash
-python3 scripts/find_roblox_vr_offsets.py --elf <libroblox.so> --output offsets.json
+```text
+[vr-device] checked VR addresses in .../libroblox.so (39.2 ms, 129 MiB scratch): ok
+[vr-device] resolved VR addresses in 22.5 ms: vtable=+0x... ...
 ```
 
-It needs the `capstone` Python package. Add its values to `kContracts` in
-`src/vr/roblox_vr_device_bridge.cc`. Nightcap checks those addresses against
-Roblox's code before it hooks anything, and leaves VR off if they do not
-match. To run the same checks on real libraries, set
-`MOCKTAIL_TEST_VR_PAYLOADS` to a folder of `<build>-<build id>/libroblox.so`
-payloads and run `ctest -R VrSupportedBuilds`.
+If a step fails, `--vr` stops at start-up with the reason, and `vr.mode: auto`
+starts on the desktop:
 
-For a second opinion, solve the new build from the previous one and compare
-the two answers. It needs the previous build's HostAbi profile and
-compatibility manifest:
-
-```bash
-python3 scripts/roblox_abi_check.py --reference-lib <old libroblox.so> \
-  --reference-profile <old profile.json> \
-  --reference-compatibility config/roblox_compatibility.json \
-  --candidate-lib <new libroblox.so> --vr
+```text
+[vr-device] checked VR addresses in .../libroblox.so (38.0 ms, 129 MiB scratch): could not resolve ...
 ```
 
-It lists every field where the finder and the solver disagree and exits 0
-when they agree on all of them.
+That means Roblox changed the code VR depends on. Report it with the session
+log.
+
+To check real libraries, set `MOCKTAIL_TEST_VR_PAYLOADS` to a folder of
+`<build>-<build id>/libroblox.so` payloads and run
+`ctest -R VrAddressResolver -V`. It prints the addresses and the resolve time
+for each one.
 
 ## Testing without a headset
 

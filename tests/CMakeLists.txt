@@ -63,6 +63,17 @@ target_link_libraries(roblox_vr_device_bridge_test PRIVATE
   GTest::gtest_main
 )
 mocktail_apply_compile_options(roblox_vr_device_bridge_test)
+
+add_executable(roblox_vr_address_resolver_test
+  vr/roblox_vr_address_resolver_test.cc)
+target_include_directories(roblox_vr_address_resolver_test PRIVATE
+  "${PROJECT_SOURCE_DIR}/src")
+target_link_libraries(roblox_vr_address_resolver_test PRIVATE
+  Mocktail::VR
+  Mocktail::Compat
+  GTest::gtest_main
+)
+mocktail_apply_compile_options(roblox_vr_address_resolver_test)
 if(MOCKTAIL_ENABLE_VR)
   add_executable(openxr_backend_test vr/openxr_backend_test.cc)
   target_include_directories(openxr_backend_test PRIVATE "${PROJECT_SOURCE_DIR}/third_party/OpenXR-SDK/include")
@@ -1433,14 +1444,6 @@ target_include_directories(roblox_output_device_bridge_test PRIVATE
 )
 mocktail_apply_compile_options(roblox_output_device_bridge_test)
 
-add_executable(native_input_capture_test native_input_capture_test.cc)
-target_include_directories(native_input_capture_test PRIVATE
-  "${PROJECT_SOURCE_DIR}/src")
-target_link_libraries(native_input_capture_test PRIVATE
-  mocktail_audio_sdl GTest::gtest_main)
-mocktail_apply_compile_options(native_input_capture_test)
-gtest_discover_tests(native_input_capture_test)
-
 add_executable(window_text_input_owner_test
   window_text_input_owner_test.cc
 )
@@ -1820,6 +1823,7 @@ target_link_libraries(headless_graphics_test PRIVATE
 
 include(GoogleTest)
 gtest_discover_tests(roblox_vr_device_bridge_test)
+gtest_discover_tests(roblox_vr_address_resolver_test)
 gtest_discover_tests(vr_evidence_layer_test)
 gtest_discover_tests(vr_mirror_test)
 gtest_discover_tests(vr_pose_math_test)

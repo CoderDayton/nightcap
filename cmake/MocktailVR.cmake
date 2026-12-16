@@ -32,6 +32,7 @@ add_library(mocktail_vr STATIC
   src/vr/vr_perf.cc
   src/vr/vr_mirror.cc
   src/vr/xr_controller.cc
+  src/vr/roblox_vr_address_resolver.cc
   src/vr/roblox_vr_device_bridge.cc
   src/vr/emoji_catalog.cc
   src/vr/virtual_keyboard.cc)

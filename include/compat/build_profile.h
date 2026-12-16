@@ -53,9 +53,8 @@ struct FmodOutputDeviceBridgeProfile {
   }
 };
 
-// Exact-build metadata for the experimental native VR bridge. The bridge
-// interposes DebugDeviceVR slots and a checked world-pointer trampoline.
-// All RVAs are validated against machine-code contracts before first use.
+// Transitional: only main.cc's VR gate still reads this. VR addresses are
+// resolved from the loaded libroblox, never from the manifest.
 struct VrDebugDeviceBridgeProfile {
   std::uintptr_t vtable_rva = 0;
   std::uintptr_t constructor_rva = 0;
@@ -83,7 +82,7 @@ struct BuildProfile {
   // output-device virtual slots and restores them during controlled teardown;
   // executable guest code is never modified.
   std::optional<FmodOutputDeviceBridgeProfile> fmod_output_device_bridge;
-  // Optional exact-build experimental VR capability; see the struct above.
+  // Never parsed; see the struct above.
   std::optional<VrDebugDeviceBridgeProfile> vr_debug_device_bridge;
   std::string reason;
 };

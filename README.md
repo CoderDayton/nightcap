@@ -339,14 +339,9 @@ lefthook install
 
 Experimental OpenXR VR support on Linux `x86_64` using WiVRn or SteamVR/ALVR.
 
-VR works on these Roblox builds. On any other build, `--vr` stops at start-up
-and names them:
-
-| Build | Roblox version |
-| --- | --- |
-| 3222 | 2.742.1059 |
-| 20836 | 2.746.1266 |
-| 22294 | 2.748.1527 |
+VR finds the Roblox addresses it needs at start-up, so it follows Roblox
+updates without a new Nightcap. If they can't be found, `--vr` stops with the
+reason and `vr.mode: auto` starts on the desktop.
 
 ### Build with VR
 

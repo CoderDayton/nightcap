@@ -222,11 +222,6 @@ bool IsWritableDataImageRange(std::uintptr_t image_base, std::uintptr_t rva,
   return IsProgramHeaderRange(image_base, rva, size, PT_LOAD, PF_R | PF_W);
 }
 
-bool IsRelroImageRange(std::uintptr_t image_base, std::uintptr_t rva,
-                       std::size_t size) {
-  return IsProgramHeaderRange(image_base, rva, size, PT_GNU_RELRO, 0);
-}
-
 std::uintptr_t ImageSize(std::uintptr_t image_base) {
   const auto *header = reinterpret_cast<const Elf64_Ehdr *>(image_base);
   const auto *program_headers = reinterpret_cast<const Elf64_Phdr *>(
@@ -564,71 +559,82 @@ void RestoreSetMotorHook() {
 
 namespace internal {
 
-constexpr VrBuildContract kContracts[] = {
-    {"a67a91ef96c700c0730acd36a250c2f93cfafbc1",
-     {0x7083a48, 0x549c884, 0x549cc66, 0x549cc56, 0x549cc88, 0x74d1640,
-      0x190},
-     0x6daad30,
-     0x4fd8cb0,
-     0x264bb76,
-     0x3a0,
-     0x74cf430,
-     0x1e2fcf0,
-     0x108,
-     0x130,
-     0x763fef8,
-     0x74cf1e0,
-     0x74cf458,
-     0x74cfa10,
-     "3222 (2.742.1059)"},
-    // 2.746 dropped KeepHapticsOnMobileWhenGamepadConnected.
-    {"1f8b6cc6597d6ae49104d32f0a30c79d029f400d",
-     {0x6c33400, 0x500d640, 0x500da22, 0x500da12, 0x500da44, 0x6ed0dc0,
-      0x1b0},
-     0x695b0b0,
-     0x4b3db74,
-     0x21cc240,
-     0x3a0,
-     0x6ed07a8,
-     0x1ac1df0,
-     0x100,
-     0x128,
-     0,
-     0x6ed0660,
-     0x6ed07c0,
-     0x6ed0a60,
-     "20836 (2.746.1266)",
-     0xd0},
-    // 2.748 moved the eye initializer to vtable+0xe8 and dropped
-    // SupportGenericHapticsOnVR and FixRegisterMotors.
-    {"00ce2627eafafafe6257fdf5a544879fa2da7424",
-     {0x6dac0f0, 0x51c44f0, 0x51c48d2, 0x51c48c2, 0x51c48f4, 0x7061fd8,
-      0x1b0},
-     0x6abfea0,
-     0x4cfccec,
-     0x21d9b14,
-     0x3a0,
-     0x7061ab0,
-     0x1b293a0,
-     0x100,
-     0x128,
-     0,
-     0x7061920,
-     0,
-     0,
-     "22294 (2.748.1527)",
-     0xe8},
-};
-
-const VrBuildContract* FindVrBuildContract(std::string_view build_id) {
-  for (const auto& contract : kContracts) {
-    if (contract.build_id == build_id) return &contract;
+std::string ValidateVrAddresses(const VrImageView& view,
+                                const VrAddresses& addresses) {
+  const std::size_t slot = addresses.eye_initializer_vtable_slot;
+  if (slot % sizeof(std::uintptr_t) != 0 || slot < kEyeGetterVtableSlot ||
+      slot > 0x200) {
+    return "eye initializer vtable slot is invalid";
   }
-  return nullptr;
+  if (addresses.vtable_rva % sizeof(std::uintptr_t) != 0 ||
+      !IsVrRelroRange(view, addresses.vtable_rva,
+                      slot + sizeof(std::uintptr_t))) {
+    return "DebugDeviceVR vtable is not inside RELRO";
+  }
+  struct Range {
+    const char* name;
+    std::uintptr_t rva;
+    std::size_t size;
+  };
+  for (const Range& code :
+       {Range{"constructor", addresses.constructor_rva, kConstructorContractSize},
+        Range{"state getter", addresses.state_getter_rva,
+              kStateGetterContractSize},
+        Range{"eye getter", addresses.eye_getter_rva, kEyeGetterContractSize},
+        Range{"eye initializer", addresses.eye_initializer_rva,
+              kInitializerContractSize},
+        Range{"state memcpy", addresses.state_memcpy_rva, 1},
+        Range{"workspace getter", addresses.workspace_getter_rva, 1},
+        Range{"pointer getter", addresses.pointer_frame_rva, 0x1b2},
+        Range{"haptic sink", addresses.haptic_sink_rva, 1}}) {
+    if (!IsVrImageRange(view, code.rva, code.size, PF_R | PF_X)) {
+      return std::string(code.name) + " is not in executable memory";
+    }
+  }
+  if (!IsVrImageRange(view, addresses.emulator_flag_storage_rva, 1,
+                      PF_R | PF_W) ||
+      !IsVrImageRange(view, addresses.hand_pitch_storage_rva, sizeof(int),
+                      PF_R | PF_W) ||
+      (addresses.vr_haptics_flag_rva != 0 &&
+       !IsVrImageRange(view, addresses.vr_haptics_flag_rva, 16,
+                       PF_R | PF_W))) {
+    return "a fast flag is not in writable memory";
+  }
+  const auto* vtable = reinterpret_cast<const std::uintptr_t*>(
+      view.bytes + addresses.vtable_rva);
+  if (!HasExpectedVrDebugDeviceVtable(vtable, view.pointer_base, addresses)) {
+    return "DebugDeviceVR vtable slots do not match";
+  }
+  if (!HasExpectedVrStateGetterContract(view.bytes + addresses.state_getter_rva,
+                                        kStateGetterContractSize, addresses)) {
+    return "state getter contract mismatch";
+  }
+  if (!HasExpectedVrEyeGetterContract(view.bytes + addresses.eye_getter_rva,
+                                      kEyeGetterContractSize)) {
+    return "eye getter contract mismatch";
+  }
+  if (!HasExpectedVrConstructorContract(view.bytes + addresses.constructor_rva,
+                                        kConstructorContractSize, addresses)) {
+    return "constructor contract mismatch";
+  }
+  if (!HasExpectedVrEyeInitializerContract(
+          view.bytes + addresses.eye_initializer_rva, kInitializerContractSize,
+          addresses)) {
+    return "eye initializer contract mismatch";
+  }
+  if (!HasExpectedVrPointerContract(view.bytes + addresses.pointer_frame_rva,
+                                    0x1b2, addresses)) {
+    return "pointer getter contract mismatch";
+  }
+  if (vtable[3] != view.pointer_base + addresses.haptic_sink_rva ||
+      view.bytes[addresses.haptic_sink_rva] != 0xc3) {
+    return "haptic sink contract mismatch";
+  }
+  return {};
 }
 
 bool HasExpectedVrPointerContract(const std::uint8_t* code, std::size_t size,
-                                  const VrBuildContract& contract) {
+                                  const VrAddresses& contract) {
   if (code == nullptr || size < 0x1b2 ||
       std::memcmp(code, kPointerPrologue.data(), kPointerPrologue.size()) !=
           0 ||
@@ -683,7 +689,7 @@ EyeResourceState InspectEyeResources(const void *object) {
 
 bool HasExpectedVrStateGetterContract(const std::uint8_t* code,
                                       std::size_t size,
-                                      const VrBuildContract& contract) {
+                                      const VrAddresses& addresses) {
   // push rbp; mov rbp,rsp; push rbx; push rax; mov rbx,rdi; add rsi,0x14;
   // mov edx,0x138; call memcpy; mov rax,rbx; add rsp,8; pop rbx; pop rbp; ret
   static constexpr std::array<std::uint8_t, kStateGetterContractSize>
@@ -694,8 +700,8 @@ bool HasExpectedVrStateGetterContract(const std::uint8_t* code,
   return code != nullptr && size >= kExpected.size() &&
          std::memcmp(code, kExpected.data(), 19) == 0 &&
          std::memcmp(code + 23, kExpected.data() + 23, 10) == 0 &&
-         RelativeTarget(code + 19, contract.device.state_getter_rva + 23) ==
-             contract.state_memcpy_rva;
+         RelativeTarget(code + 19, addresses.state_getter_rva + 23) ==
+             addresses.state_memcpy_rva;
 }
 
 bool HasExpectedVrEyeGetterContract(const std::uint8_t *code,
@@ -708,9 +714,9 @@ bool HasExpectedVrEyeGetterContract(const std::uint8_t *code,
          std::memcmp(code, kExpected.data(), kExpected.size()) == 0;
 }
 
-bool HasExpectedVrConstructorContract(
-    const std::uint8_t* code, std::size_t size,
-    const compat::VrDebugDeviceBridgeProfile& profile) {
+bool HasExpectedVrConstructorContract(const std::uint8_t* code,
+                                      std::size_t size,
+                                      const VrAddresses& profile) {
   static constexpr std::array<std::uint8_t, 29> kPrologue = {
       0x55, 0x48, 0x89, 0xe5, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55,
       0x41, 0x54, 0x53, 0x48, 0x83, 0xec, 0x28, 0x49, 0x89, 0xcf,
@@ -748,9 +754,9 @@ bool HasExpectedVrConstructorContract(
          ContainsBytes(code, size, kDeviceStore.data(), kDeviceStore.size());
 }
 
-bool HasExpectedVrEyeInitializerContract(
-    const std::uint8_t *code, std::size_t size,
-    const compat::VrDebugDeviceBridgeProfile &profile) {
+bool HasExpectedVrEyeInitializerContract(const std::uint8_t* code,
+                                         std::size_t size,
+                                         const VrAddresses& profile) {
   static constexpr std::array<std::uint8_t, 24> kPrologue = {
       0x55, 0x48, 0x89, 0xe5, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54,
       0x53, 0x48, 0x81, 0xec, 0xa8, 0x00, 0x00, 0x00, 0x48, 0x89, 0xb5, 0x50};
@@ -791,10 +797,10 @@ bool HasExpectedVrEyeInitializerContract(
          ContainsBytes(code, size, kEyeLoopTail.data(), kEyeLoopTail.size());
 }
 
-bool HasExpectedVrDebugDeviceVtable(
-    const std::uintptr_t *vtable, std::uintptr_t image_base,
-    const compat::VrDebugDeviceBridgeProfile &profile,
-    std::size_t eye_initializer_slot) {
+bool HasExpectedVrDebugDeviceVtable(const std::uintptr_t* vtable,
+                                    std::uintptr_t image_base,
+                                    const VrAddresses& profile) {
+  const std::size_t eye_initializer_slot = profile.eye_initializer_vtable_slot;
   return vtable != nullptr && image_base != 0 &&
          vtable[kStateGetterVtableSlot / sizeof(std::uintptr_t)] ==
              image_base + profile.state_getter_rva &&
@@ -878,25 +884,49 @@ extern "C" void mocktail_vr_note_host_present_begin() {
   }
 }
 
-const compat::VrDebugDeviceBridgeProfile* FindRobloxVrDeviceProfile(
-    std::string_view build_id) {
-  const auto* contract = internal::FindVrBuildContract(build_id);
-  return contract == nullptr ? nullptr : &contract->device;
+namespace {
+
+// Resolves and validates every address in the relocated image at image_base.
+// Returns an empty string, or "could not <step> ...: <reason>".
+std::string ResolveVrImage(std::uintptr_t image_base,
+                           internal::VrAddresses* out) {
+  internal::VrImageView view;
+  std::string error = internal::MakeLoadedVrImageView(image_base, &view);
+  if (!error.empty()) return "could not read the image of the Roblox VR "
+                            "addresses: " + error;
+  error = internal::ResolveVrAddresses(view, out);
+  if (!error.empty()) return "could not resolve the Roblox VR addresses: " + error;
+  error = internal::ValidateVrAddresses(view, *out);
+  if (!error.empty()) return "could not validate the Roblox VR addresses: " + error;
+  return {};
 }
 
-std::string DescribeSupportedVrBuilds() {
-  std::string description;
-  const std::size_t count = std::size(internal::kContracts);
-  for (std::size_t index = 0; index < count; ++index) {
-    if (index > 0) description += index + 1 == count ? " and " : ", ";
-    description += internal::kContracts[index].version;
-  }
-  return description;
+double MillisecondsSince(std::chrono::steady_clock::time_point started) {
+  return std::chrono::duration<double, std::milli>(
+             std::chrono::steady_clock::now() - started)
+      .count();
+}
+
+}  // namespace
+
+Status CheckRobloxVrSupport(const std::string& library_path) {
+  const auto started = std::chrono::steady_clock::now();
+  internal::VrFileImage image;
+  std::string error = image.Load(library_path);
+  internal::VrAddresses addresses;
+  if (error.empty()) error = ResolveVrImage(image.base(), &addresses);
+  std::fprintf(stderr,
+               "  [vr-device] checked VR addresses in %s (%.1f ms, %zu MiB "
+               "scratch): %s\n",
+               library_path.c_str(), MillisecondsSince(started),
+               image.size() >> 20, error.empty() ? "ok" : error.c_str());
+  return error.empty() ? Status::Ok()
+                       : Status::Error(StatusCode::kUnsupported, error);
 }
 
 namespace internal {
 
-int ReadPointerHandIndex(const void* service, const VrBuildContract& contract) {
+int ReadPointerHandIndex(const void* service, const VrAddresses& contract) {
   int index = 0;
   std::memcpy(&index,
               static_cast<const unsigned char*>(service) +
@@ -905,7 +935,7 @@ int ReadPointerHandIndex(const void* service, const VrBuildContract& contract) {
   return index;
 }
 
-float ReadCameraHeadScale(const void* camera, const VrBuildContract& contract) {
+float ReadCameraHeadScale(const void* camera, const VrAddresses& contract) {
   float scale = 0.f;
   std::memcpy(&scale,
               static_cast<const unsigned char*>(camera) +
@@ -1161,6 +1191,8 @@ pose::Quat ComputeHandRecordOrientation(const VrHandPose& source,
 
 }  // namespace internal
 
+RobloxVrDeviceBridge::RobloxVrDeviceBridge() = default;
+
 RobloxVrDeviceBridge::~RobloxVrDeviceBridge() {
   Shutdown();
   RobloxVrDeviceBridge *expected = this;
@@ -1169,7 +1201,8 @@ RobloxVrDeviceBridge::~RobloxVrDeviceBridge() {
 }
 
 void RobloxVrDeviceBridge::OnPointerFrameCall(void* result, void* service) {
-  if (!active() || contract_ == nullptr) return;
+  if (!active() || addresses_ == nullptr) return;
+  const internal::VrAddresses& addresses = *addresses_;
   ScriptedPoseSample native_pose;
   {
     std::lock_guard<std::mutex> lock(g_native_pose_mutex);
@@ -1180,7 +1213,7 @@ void RobloxVrDeviceBridge::OnPointerFrameCall(void* result, void* service) {
   if (!backend) return;
   const auto current = backend->PublishedHeadPose();
   if (!current.valid) return;
-  const int index = internal::ReadPointerHandIndex(service, *contract_);
+  const int index = internal::ReadPointerHandIndex(service, addresses);
   if (index != 1 && index != 2) return;
   if (!current.hands[index - 1].aim_valid) return;
   const auto& hand = native_pose.hands[index - 1];
@@ -1188,17 +1221,17 @@ void RobloxVrDeviceBridge::OnPointerFrameCall(void* result, void* service) {
   const auto base = image_base();
   // Follow the same workspace/camera path as the guest pointer getter.
   auto get_workspace = reinterpret_cast<void* (*)(void*)>(
-      base + contract_->workspace_getter_rva);
+      base + addresses.workspace_getter_rva);
   void* workspace = get_workspace(service);
   if (!workspace) return;
   auto* vtable = *static_cast<std::uintptr_t**>(workspace);
   void* camera = reinterpret_cast<void* (*)(void*)>(
-      vtable[contract_->camera_vtable_offset / sizeof(void*)])(workspace);
+      vtable[addresses.camera_vtable_offset / sizeof(void*)])(workspace);
   if (!camera) return;
-  const float scale = internal::ReadCameraHeadScale(camera, *contract_);
+  const float scale = internal::ReadCameraHeadScale(camera, addresses);
   int degrees = 0;
   std::memcpy(&degrees,
-              reinterpret_cast<void*>(base + contract_->hand_pitch_storage_rva),
+              reinterpret_cast<void*>(base + addresses.hand_pitch_storage_rva),
               4);
   internal::NoteNativeHandPitchDeg(degrees);
   {
@@ -1251,31 +1284,6 @@ Status RobloxVrDeviceBridge::Install(const compat::BuildProfile &profile) {
   if (installed_) {
     return FailedPrecondition("Roblox VR device bridge is already armed");
   }
-  if (!profile.vr_debug_device_bridge.has_value()) {
-    return FailedPrecondition(
-        "experimental Roblox VR requires vr_debug_device_bridge metadata in "
-        "the exact-build compatibility profile");
-  }
-  const auto* contract = internal::FindVrBuildContract(profile.elf_build_id);
-  if (contract == nullptr) {
-    return FailedPrecondition("VR is not verified for Roblox Build ID " +
-                              profile.elf_build_id + "; VR supports builds " +
-                              DescribeSupportedVrBuilds());
-  }
-  const auto& actual = *profile.vr_debug_device_bridge;
-  const auto& expected_profile = contract->device;
-  if (actual.vtable_rva != expected_profile.vtable_rva ||
-      actual.constructor_rva != expected_profile.constructor_rva ||
-      actual.state_getter_rva != expected_profile.state_getter_rva ||
-      actual.eye_getter_rva != expected_profile.eye_getter_rva ||
-      actual.eye_initializer_rva != expected_profile.eye_initializer_rva ||
-      actual.emulator_flag_storage_rva !=
-          expected_profile.emulator_flag_storage_rva ||
-      actual.device_create_framebuffer_vtable_offset !=
-          expected_profile.device_create_framebuffer_vtable_offset) {
-    return FailedPrecondition(
-        "VR metadata does not match the verified Build ID");
-  }
   if (!profile.allow_host_abi_bridges) {
     return FailedPrecondition(
         "Roblox VR device bridge profile requires host ABI bridges");
@@ -1288,13 +1296,11 @@ Status RobloxVrDeviceBridge::Install(const compat::BuildProfile &profile) {
     return FailedPrecondition("another Roblox VR device bridge owns the "
                               "process");
   }
-  profile_ = *profile.vr_debug_device_bridge;
-  contract_ = contract;
   installed_ = true;
   std::fprintf(stderr,
-               "  [vr-device] native stereo bridge armed for Build ID %s "
-               "(vtable +0x28/+0x48 interposition; init phase: %s)\n",
-               profile.elf_build_id.c_str(), "live render-thread state getter");
+               "  [vr-device] native stereo bridge armed for Build ID %s; "
+               "addresses resolve when libroblox loads\n",
+               profile.elf_build_id.c_str());
   return Status::Ok();
 }
 
@@ -1312,101 +1318,33 @@ Status RobloxVrDeviceBridge::Activate(std::uintptr_t image_base) {
   if (!IsValidElfImage(image_base)) {
     return InvalidArgument("libroblox image base is not a valid ELF64 image");
   }
-  const std::size_t eye_initializer_slot = contract_->eye_initializer_vtable_slot;
-  const std::uintptr_t largest_rva = std::max(
-      {profile_.vtable_rva + eye_initializer_slot + sizeof(std::uintptr_t),
-       profile_.constructor_rva + kConstructorContractSize,
-       profile_.state_getter_rva + kStateGetterContractSize,
-       profile_.eye_getter_rva + kEyeGetterContractSize,
-       profile_.eye_initializer_rva + kInitializerContractSize,
-       profile_.emulator_flag_storage_rva + 1, contract_->state_memcpy_rva + 1,
-       contract_->pointer_frame_rva + 0x1b2,
-       contract_->workspace_getter_rva + 1,
-       contract_->hand_pitch_storage_rva + sizeof(int),
-       contract_->haptic_sink_rva + 1,
-       contract_->keep_haptics_flag_rva + 1,
-       contract_->vr_haptics_flag_rva + 1,
-       contract_->support_generic_haptics_flag_rva + 1,
-       contract_->fix_register_motors_flag_rva + 1});
-  if (image_base > std::numeric_limits<std::uintptr_t>::max() - largest_rva) {
-    return InvalidArgument("VR device profile address overflows");
+  const auto started = std::chrono::steady_clock::now();
+  internal::VrAddresses resolved;
+  const std::string error = ResolveVrImage(image_base, &resolved);
+  const double elapsed_ms = MillisecondsSince(started);
+  if (!error.empty()) {
+    Log("  [vr-device] VR off (%.1f ms): %s\n", elapsed_ms, error.c_str());
+    return Status::Error(StatusCode::kUnsupported, error);
   }
+  Log("  [vr-device] resolved VR addresses in %.1f ms: vtable=+0x%" PRIxPTR
+      " ctor=+0x%" PRIxPTR " state=+0x%" PRIxPTR " eye=+0x%" PRIxPTR
+      " init=+0x%" PRIxPTR "@0x%zx framebuffer=0x%" PRIxPTR
+      " pointer=+0x%" PRIxPTR " haptic=+0x%" PRIxPTR " emulator=+0x%" PRIxPTR
+      " pitch=+0x%" PRIxPTR " vrhaptics=+0x%" PRIxPTR "\n",
+      elapsed_ms, resolved.vtable_rva, resolved.constructor_rva,
+      resolved.state_getter_rva, resolved.eye_getter_rva,
+      resolved.eye_initializer_rva, resolved.eye_initializer_vtable_slot,
+      resolved.device_create_framebuffer_vtable_offset,
+      resolved.pointer_frame_rva, resolved.haptic_sink_rva,
+      resolved.emulator_flag_storage_rva, resolved.hand_pitch_storage_rva,
+      resolved.vr_haptics_flag_rva);
+  addresses_ = std::make_unique<internal::VrAddresses>(resolved);
+  const internal::VrAddresses& addresses = *addresses_;
+  const std::size_t eye_initializer_slot = addresses.eye_initializer_vtable_slot;
 
-  const std::uintptr_t vtable_rva_size =
-      eye_initializer_slot + sizeof(std::uintptr_t);
-  if (!IsRelroImageRange(image_base, profile_.vtable_rva, vtable_rva_size)) {
-    return FailedPrecondition(
-        "DebugDeviceVR vtable is not inside the verified RELRO range");
-  }
-  if (!IsExecutableImageRange(image_base, profile_.constructor_rva,
-                              kConstructorContractSize) ||
-      !IsExecutableImageRange(image_base, profile_.state_getter_rva,
-                              kStateGetterContractSize) ||
-      !IsExecutableImageRange(image_base, profile_.eye_getter_rva,
-                              kEyeGetterContractSize) ||
-      !IsExecutableImageRange(image_base, profile_.eye_initializer_rva,
-                              kInitializerContractSize) ||
-      !IsExecutableImageRange(image_base, contract_->state_memcpy_rva, 1) ||
-      !IsExecutableImageRange(image_base, contract_->workspace_getter_rva, 1)) {
-    return FailedPrecondition(
-        "VR device profile functions are not in executable image ranges");
-  }
-  if (!IsWritableDataImageRange(image_base, profile_.emulator_flag_storage_rva,
-                                1) ||
-      !IsWritableDataImageRange(image_base, contract_->hand_pitch_storage_rva,
-                                sizeof(int))) {
-    return FailedPrecondition(
-        "VR emulator flag storage is not in a writable data range");
-  }
-
-  const auto *vtable = reinterpret_cast<const std::uintptr_t *>(
-      image_base + profile_.vtable_rva);
-  if (!internal::HasExpectedVrDebugDeviceVtable(vtable, image_base, profile_,
-                                                eye_initializer_slot)) {
-    return FailedPrecondition(
-        "DebugDeviceVR vtable does not match the Build-ID profile");
-  }
-  const auto *state_getter_code = reinterpret_cast<const std::uint8_t *>(
-      image_base + profile_.state_getter_rva);
-  const auto *eye_getter_code = reinterpret_cast<const std::uint8_t *>(
-      image_base + profile_.eye_getter_rva);
-  const auto *constructor_code = reinterpret_cast<const std::uint8_t *>(
-      image_base + profile_.constructor_rva);
-  const auto *initializer_code = reinterpret_cast<const std::uint8_t *>(
-      image_base + profile_.eye_initializer_rva);
-  if (!internal::HasExpectedVrStateGetterContract(
-          state_getter_code, kStateGetterContractSize, *contract_) ||
-      !internal::HasExpectedVrEyeGetterContract(eye_getter_code,
-                                                kEyeGetterContractSize)) {
-    return FailedPrecondition(
-        "DebugDeviceVR getter machine contracts do not match the profile");
-  }
-  if (!internal::HasExpectedVrConstructorContract(
-          constructor_code, kConstructorContractSize, profile_) ||
-      !internal::HasExpectedVrEyeInitializerContract(
-          initializer_code, kInitializerContractSize, profile_)) {
-    return FailedPrecondition(
-        "DebugDeviceVR constructor/initializer machine contracts do not "
-        "match the profile");
-  }
-
-  if (!IsExecutableImageRange(image_base, contract_->pointer_frame_rva,
-                              0x1b2) ||
-      !internal::HasExpectedVrPointerContract(
-          reinterpret_cast<const std::uint8_t*>(image_base +
-                                                contract_->pointer_frame_rva),
-          0x1b2, *contract_)) {
-    return FailedPrecondition("VR pointer function contract mismatch");
-  }
-  if (vtable[3] != image_base + contract_->haptic_sink_rva ||
-      !IsExecutableImageRange(image_base, contract_->haptic_sink_rva, 1) ||
-      *reinterpret_cast<const unsigned char*>(
-          image_base + contract_->haptic_sink_rva) != 0xc3) {
-    return FailedPrecondition("VR haptic vtable contract mismatch");
-  }
   image_base_.store(image_base, std::memory_order_relaxed);
   image_size_.store(ImageSize(image_base), std::memory_order_relaxed);
-  vtable_ = reinterpret_cast<std::uintptr_t*>(image_base + profile_.vtable_rva);
+  vtable_ = reinterpret_cast<std::uintptr_t*>(image_base + addresses.vtable_rva);
   original_haptic_slot_ = vtable_[3];
   original_state_slot_ = vtable_[kStateGetterVtableSlot / sizeof(void *)];
   original_eye_slot_ = vtable_[kEyeGetterVtableSlot / sizeof(void *)];
@@ -1451,35 +1389,17 @@ Status RobloxVrDeviceBridge::Activate(std::uintptr_t image_base) {
                          "protection");
   }
 
-  if (!InstallPointerHook(image_base, contract_->pointer_frame_rva)) {
+  if (!InstallPointerHook(image_base, addresses.pointer_frame_rva)) {
     (void)RestoreVtableLocked();
     return FailedPrecondition("could not install verified VR aim pointer hook");
   }
   InstallIsVrAppBuildHook(image_base);
   ResetHandHaptics();
   InstallSetMotorHook(image_base);
-  if (internal::EnableNamedFastFlag(image_base,
-                                    contract_->keep_haptics_flag_rva,
-                                    "KeepHapticsOnMobileWhenGamepadConnected")) {
-    Log("  [vr-device] enabled KeepHapticsOnMobileWhenGamepadConnected at +0x%" PRIxPTR "\n",
-        contract_->keep_haptics_flag_rva);
-  }
-  if (internal::EnableNamedFastFlag(image_base, contract_->vr_haptics_flag_rva,
+  if (internal::EnableNamedFastFlag(image_base, addresses.vr_haptics_flag_rva,
                                     "VRHaptics")) {
     Log("  [vr-device] enabled VRHaptics at +0x%" PRIxPTR "\n",
-        contract_->vr_haptics_flag_rva);
-  }
-  if (internal::EnableNamedFastFlag(image_base,
-                                    contract_->support_generic_haptics_flag_rva,
-                                    "SupportGenericHapticsOnVR")) {
-    Log("  [vr-device] enabled SupportGenericHapticsOnVR at +0x%" PRIxPTR "\n",
-        contract_->support_generic_haptics_flag_rva);
-  }
-  if (internal::EnableNamedFastFlag(image_base,
-                                    contract_->fix_register_motors_flag_rva,
-                                    "FixRegisterMotors")) {
-    Log("  [vr-device] enabled FixRegisterMotors at +0x%" PRIxPTR "\n",
-        contract_->fix_register_motors_flag_rva);
+        addresses.vr_haptics_flag_rva);
   }
   {
     std::lock_guard<std::mutex> pose_lock(g_native_pose_mutex);
@@ -1544,7 +1464,7 @@ bool RobloxVrDeviceBridge::RestoreVtableLocked() {
     return false;
   }
   const std::size_t eye_initializer_slot =
-      contract_ != nullptr ? contract_->eye_initializer_vtable_slot
+      addresses_ != nullptr ? addresses_->eye_initializer_vtable_slot
                            : kEyeInitializerVtableSlot;
   std::uintptr_t *first_slot = vtable_ + 3;
   std::uintptr_t *last_slot_exclusive =
@@ -1592,7 +1512,7 @@ bool RobloxVrDeviceBridge::ValidateObjectHeader(void *self) const {
   }
   auto *bytes = static_cast<std::uint8_t *>(self);
   const std::uintptr_t vptr = *reinterpret_cast<const std::uintptr_t *>(bytes);
-  if (vptr != base + profile_.vtable_rva) {
+  if (addresses_ == nullptr || vptr != base + addresses_->vtable_rva) {
     return false;
   }
   const std::uint32_t type =
@@ -1621,7 +1541,7 @@ void *RobloxVrDeviceBridge::ValidatedGraphicsDevice(void *self) const {
   }
   const std::uintptr_t create_framebuffer =
       *reinterpret_cast<const std::uintptr_t *>(
-          device_vtable + profile_.device_create_framebuffer_vtable_offset);
+          device_vtable + addresses_->device_create_framebuffer_vtable_offset);
   if (!IsCodePointerInImage(base, size, create_framebuffer)) {
     return nullptr;
   }
@@ -1971,7 +1891,7 @@ void RobloxVrDeviceBridge::TryInitializeEyes(void *self) {
   }
   const auto *flag = reinterpret_cast<const std::uint8_t *>(
       image_base_.load(std::memory_order_acquire) +
-      profile_.emulator_flag_storage_rva);
+      addresses_->emulator_flag_storage_rva);
   if (*flag == 0) {
     bool expected = false;
     if (flag_warning_logged_.compare_exchange_strong(expected, true)) {
@@ -1993,7 +1913,7 @@ void RobloxVrDeviceBridge::TryInitializeEyes(void *self) {
       device);
   const auto initializer = reinterpret_cast<EyeInitializerFn>(
       image_base_.load(std::memory_order_acquire) +
-      profile_.eye_initializer_rva);
+      addresses_->eye_initializer_rva);
 
   if (auto* backend = ActiveVrBackend()) {
     std::uint32_t width = 0;

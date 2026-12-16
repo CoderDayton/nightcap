@@ -2341,12 +2341,8 @@ void MocktailSetAssetPath(JNIEnv* env, jstring asset_path) {
   if (path.empty()) {
     path = DefaultAssetPath();
   }
-  std::filesystem::path root_path(path);
-  if (root_path.filename() == "content") {
-    root_path = root_path.parent_path();
-  }
-  setenv("MOCKTAIL_ASSET_ROOT", root_path.c_str(), 1);
-  std::cout << "  [engine] asset root set to " << root_path.string() << '\n' << std::flush;
+  setenv("MOCKTAIL_ASSET_ROOT", path.c_str(), 1);
+  std::cout << "  [engine] asset root set to " << path << '\n' << std::flush;
 }
 
 void MocktailAppBridgeInit(JNIEnv* env, jstring app_params) {
@@ -2879,10 +2875,7 @@ jobject BuildPlatformParams(JNIEnv* env, jobject surface, bool is_headless) {
       GetEnvString("MOCKTAIL_DEVICE_NAME", "Mocktail Headless");
   SetStringField(env, params, "deviceName", platform_device_name.c_str());
   SetStringField(env, params, "locale", "en_us");
-  SetStringField(env, params, "assetFolderPath",
-                 GetEnvStringDefaultPath("MOCKTAIL_ASSET_PATH",
-                                         DefaultAssetPath())
-                     .c_str());
+  SetStringField(env, params, "assetFolderPath", DefaultAssetPath().c_str());
   const mocktail::runtime::DisplaySize platform_window = HostWindowPixelSize();
   const mocktail::runtime::DisplaySize platform_display = HostDisplaySize();
   SetIntField(env, params, "width", platform_window.width);
@@ -4938,14 +4931,8 @@ int mocktail::legacy::Run(const runtime::CommandLineOptions& options,
     return EXIT_FAILURE;
   }
 
-  const mocktail::compat::BuildProfile& build_profile = *profile_result.profile;
-  if (IsEnabled("MOCKTAIL_VR_ENABLED") &&
-      mocktail::vr::FindRobloxVrDeviceProfile(build_profile.elf_build_id) ==
-          nullptr) {
-    std::cerr << "[FATAL] Experimental Roblox VR has no verified profile for "
-              << build_profile.elf_build_id << "\n";
-    return EXIT_FAILURE;
-  }
+  const mocktail::compat::BuildProfile& build_profile =
+      *profile_result.profile;
   const mocktail::compat::HostAbiProfile* host_abi_profile =
       mocktail::compat::FindHostAbiProfile(build_profile.elf_build_id);
   const bool experiment_allowed =
@@ -6100,10 +6087,11 @@ int mocktail::legacy::Run(const runtime::CommandLineOptions& options,
   std::cout << "  [linker] Bionic unwind metadata validated for libroblox\n"
             << std::flush;
 
-  // The experimental VR bridge is armed only for --vr on an exact supported
-  // Build ID. It validates its machine contracts and interposes the
-  // DebugDeviceVR vtable slots after relocations and before guest startup
-  // can create the object. A no-op success while no bridge is armed.
+  // The experimental VR bridge (armed only once main() has checked this
+  // library's VR addresses) resolves them again from the loaded image and
+  // interposes the DebugDeviceVR vtable slots after relocations and before
+  // guest startup can create the object. A no-op success while no bridge is
+  // armed.
   if (const mocktail::Status vr_activation =
           mocktail::vr::NotifyRobloxVrImageLoaded(
               linker::FindLoadedAndroidLibraryBase("libroblox"));

@@ -7,7 +7,8 @@ Release notes on GitHub are taken from the matching section here.
 
 ### VR
 
-- VR works on Roblox 2.748.1527 (build 22294).
+- VR finds Roblox's VR addresses at start-up instead of using a list per build, so it works on
+  2.749.1427 and follows later updates.
 
 ### Roblox
 
@@ -318,6 +319,7 @@ Release notes on GitHub are taken from the matching section here.
 ## [0.5.2] - 2026-11-12
 
 ### Added
+
 - New FFlag editor in Settings → Advanced. Each known flag says what it does, like more FPS.
   Flags can be turned off without deleting them, and sets of flags can be saved as presets.
   Edit as Text still edits fflags.json by hand.
