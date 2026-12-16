@@ -172,16 +172,21 @@ bool ShowFailureDialog(const Environment& environment,
 }
 
 bool ShowWarningDialog(const Environment& environment,
-                       std::string_view message, std::string_view heading) {
+                       std::string_view message, std::string_view heading,
+                       std::string_view command, bool quits) {
   if (!FailureDialogsEnabled(environment)) {
     return false;
   }
   const std::filesystem::path helper = DialogHelper(environment);
   if (helper.empty()) return false;
-  if (heading.empty()) return SpawnOneShot(helper, "--warning", message);
-  return SpawnAndWait(helper, {"--warning", std::string(message),
-                               std::string(heading)})
-      .has_value();
+  if (heading.empty() && command.empty() && !quits) {
+    return SpawnOneShot(helper, "--warning", message);
+  }
+  std::vector<std::string> arguments = {
+      "--warning", std::string(message),
+      heading.empty() ? std::string("Signed out") : std::string(heading)};
+  if (!command.empty() || quits) arguments.emplace_back(command);
+  return SpawnAndWait(helper, arguments).has_value();
 }
 
 void PrepareSignalSafeFailureMessage(std::string_view message) {

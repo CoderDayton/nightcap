@@ -156,6 +156,9 @@ struct MouseMotionEvent {
   // are meaningless then: X11 reports zeroes, Wayland reports a position that
   // accumulates the deltas and can leave the window entirely.
   bool relative = false;
+  // SDL mouse instance. SDL_TOUCH_MOUSEID and SDL_PEN_MOUSEID mark events SDL
+  // synthesized from a touch or a pen.
+  std::uint32_t source_id = 0;
 };
 
 struct MouseButtonEvent {
@@ -166,6 +169,7 @@ struct MouseButtonEvent {
   float y = 0.0f;
   // See MouseMotionEvent::relative.
   bool relative = false;
+  std::uint32_t source_id = 0;
 };
 
 struct MouseWheelEvent {
@@ -184,6 +188,13 @@ struct TouchEvent {
     kUp,
     kCancelled,
   };
+  // A touchpad reports indirect touches; a touchscreen reports direct ones.
+  enum class DeviceKind {
+    kUnknown = 0,
+    kDirect,
+    kIndirectAbsolute,
+    kIndirectRelative,
+  };
 
   Action action = Action::kMove;
   std::int64_t touch_id = 0;
@@ -193,6 +204,7 @@ struct TouchEvent {
   float delta_x = 0.0f;
   float delta_y = 0.0f;
   float pressure = 0.0f;
+  DeviceKind device_kind = DeviceKind::kUnknown;
 };
 
 enum class GamepadFamily {

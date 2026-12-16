@@ -56,7 +56,7 @@ mkdir -p "${out}"
 
 if [[ "${MODE}" != sim ]] &&
    ! git -C "${ROOT}" diff --quiet "${sha}" -- \
-       config/roblox_payload.json config/roblox_compatibility.json; then
+       config/roblox_compatibility.json; then
   echo "${short} pins a different Roblox payload than the working tree." >&2
   echo "Running it could install or remove payloads; use --mode sim." >&2
   exit 2

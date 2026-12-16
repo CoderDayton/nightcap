@@ -1,3 +1,4 @@
+#include <SDL3/SDL.h>
 #include <gtest/gtest.h>
 
 #include <algorithm>
@@ -7,6 +8,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
+#include <deque>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -329,7 +331,7 @@ TEST(SdlPlaybackDeviceTest, RejectsMissingAmbiguousAndUnsafeNames) {
       ResolveSdlPlaybackDevice("Speakers", {{17, "Speakers"}, {23, "Speakers"}},
                                &device_id, &resolved)
           .code(),
-      StatusCode::kInvalidArgument);
+      StatusCode::kUnavailable);
   EXPECT_EQ(
       ResolveSdlPlaybackDevice("Speaker\nInjected", {}, &device_id, &resolved)
           .code(),
@@ -374,6 +376,23 @@ TEST(SdlAudioSubsystemTest, OpensExactEnumeratedPlaybackDevice) {
   std::string resolved;
   ASSERT_TRUE(ConfigureSdlPlaybackDevice(requested, &devices, &resolved).ok());
   EXPECT_EQ(resolved, requested);
+  SdlAudioSinkOptions options;
+  std::unique_ptr<AudioSink> sink;
+  const Status status = CreateSdlAudioSink(options, &sink);
+  ASSERT_TRUE(status.ok()) << status.message();
+  sink->Shutdown();
+  sink.reset();
+  EXPECT_TRUE(ShutdownSdlAudioSubsystem().ok());
+}
+
+TEST(SdlAudioSubsystemTest, FallsBackToDefaultWhenTheConfiguredOutputIsGone) {
+  ASSERT_TRUE(InitializeSdlAudioSubsystem().ok());
+  std::vector<SdlPlaybackDevice> devices;
+  std::string resolved;
+  const Status configured = ConfigureSdlPlaybackDevice(
+      "Unplugged USB Headset", &devices, &resolved);
+  ASSERT_TRUE(configured.ok()) << configured.message();
+  EXPECT_EQ(resolved, "default");
   SdlAudioSinkOptions options;
   std::unique_ptr<AudioSink> sink;
   const Status status = CreateSdlAudioSink(options, &sink);
@@ -472,6 +491,31 @@ TEST(SdlAudioSinkTest, QueuesRealPcmIntoPausedSdlStream) {
   EXPECT_EQ(sink->Resume().code(), StatusCode::kFailedPrecondition);
   sink.reset();
   EXPECT_TRUE(ShutdownSdlAudioSubsystem().ok());
+}
+
+// Some PipeWire devices report 44.1 kHz as preferred. Opening there makes SDL
+// resample FMOD's 48 kHz down and PipeWire resample it back up.
+TEST(SdlAudioSinkTest, OpensTheDeviceAtTheSourceRate) {
+  ASSERT_EQ(setenv("SDL_AUDIO_DRIVER", "dummy", 1), 0);
+  ASSERT_EQ(setenv("SDL_AUDIO_FREQUENCY", "44100", 1), 0);
+  ASSERT_TRUE(InitializeSdlAudioSubsystem().ok());
+  SdlAudioSinkOptions options;
+  options.source_spec = {48000, 2, PcmSampleFormat::kSigned16LittleEndian};
+  options.start_paused = true;
+  std::unique_ptr<AudioSink> sink;
+  Status status = CreateSdlAudioSink(options, &sink);
+  ASSERT_TRUE(status.ok()) << status.message();
+
+  SDL_AudioSpec device{};
+  ASSERT_TRUE(SDL_GetAudioDeviceFormat(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK,
+                                       &device, nullptr));
+  EXPECT_EQ(device.freq, 48000);
+
+  sink->Shutdown();
+  sink.reset();
+  EXPECT_TRUE(ShutdownSdlAudioSubsystem().ok());
+  unsetenv("SDL_AUDIO_FREQUENCY");
+  unsetenv("SDL_AUDIO_DRIVER");
 }
 
 TEST(SdlAudioSinkTest, ReleasesBorrowedBufferWhenStreamIsCleared) {
@@ -609,6 +653,83 @@ TEST(OpenSlQueueTest, SdlCompletionFollowsRealStreamConsumption) {
   adapter->Shutdown();
   adapter.reset();
   EXPECT_TRUE(ShutdownSdlAudioSubsystem().ok());
+}
+
+struct RefillProbe {
+  std::mutex mutex;
+  std::condition_variable cv;
+  std::deque<const void*> free_buffers;
+};
+
+void RefillBufferReleased(void* context, const void* data, std::size_t) {
+  auto* probe = static_cast<RefillProbe*>(context);
+  {
+    std::lock_guard<std::mutex> lock(probe->mutex);
+    probe->free_buffers.push_back(data);
+  }
+  probe->cv.notify_all();
+}
+
+// Roblox's FMOD keeps two 1024-frame buffers in flight and mixes the next one
+// when a buffer comes back. A mix that takes longer than the audio still
+// queued must not leave the device short.
+void RunTwoBufferRefill(const char* device_frames, std::uint64_t* missing) {
+  ASSERT_EQ(setenv("SDL_AUDIO_DEVICE_SAMPLE_FRAMES", device_frames, 1), 0);
+  ASSERT_TRUE(InitializeSdlAudioSubsystem().ok());
+  constexpr std::size_t kFrames = 1024;
+  SdlAudioSinkOptions options;
+  options.source_spec = {48000, 2, PcmSampleFormat::kSigned16LittleEndian};
+  options.release_lead_bytes = 48000 * 4 / 20;
+  std::unique_ptr<AudioSink> sink;
+  Status status = CreateSdlAudioSink(options, &sink);
+  ASSERT_TRUE(status.ok()) << status.message();
+
+  std::vector<std::vector<std::int16_t>> buffers(
+      2, std::vector<std::int16_t>(kFrames * 2, 100));
+  RefillProbe probe;
+  for (const auto& buffer : buffers) {
+    status = sink->Enqueue({buffer.data(), buffer.size() * 2,
+                            &RefillBufferReleased, &probe});
+    ASSERT_TRUE(status.ok()) << status.message();
+  }
+  ASSERT_TRUE(sink->Resume().ok());
+
+  const auto end = std::chrono::steady_clock::now() + 1500ms;
+  int mixes = 0;
+  while (std::chrono::steady_clock::now() < end) {
+    const void* data = nullptr;
+    {
+      std::unique_lock<std::mutex> lock(probe.mutex);
+      ASSERT_TRUE(probe.cv.wait_for(
+          lock, 1s, [&probe] { return !probe.free_buffers.empty(); }));
+      data = probe.free_buffers.front();
+      probe.free_buffers.pop_front();
+    }
+    std::this_thread::sleep_for(++mixes % 8 == 0 ? 30ms : 2ms);
+    status = sink->Enqueue(
+        {data, kFrames * 4, &RefillBufferReleased, &probe});
+    ASSERT_TRUE(status.ok()) << status.message();
+  }
+  *missing = sink->underrun_bytes();
+  sink->Shutdown();
+  EXPECT_EQ(probe.free_buffers.size(), 2u);
+  EXPECT_TRUE(ShutdownSdlAudioSubsystem().ok());
+  unsetenv("SDL_AUDIO_DEVICE_SAMPLE_FRAMES");
+}
+
+TEST(SdlAudioSinkTest, ReleaseLeadAbsorbsALateMixWithTwoBuffers) {
+  std::uint64_t missing = 0;
+  RunTwoBufferRefill("1024", &missing);
+  EXPECT_EQ(missing, 0u) << "device went short by " << missing << " bytes";
+}
+
+// A device pull as large as both buffers must still let the lead build. The
+// first pull can come up short when the device resamples, so allow one pull.
+TEST(SdlAudioSinkTest, ReleaseLeadBuildsWhenAPullTakesBothBuffers) {
+  std::uint64_t missing = 0;
+  RunTwoBufferRefill("2048", &missing);
+  EXPECT_LE(missing, 2048u * 4) << "device went short by " << missing
+                                << " bytes";
 }
 
 TEST(OpenSlQueueTest, ClearSuppressesCallbacksForDiscardedBuffers) {
@@ -955,12 +1076,6 @@ TEST(OpenSlQueueTest, GetStatePollsWhilePlaybackReleasesBuffers) {
   ASSERT_EQ((*queue)->GetState(queue, &drained), opensl_abi::kResultSuccess);
   EXPECT_EQ(drained.count, 0u);
   EXPECT_EQ(drained.index, 1u);
-}
-
-TEST(OpenSlQueueTest, RecorderIsExplicitlyUnsupported) {
-  const Status status = OpenSlRecorderSupportStatus();
-  EXPECT_FALSE(status.ok());
-  EXPECT_EQ(status.code(), StatusCode::kUnsupported);
 }
 
 TEST(LegacyOpenSlStubTest, RequiresExactTestOptIn) {

@@ -95,7 +95,7 @@ if [[ "$1" == --make-appimage ]]; then
   fi
   exit 0
 fi
-[[ "$#" == 11 && "$1" == /usr/bin/mocktail &&
+[[ "$#" == 12 && "$1" == /usr/bin/mocktail &&
    "$2" == /usr/lib/mocktail/mocktail_webview_helper &&
    "$3" == /usr/lib/mocktail/mocktail_failure_dialog &&
    "$4" == /usr/lib/mocktail/mocktail_settings &&
@@ -103,8 +103,9 @@ fi
    "$6" == /usr/lib/mocktail && "$7" == /usr/share/mocktail &&
    "$8" == /usr/bin/bash &&
    "$9" == /usr/lib/mocktail/mocktail_cookie_helper &&
-   "${10}" == "${MOCKTAIL_ANYLINUX_VIDEO_LIB_DIR}/libavcodec.so.62" &&
-   "${11}" == "${MOCKTAIL_ANYLINUX_VIDEO_LIB_DIR}/libavutil.so.60" ]]
+   "${10}" == /usr/lib/mocktail/nightcap_plugins &&
+   "${11}" == "${MOCKTAIL_ANYLINUX_VIDEO_LIB_DIR}/libavcodec.so.62" &&
+   "${12}" == "${MOCKTAIL_ANYLINUX_VIDEO_LIB_DIR}/libavutil.so.60" ]]
 [[ "${DESKTOP}" == /usr/share/applications/io.github.CoderDayton.nightcap.desktop ]]
 [[ "${MAIN_BIN}" == mocktail && "${STRACE_MODE}" == 1 ]]
 [[ "${STRACE_BINARY}" == mocktail && "${STRACE_FLAGS}" == --help ]]
@@ -124,13 +125,12 @@ cp -- "${MOCKTAIL_PACKAGING_FIXTURES}/mocktail" "${APPDIR}/bin/mocktail"
 cp -- "${MOCKTAIL_PACKAGING_FIXTURES}/libEGL.so" "${APPDIR}/lib/mocktail/libEGL.so"
 cp -- "${MOCKTAIL_PACKAGING_FIXTURES}/libEGL.so" "${APPDIR}/lib/mocktail/libvulkan.so"
 cp -- "${MOCKTAIL_PACKAGING_FIXTURES}/libEGL.so" "${APPDIR}/lib/mocktail/libmediandk.so"
-cp -- "${10}" "${11}" "${APPDIR}/lib/"
-for metadata in roblox_compatibility \
-    roblox_host_abi_reference roblox_signing_certificates roblox_download_sources; do
+cp -- "${11}" "${12}" "${APPDIR}/lib/"
+for metadata in roblox_compatibility roblox_signing_certificates; do
   printf '{}\n' >"${APPDIR}/share/mocktail/metadata/${metadata}.json"
 done
 for name in mocktail_updater mocktail_failure_dialog mocktail_settings \
-    mocktail_webview_helper mocktail_cookie_helper \
+    mocktail_webview_helper mocktail_cookie_helper nightcap_plugins \
     WebKitNetworkProcess WebKitWebProcess WebKitGPUProcess; do
   cp -- "$(type -P true)" "${APPDIR}/bin/${name}"
 done
@@ -232,6 +232,7 @@ output="$(
      "${XDG_CACHE_HOME}" == "${TEMP_DIR}/user-cache" ]]
   [[ "${MOCKTAIL_WEBVIEW_HELPER}" == "${app_dir}/bin/mocktail_webview_helper" ]]
   [[ "${MOCKTAIL_COOKIE_HELPER}" == "${app_dir}/bin/mocktail_cookie_helper" ]]
+  [[ "${NIGHTCAP_PLUGINS_HELPER}" == "${app_dir}/bin/nightcap_plugins" ]]
   [[ "${MOCKTAIL_UPDATE_SIGNING_TRUST_PATH}" == \
      "${app_dir}/share/mocktail/metadata/roblox_signing_certificates.json" ]]
   [[ "${MOCKTAIL_COMPATIBILITY_MANIFEST}" == "${TEMP_DIR}/candidate-override.json" ]]
@@ -295,14 +296,13 @@ prefix="${DESTDIR}/usr"
 mkdir -p "${prefix}/bin" "${prefix}/lib/mocktail" "${prefix}/share/mocktail/metadata"
 cp -- "${MOCKTAIL_PACKAGING_FIXTURES}/mocktail" "${prefix}/bin/mocktail"
 for helper in mocktail_updater mocktail_failure_dialog mocktail_settings \
-    mocktail_webview_helper mocktail_cookie_helper; do
+    mocktail_webview_helper mocktail_cookie_helper nightcap_plugins; do
   cp -- "$(type -P true)" "${prefix}/lib/mocktail/${helper}"
 done
 for adapter in libEGL.so libvulkan.so libmediandk.so; do
   cp -- "${MOCKTAIL_PACKAGING_FIXTURES}/libEGL.so" "${prefix}/lib/mocktail/${adapter}"
 done
-for metadata in roblox_compatibility \
-    roblox_host_abi_reference roblox_signing_certificates roblox_download_sources; do
+for metadata in roblox_compatibility roblox_signing_certificates; do
   printf '{}\n' >"${prefix}/share/mocktail/metadata/${metadata}.json"
 done
 EOF

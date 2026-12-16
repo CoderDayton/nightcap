@@ -101,6 +101,18 @@ bool TakeLaterReleaseMotion(WindowPointerCaptureOwner& owner) {
   return owner.TakeCaptureReleaseMotion(UINT64_MAX, true);
 }
 
+std::uint64_t g_fake_now_ms = 0;
+
+std::uint64_t FakeNowMs() { return g_fake_now_ms; }
+
+// Releases the right button and lets the 50 ms hold after it run out; the
+// owner must use FakeNowMs.
+bool ReleaseRight(WindowPointerCaptureOwner& owner) {
+  owner.OnRightButton(false, false);
+  g_fake_now_ms += 50;
+  return owner.Pump(false);
+}
+
 struct ReentrantQueryState {
   WindowPointerCaptureOwner* owner = nullptr;
 };
@@ -405,7 +417,7 @@ TEST(WindowPointerCaptureOwnerTest, VrNeverTrapsThePointer) {
 TEST(WindowPointerCaptureOwnerTest, RightDragCapturesUntilButtonRelease) {
   FakeBackend backend;
   QueryState query{true, false};
-  WindowPointerCaptureOwner owner(&backend);
+  WindowPointerCaptureOwner owner(&backend, nullptr, &FakeNowMs);
   ASSERT_TRUE(owner.RegisterQuery(Query, &query));
   owner.SetGameSessionActive(true);
   ASSERT_TRUE(owner.Pump(false));
@@ -416,7 +428,7 @@ TEST(WindowPointerCaptureOwnerTest, RightDragCapturesUntilButtonRelease) {
   EXPECT_TRUE(owner.Pump(false));
   EXPECT_TRUE(owner.captured());
 
-  EXPECT_TRUE(owner.OnRightButton(false, false));
+  EXPECT_TRUE(ReleaseRight(owner));
   EXPECT_FALSE(owner.captured());
   EXPECT_FALSE(owner.cursor_visible());
 }
@@ -442,7 +454,7 @@ TEST(WindowPointerCaptureOwnerTest, RightDragCapturesOnceRobloxStartsPanning) {
   FakeBackend backend;
   QueryState query;
   query.reports_current_position = true;
-  WindowPointerCaptureOwner owner(&backend);
+  WindowPointerCaptureOwner owner(&backend, nullptr, &FakeNowMs);
   ASSERT_TRUE(owner.RegisterQuery(Query, &query));
   owner.SetGameSessionActive(true);
   ASSERT_TRUE(owner.Pump(false));
@@ -453,7 +465,7 @@ TEST(WindowPointerCaptureOwnerTest, RightDragCapturesOnceRobloxStartsPanning) {
   EXPECT_TRUE(owner.Pump(false));
   EXPECT_TRUE(owner.captured());
 
-  EXPECT_TRUE(owner.OnRightButton(false, false));
+  EXPECT_TRUE(ReleaseRight(owner));
   EXPECT_FALSE(owner.captured());
 }
 
@@ -461,7 +473,7 @@ TEST(WindowPointerCaptureOwnerTest, CameraPanKeepsCaptureWhenRobloxDropsItsLock)
   FakeBackend backend;
   QueryState query;
   query.reports_current_position = true;
-  WindowPointerCaptureOwner owner(&backend);
+  WindowPointerCaptureOwner owner(&backend, nullptr, &FakeNowMs);
   ASSERT_TRUE(owner.RegisterQuery(Query, &query));
   owner.SetGameSessionActive(true);
   ASSERT_TRUE(owner.Pump(false));
@@ -476,7 +488,7 @@ TEST(WindowPointerCaptureOwnerTest, CameraPanKeepsCaptureWhenRobloxDropsItsLock)
   EXPECT_TRUE(owner.Pump(false));
   EXPECT_TRUE(owner.captured());
 
-  EXPECT_TRUE(owner.OnRightButton(false, false));
+  EXPECT_TRUE(ReleaseRight(owner));
   EXPECT_FALSE(owner.captured());
 
   query.locked_current_position = false;
@@ -558,13 +570,13 @@ TEST(WindowPointerCaptureOwnerTest, PressAnchorsTheCaptureItStarts) {
 TEST(WindowPointerCaptureOwnerTest, OnlyFocusLossSkipsThePointerRestore) {
   FakeBackend backend;
   QueryState query;
-  WindowPointerCaptureOwner owner(&backend);
+  WindowPointerCaptureOwner owner(&backend, nullptr, &FakeNowMs);
   ASSERT_TRUE(owner.RegisterQuery(Query, &query));
   owner.SetGameSessionActive(true);
   ASSERT_TRUE(owner.Pump(false));
 
   ASSERT_TRUE(owner.OnRightButton(true, false, PointerPosition{10, 20}));
-  ASSERT_TRUE(owner.OnRightButton(false, false));
+  ASSERT_TRUE(ReleaseRight(owner));
   ASSERT_FALSE(backend.calls.back().relative_mode);
   EXPECT_TRUE(backend.calls.back().restore_pointer);
 
@@ -662,7 +674,7 @@ TEST(WindowPointerCaptureOwnerTest,
 TEST(WindowPointerCaptureOwnerTest, CaptureReleaseMotionIsTakenOnce) {
   FakeBackend backend;
   QueryState query{true, false};
-  WindowPointerCaptureOwner owner(&backend);
+  WindowPointerCaptureOwner owner(&backend, nullptr, &FakeNowMs);
   owner.SetGameSessionActive(true);
   ASSERT_TRUE(owner.RegisterQuery(Query, &query));
   ASSERT_TRUE(owner.Pump(false));
@@ -671,7 +683,7 @@ TEST(WindowPointerCaptureOwnerTest, CaptureReleaseMotionIsTakenOnce) {
   ASSERT_TRUE(owner.OnRightButton(true, false));
   ASSERT_TRUE(owner.captured());
   EXPECT_FALSE(TakeLaterReleaseMotion(owner));
-  ASSERT_TRUE(owner.OnRightButton(false, false));
+  ASSERT_TRUE(ReleaseRight(owner));
   EXPECT_TRUE(TakeLaterReleaseMotion(owner));
   EXPECT_FALSE(TakeLaterReleaseMotion(owner));
 }
@@ -694,7 +706,7 @@ TEST(WindowPointerCaptureOwnerTest, NewCaptureCancelsPendingReleaseMotion) {
 TEST(WindowPointerCaptureOwnerTest, FailedReleaseStillFlagsReleaseMotion) {
   FakeBackend backend;
   QueryState query{true, false};
-  WindowPointerCaptureOwner owner(&backend);
+  WindowPointerCaptureOwner owner(&backend, nullptr, &FakeNowMs);
   owner.SetGameSessionActive(true);
   ASSERT_TRUE(owner.RegisterQuery(Query, &query));
   ASSERT_TRUE(owner.Pump(false));
@@ -702,7 +714,7 @@ TEST(WindowPointerCaptureOwnerTest, FailedReleaseStillFlagsReleaseMotion) {
   ASSERT_TRUE(owner.OnRightButton(true, false));
   ASSERT_TRUE(owner.captured());
   backend.succeeds = false;
-  EXPECT_FALSE(owner.OnRightButton(false, false));
+  EXPECT_FALSE(ReleaseRight(owner));
   EXPECT_FALSE(owner.captured());
   EXPECT_TRUE(TakeLaterReleaseMotion(owner));
 }
@@ -710,14 +722,14 @@ TEST(WindowPointerCaptureOwnerTest, FailedReleaseStillFlagsReleaseMotion) {
 TEST(WindowPointerCaptureOwnerTest, RightDragDoesNotDependOnNativeLockQuery) {
   FakeBackend backend;
   QueryState query{false, false};
-  WindowPointerCaptureOwner owner(&backend);
+  WindowPointerCaptureOwner owner(&backend, nullptr, &FakeNowMs);
   ASSERT_TRUE(owner.RegisterQuery(Query, &query));
   owner.SetGameSessionActive(true);
 
   EXPECT_TRUE(owner.OnRightButton(true, false));
   EXPECT_TRUE(owner.captured());
   EXPECT_FALSE(owner.cursor_visible());
-  EXPECT_TRUE(owner.OnRightButton(false, false));
+  EXPECT_TRUE(ReleaseRight(owner));
   EXPECT_FALSE(owner.captured());
   EXPECT_TRUE(owner.cursor_visible());
 }
@@ -895,7 +907,7 @@ TEST(WindowPointerCaptureOwnerTest, CameraDragKeepsTheCursorAtThePressPoint) {
   FakeBackend backend;
   backend.shows_captured_cursor = true;
   QueryState query;
-  WindowPointerCaptureOwner owner(&backend);
+  WindowPointerCaptureOwner owner(&backend, nullptr, &FakeNowMs);
   owner.SetGameSessionActive(true);
   ASSERT_TRUE(owner.RegisterQuery(Query, &query));
   owner.PublishRobloxCursor(CursorShape::kPointer);
@@ -911,7 +923,7 @@ TEST(WindowPointerCaptureOwnerTest, CameraDragKeepsTheCursorAtThePressPoint) {
   EXPECT_TRUE(backend.calls.back().relative_mode);
 
   owner.PublishRobloxCursor(CursorShape::kArrow);
-  EXPECT_TRUE(owner.OnRightButton(false, false));
+  EXPECT_TRUE(ReleaseRight(owner));
   EXPECT_FALSE(owner.captured());
   EXPECT_EQ(owner.cursor(), CursorShape::kArrow);
 }
@@ -1184,10 +1196,6 @@ TEST(WindowPointerCaptureOwnerTest, LockWhereTheCursorWouldJumpLeavesItToRoblox)
   EXPECT_EQ(owner.cursor(), CursorShape::kHidden);
 }
 
-std::uint64_t g_fake_now_ms = 0;
-
-std::uint64_t FakeNowMs() { return g_fake_now_ms; }
-
 TEST(WindowPointerCaptureOwnerTest, BriefLockDropKeepsTheCapture) {
   FakeBackend backend;
   QueryState query;
@@ -1251,7 +1259,9 @@ TEST(WindowPointerCaptureOwnerTest, LockDropReleasesWhenRobloxStopsPresenting) {
   EXPECT_FALSE(owner.captured());
 }
 
-TEST(WindowPointerCaptureOwnerTest, CameraDragReleasesAtOnce) {
+// A release mid-flick keeps the pointer captured 50 ms, so the cursor does
+// not jump while the mouse is still moving.
+TEST(WindowPointerCaptureOwnerTest, CameraDragHoldsBrieflyAfterRelease) {
   FakeBackend backend;
   QueryState query;
   WindowPointerCaptureOwner owner(&backend, &FakeFrames, &FakeNowMs);
@@ -1263,6 +1273,29 @@ TEST(WindowPointerCaptureOwnerTest, CameraDragReleasesAtOnce) {
   ASSERT_TRUE(owner.captured());
 
   EXPECT_TRUE(owner.OnRightButton(false, false));
+  EXPECT_TRUE(owner.captured());
+  g_fake_now_ms += 49;
+  EXPECT_TRUE(owner.Pump(false));
+  EXPECT_TRUE(owner.captured());
+  g_fake_now_ms += 1;
+  EXPECT_TRUE(owner.Pump(false));
+  EXPECT_FALSE(owner.captured());
+}
+
+TEST(WindowPointerCaptureOwnerTest, FocusLossEndsTheReleaseHold) {
+  FakeBackend backend;
+  QueryState query;
+  WindowPointerCaptureOwner owner(&backend, &FakeFrames, &FakeNowMs);
+  owner.SetGameSessionActive(true);
+  ASSERT_TRUE(owner.RegisterQuery(Query, &query));
+  g_fake_frames = 10;
+  g_fake_now_ms = 1000;
+  ASSERT_TRUE(owner.OnRightButton(true, false));
+  ASSERT_TRUE(owner.OnRightButton(false, false));
+  ASSERT_TRUE(owner.captured());
+  EXPECT_TRUE(owner.OnFocusLost());
+  EXPECT_FALSE(owner.captured());
+  EXPECT_TRUE(owner.OnFocusGained(false));
   EXPECT_FALSE(owner.captured());
 }
 
@@ -1307,10 +1340,11 @@ TEST(WindowPointerCaptureOwnerTest, ReleaseMotionSkipsMotionQueuedDuringCapture)
   g_fake_now_ms = 1000;
   ASSERT_TRUE(owner.OnRightButton(true, false));
   g_fake_now_ms = 1005;
-  ASSERT_TRUE(owner.OnRightButton(false, false));
+  ASSERT_TRUE(ReleaseRight(owner));
 
-  EXPECT_FALSE(owner.TakeCaptureReleaseMotion(1004, true));
-  EXPECT_TRUE(owner.TakeCaptureReleaseMotion(1005, true));
+  // Released when the hold ran out, at 1055.
+  EXPECT_FALSE(owner.TakeCaptureReleaseMotion(1054, true));
+  EXPECT_TRUE(owner.TakeCaptureReleaseMotion(1055, true));
 }
 
 TEST(WindowPointerCaptureOwnerTest, ReleaseMotionSkipsZeroDeltaMotion) {
@@ -1321,10 +1355,10 @@ TEST(WindowPointerCaptureOwnerTest, ReleaseMotionSkipsZeroDeltaMotion) {
   ASSERT_TRUE(owner.RegisterQuery(Query, &query));
   g_fake_now_ms = 1000;
   ASSERT_TRUE(owner.OnRightButton(true, false));
-  ASSERT_TRUE(owner.OnRightButton(false, false));
+  ASSERT_TRUE(ReleaseRight(owner));
 
-  EXPECT_FALSE(owner.TakeCaptureReleaseMotion(1000, false));
-  EXPECT_TRUE(owner.TakeCaptureReleaseMotion(1000, true));
+  EXPECT_FALSE(owner.TakeCaptureReleaseMotion(1050, false));
+  EXPECT_TRUE(owner.TakeCaptureReleaseMotion(1050, true));
 }
 
 TEST(WindowPointerCaptureOwnerTest, HeldPositionLockCapturesOnceItSettles) {
@@ -1373,9 +1407,13 @@ TEST(WindowPointerCaptureOwnerTest, PanLockLingeringAfterRightReleaseDoesNotCapt
   EXPECT_TRUE(owner.captured());
 
   EXPECT_TRUE(owner.OnRightButton(false, false));
-  EXPECT_FALSE(owner.captured());
+  EXPECT_TRUE(owner.captured());
   g_fake_frames += 2;
   g_fake_now_ms += 32;
+  EXPECT_TRUE(owner.Pump(false));
+  EXPECT_TRUE(owner.captured());
+  // The hold runs out long before a lingering pan lock could settle.
+  g_fake_now_ms += 18;
   EXPECT_TRUE(owner.Pump(false));
   EXPECT_FALSE(owner.captured());
 }

@@ -159,9 +159,6 @@ target_link_libraries(runtime_config_test PRIVATE
   GTest::gtest_main
 )
 
-add_executable(fleasion_probe fleasion_probe.cc)
-target_link_libraries(fleasion_probe PRIVATE Mocktail::Services libc_shim)
-mocktail_apply_compile_options(fleasion_probe)
 find_program(MOCKTAIL_TEST_PYTHON python3)
 find_program(MOCKTAIL_TEST_OPENSSL openssl)
 if(MOCKTAIL_TEST_PYTHON)
@@ -170,12 +167,6 @@ if(MOCKTAIL_TEST_PYTHON)
             ${CMAKE_CURRENT_SOURCE_DIR}/payload_import_rollback_test.py)
   set_tests_properties(PayloadImportRollbackTest.PreservesPreviousInstallation
     PROPERTIES TIMEOUT 180)
-endif()
-if(MOCKTAIL_TEST_PYTHON AND MOCKTAIL_TEST_OPENSSL)
-  add_test(NAME FleasionIntegrationTest.ProxyAndTrust
-    COMMAND ${MOCKTAIL_TEST_PYTHON} ${CMAKE_CURRENT_SOURCE_DIR}/fleasion_integration_test.py
-            $<TARGET_FILE:fleasion_probe> ${MOCKTAIL_TEST_OPENSSL})
-  set_tests_properties(FleasionIntegrationTest.ProxyAndTrust PROPERTIES TIMEOUT 45)
 endif()
 
 add_executable(settings_model_test settings_model_test.cc)
@@ -203,11 +194,29 @@ target_link_libraries(sound_slots_test PRIVATE
   GTest::gtest_main
 )
 
-add_executable(sky_pack_test sky_pack_test.cc)
-target_link_libraries(sky_pack_test PRIVATE
+add_executable(launcher_model_test launcher_model_test.cc)
+target_link_libraries(launcher_model_test PRIVATE
   Mocktail::SettingsModel
   GTest::gtest_main
 )
+gtest_discover_tests(launcher_model_test)
+
+add_executable(link_handler_test link_handler_test.cc)
+target_link_libraries(link_handler_test PRIVATE
+  Mocktail::SettingsModel
+  PkgConfig::GIO
+  GTest::gtest
+)
+gtest_discover_tests(link_handler_test)
+
+add_executable(plugins_page_model_test plugins_page_model_test.cc)
+target_link_libraries(plugins_page_model_test PRIVATE
+  Mocktail::SettingsModel
+  GTest::gtest_main
+)
+target_compile_definitions(plugins_page_model_test PRIVATE
+  NIGHTCAP_EXAMPLES_DIR="${PROJECT_SOURCE_DIR}/docs/plugins/examples")
+gtest_discover_tests(plugins_page_model_test)
 
 add_executable(runtime_config_store_test runtime_config_store_test.cc)
 target_link_libraries(runtime_config_store_test PRIVATE
@@ -236,6 +245,14 @@ target_link_libraries(discord_rpc_test PRIVATE
   GTest::gtest_main
 )
 
+add_executable(live_config_test live_config_test.cc)
+target_link_libraries(live_config_test PRIVATE
+  Mocktail::Runtime
+  GTest::gtest_main
+)
+mocktail_apply_compile_options(live_config_test)
+gtest_discover_tests(live_config_test)
+
 add_executable(server_info_test server_info_test.cc)
 target_link_libraries(server_info_test PRIVATE
   Mocktail::Runtime
@@ -243,12 +260,51 @@ target_link_libraries(server_info_test PRIVATE
 )
 mocktail_apply_compile_options(server_info_test)
 
+add_executable(server_monitor_test server_monitor_test.cc)
+target_link_libraries(server_monitor_test PRIVATE
+  Mocktail::InputRuntime
+  GTest::gtest_main
+)
+mocktail_apply_compile_options(server_monitor_test)
+gtest_discover_tests(server_monitor_test)
+
+add_executable(stun_ping_test stun_ping_test.cc)
+target_link_libraries(stun_ping_test PRIVATE
+  Mocktail::InputRuntime
+  GTest::gtest_main
+)
+mocktail_apply_compile_options(stun_ping_test)
+gtest_discover_tests(stun_ping_test)
+
+add_executable(server_history_test server_history_test.cc)
+target_link_libraries(server_history_test PRIVATE
+  Mocktail::InputRuntime
+  GTest::gtest_main
+)
+mocktail_apply_compile_options(server_history_test)
+gtest_discover_tests(server_history_test)
+
+add_executable(place_cache_test place_cache_test.cc)
+target_link_libraries(place_cache_test PRIVATE
+  Mocktail::Runtime
+  GTest::gtest_main
+)
+mocktail_apply_compile_options(place_cache_test)
+gtest_discover_tests(place_cache_test)
+
 add_executable(https_json_test https_json_test.cc)
 target_link_libraries(https_json_test PRIVATE
   Mocktail::Runtime
   GTest::gtest_main
 )
 mocktail_apply_compile_options(https_json_test)
+
+add_executable(roblox_share_link_test roblox_share_link_test.cc)
+target_link_libraries(roblox_share_link_test PRIVATE
+  Mocktail::Runtime
+  GTest::gtest_main
+)
+mocktail_apply_compile_options(roblox_share_link_test)
 
 add_executable(bionic_datagram_observer_test bionic_datagram_observer_test.cc)
 target_link_libraries(bionic_datagram_observer_test PRIVATE
@@ -266,6 +322,140 @@ target_include_directories(android_log_observer_test PRIVATE
   ${PROJECT_SOURCE_DIR}/include
 )
 mocktail_apply_compile_options(android_log_observer_test)
+
+foreach(nightcap_test
+    nightcap_release_test
+    nightcap_install_method_test
+    nightcap_self_update_test)
+  add_executable(${nightcap_test} ${nightcap_test}.cc)
+  target_link_libraries(${nightcap_test} PRIVATE
+    Mocktail::Update
+    GTest::gtest_main
+  )
+  mocktail_apply_compile_options(${nightcap_test})
+  gtest_discover_tests(${nightcap_test})
+endforeach()
+
+foreach(plugin_test
+    plugin_capability_test
+    plugin_launch_layers_test
+    plugin_manifest_test
+    plugin_panel_test
+    plugin_prefs_test
+    plugin_state_store_test
+    plugin_wire_test)
+  add_executable(${plugin_test} ${plugin_test}.cc)
+  target_link_libraries(${plugin_test} PRIVATE
+    Nightcap::PluginCore
+    GTest::gtest_main
+    Threads::Threads
+  )
+  mocktail_apply_compile_options(${plugin_test})
+  gtest_discover_tests(${plugin_test})
+endforeach()
+
+foreach(plugin_test plugin_fetch_test plugin_files_test)
+  add_executable(${plugin_test} ${plugin_test}.cc)
+  target_include_directories(${plugin_test} PRIVATE ${PROJECT_SOURCE_DIR}/src)
+  target_link_libraries(${plugin_test} PRIVATE
+    Nightcap::PluginHost
+    GTest::gtest_main
+  )
+  mocktail_apply_compile_options(${plugin_test})
+  gtest_discover_tests(${plugin_test})
+endforeach()
+
+add_executable(plugin_config_test plugin_config_test.cc
+  ${PROJECT_SOURCE_DIR}/src/plugins/nightcap/config_service.cc)
+target_include_directories(plugin_config_test PRIVATE ${PROJECT_SOURCE_DIR}/src)
+target_link_libraries(plugin_config_test PRIVATE
+  Mocktail::SettingsModel
+  Nightcap::PluginHost
+  GTest::gtest_main
+)
+mocktail_apply_compile_options(plugin_config_test)
+gtest_discover_tests(plugin_config_test)
+
+add_executable(plugin_quickjs_test plugin_quickjs_test.cc)
+target_link_libraries(plugin_quickjs_test PRIVATE qjs GTest::gtest_main)
+mocktail_apply_compile_options(plugin_quickjs_test)
+gtest_discover_tests(plugin_quickjs_test)
+add_executable(plugin_helper_test plugin_helper_test.cc)
+target_link_libraries(plugin_helper_test PRIVATE
+  Nightcap::PluginCore
+  GTest::gtest_main
+)
+target_compile_definitions(plugin_helper_test PRIVATE
+  NIGHTCAP_PLUGINS_HELPER="$<TARGET_FILE:nightcap_plugins>")
+add_dependencies(plugin_helper_test nightcap_plugins)
+mocktail_apply_compile_options(plugin_helper_test)
+gtest_discover_tests(plugin_helper_test)
+add_executable(game_phase_feed_test game_phase_feed_test.cc
+  ${PROJECT_SOURCE_DIR}/src/plugins/nightcap/game_phase_feed.cc)
+target_include_directories(game_phase_feed_test PRIVATE ${PROJECT_SOURCE_DIR}/src)
+target_link_libraries(game_phase_feed_test PRIVATE
+  nlohmann_json::nlohmann_json
+  Threads::Threads
+  GTest::gtest_main
+)
+mocktail_apply_compile_options(game_phase_feed_test)
+gtest_discover_tests(game_phase_feed_test)
+add_executable(plugin_lockdown_probe plugin_lockdown_probe.cc
+  ${PROJECT_SOURCE_DIR}/src/plugins/helper/lockdown.cc)
+target_include_directories(plugin_lockdown_probe PRIVATE
+  ${PROJECT_SOURCE_DIR}/src)
+target_link_libraries(plugin_lockdown_probe PRIVATE Threads::Threads)
+mocktail_apply_compile_options(plugin_lockdown_probe)
+add_test(NAME PluginLockdownTest
+  COMMAND plugin_lockdown_probe ${PROJECT_SOURCE_DIR}/CMakeLists.txt)
+add_executable(plugin_host_test plugin_host_test.cc)
+target_include_directories(plugin_host_test PRIVATE ${PROJECT_SOURCE_DIR}/src)
+target_link_libraries(plugin_host_test PRIVATE
+  Nightcap::PluginHost
+  GTest::gtest_main
+)
+target_compile_definitions(plugin_host_test PRIVATE
+  NIGHTCAP_PLUGINS_HELPER="$<TARGET_FILE:nightcap_plugins>"
+  NIGHTCAP_LOCKDOWN_PROBE="$<TARGET_FILE:plugin_lockdown_probe>"
+  NIGHTCAP_SECRET_FILE="${PROJECT_SOURCE_DIR}/CMakeLists.txt")
+add_dependencies(plugin_host_test nightcap_plugins plugin_lockdown_probe)
+mocktail_apply_compile_options(plugin_host_test)
+gtest_discover_tests(plugin_host_test)
+add_executable(media_watcher_test media_watcher_test.cc)
+target_link_libraries(media_watcher_test PRIVATE
+  nightcap_media_watcher
+  PkgConfig::GIO
+  GTest::gtest_main
+)
+mocktail_apply_compile_options(media_watcher_test)
+gtest_discover_tests(media_watcher_test)
+
+add_executable(panel_renderer_test panel_renderer_test.cc)
+target_link_libraries(panel_renderer_test PRIVATE
+  nightcap_panel_renderer
+  mocktail_input_runtime
+  PkgConfig::LIBPNG
+  GTest::gtest_main
+)
+mocktail_apply_compile_options(panel_renderer_test)
+gtest_discover_tests(panel_renderer_test)
+
+add_executable(plugin_capabilities_test plugin_capabilities_test.cc)
+target_include_directories(plugin_capabilities_test PRIVATE ${PROJECT_SOURCE_DIR}/src)
+target_link_libraries(plugin_capabilities_test PRIVATE
+  Nightcap::PluginHost
+  GTest::gtest_main
+)
+target_compile_definitions(plugin_capabilities_test PRIVATE
+  NIGHTCAP_PLUGINS_HELPER="$<TARGET_FILE:nightcap_plugins>"
+  NIGHTCAP_ROBLOX_SERVER="${CMAKE_CURRENT_SOURCE_DIR}/plugin_roblox_server.py"
+  NIGHTCAP_EXAMPLES_DIR="${PROJECT_SOURCE_DIR}/docs/plugins/examples")
+add_dependencies(plugin_capabilities_test nightcap_plugins)
+mocktail_apply_compile_options(plugin_capabilities_test)
+gtest_discover_tests(plugin_capabilities_test)
+add_test(NAME PluginEngineImportsTest
+  COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/plugin_engine_imports_test.sh
+          ${CMAKE_NM} $<TARGET_FILE:qjs>)
 
 add_executable(native_update_helper_fixture native_update_helper_fixture.cc)
 add_executable(native_progress_helper_fixture native_progress_helper_fixture.cc)
@@ -300,6 +490,12 @@ target_link_libraries(native_update_test PRIVATE
 )
 target_compile_definitions(native_update_test PRIVATE
   MOCKTAIL_TEST_SOURCE_DIR="${PROJECT_SOURCE_DIR}"
+)
+
+add_executable(roblox_update_offer_test roblox_update_offer_test.cc)
+target_link_libraries(roblox_update_offer_test PRIVATE
+  Mocktail::Update
+  GTest::gtest_main
 )
 
 add_executable(http_download_fixture http_download_fixture.cc)
@@ -401,13 +597,15 @@ mocktail_apply_compile_options(vulkan_host_fixture)
 
 add_executable(vulkan_loader_adapter_test vulkan_loader_adapter_test.cc)
 target_link_libraries(vulkan_loader_adapter_test PRIVATE
-  Vulkan::Headers GTest::gtest_main ${CMAKE_DL_LIBS}
+  Vulkan::Headers SDL3::SDL3 GTest::gtest_main ${CMAKE_DL_LIBS}
 )
 target_compile_definitions(vulkan_loader_adapter_test PRIVATE
   MOCKTAIL_VULKAN_HOST_FIXTURE="$<TARGET_FILE:vulkan_host_fixture>"
   MOCKTAIL_VULKAN_ADAPTER="$<TARGET_FILE:stub_vulkan>"
 )
 add_dependencies(vulkan_loader_adapter_test stub_vulkan vulkan_host_fixture)
+# The adapter finds the test's window through symbols the executable exports.
+set_target_properties(vulkan_loader_adapter_test PROPERTIES ENABLE_EXPORTS ON)
 mocktail_apply_compile_options(vulkan_loader_adapter_test)
 
 add_executable(http_client_policy_test http_client_policy_test.cc)
@@ -505,12 +703,6 @@ target_link_libraries(roblox_cursor_hook_test PRIVATE
   GTest::gtest_main
 )
 
-add_executable(roblox_sky_hook_test roblox_sky_hook_test.cc)
-target_link_libraries(roblox_sky_hook_test PRIVATE
-  Mocktail::Runtime
-  GTest::gtest_main
-)
-
 add_executable(roblox_http_failure_body_hook_test
   roblox_http_failure_body_hook_test.cc)
 target_link_libraries(roblox_http_failure_body_hook_test PRIVATE
@@ -524,14 +716,22 @@ target_link_libraries(running_instance_test PRIVATE
   GTest::gtest_main
 )
 
+add_executable(launcher_test launcher_test.cc)
+target_link_libraries(launcher_test PRIVATE
+  Mocktail::Runtime
+  GTest::gtest_main
+)
+mocktail_apply_compile_options(launcher_test)
+gtest_discover_tests(launcher_test)
+
 add_executable(roblox_cache_test roblox_cache_test.cc)
 target_link_libraries(roblox_cache_test PRIVATE
   Mocktail::Runtime
   GTest::gtest_main
 )
 
-add_executable(fleasion_test fleasion_test.cc)
-target_link_libraries(fleasion_test PRIVATE
+add_executable(ca_bundle_client_settings_test ca_bundle_client_settings_test.cc)
+target_link_libraries(ca_bundle_client_settings_test PRIVATE
   Mocktail::Runtime
   GTest::gtest_main
 )
@@ -580,6 +780,26 @@ target_link_libraries(supported_launch_policy_test PRIVATE
   Mocktail::Runtime
   GTest::gtest_main
 )
+# A driver whose dependency sits outside every linker search path, like a
+# host libvulkan_radeon.so needing Gentoo's /usr/lib/llvm/<N>/lib64 under
+# the AppImage's bundled linker.
+add_library(host_icd_dep_fixture SHARED host_icd_dep_fixture.cc)
+set_target_properties(host_icd_dep_fixture PROPERTIES
+  OUTPUT_NAME nightcap_host_icd_dep
+  SOVERSION 1
+  LIBRARY_OUTPUT_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/host_icd_fixture/deps
+)
+add_library(host_icd_fixture SHARED host_icd_fixture.cc)
+target_link_libraries(host_icd_fixture PRIVATE host_icd_dep_fixture)
+set_target_properties(host_icd_fixture PROPERTIES
+  SKIP_BUILD_RPATH ON
+  LIBRARY_OUTPUT_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/host_icd_fixture/icd
+)
+target_compile_definitions(supported_launch_policy_test PRIVATE
+  "NIGHTCAP_TEST_HOST_ICD=\"$<TARGET_FILE:host_icd_fixture>\""
+  "NIGHTCAP_TEST_HOST_ICD_DEP_DIR=\"$<TARGET_FILE_DIR:host_icd_dep_fixture>\""
+)
+add_dependencies(supported_launch_policy_test host_icd_fixture)
 
 add_executable(process_launch_policy_test process_launch_policy_test.cc)
 target_link_libraries(process_launch_policy_test PRIVATE
@@ -1319,6 +1539,10 @@ target_link_libraries(elf_build_id_test PRIVATE
   Mocktail::Compat
   GTest::gtest_main
 )
+target_compile_definitions(elf_build_id_test PRIVATE
+  "NIGHTCAP_RUNTIME_BINARY=\"$<TARGET_FILE:mocktail>\""
+)
+add_dependencies(elf_build_id_test mocktail)
 
 add_executable(web_view_protocol_contract_test
   web_view_protocol_contract_test.cc
@@ -1365,6 +1589,7 @@ target_link_libraries(host_abi_profile_test PRIVATE
 target_compile_definitions(host_abi_profile_test PRIVATE
   MOCKTAIL_HOST_ABI_FIXTURE_PATH="$<TARGET_FILE:host_abi_profile_fixture>"
   MOCKTAIL_HOST_ABI_RETIRED_FIXTURE_PATH="$<TARGET_FILE:host_abi_retired_fixture>"
+  MOCKTAIL_TEST_SOURCE_DIR="${PROJECT_SOURCE_DIR}"
 )
 add_dependencies(host_abi_profile_test host_abi_profile_fixture
   host_abi_retired_fixture
@@ -1395,12 +1620,6 @@ add_dependencies(payload_compatibility_host_abi_gate_test
 
 add_executable(host_abi_experiment_test host_abi_experiment_test.cc)
 target_link_libraries(host_abi_experiment_test PRIVATE
-  Mocktail::Compat
-  GTest::gtest_main
-)
-
-add_executable(host_allocator_bridge_test host_allocator_bridge_test.cc)
-target_link_libraries(host_allocator_bridge_test PRIVATE
   Mocktail::Compat
   GTest::gtest_main
 )
@@ -1613,7 +1832,6 @@ gtest_discover_tests(runtime_config_test)
 gtest_discover_tests(runtime_config_editor_test)
 gtest_discover_tests(runtime_config_store_test)
 gtest_discover_tests(settings_model_test)
-gtest_discover_tests(sky_pack_test)
 gtest_discover_tests(cursor_slots_test)
 gtest_discover_tests(sound_slots_test)
 gtest_discover_tests(fflag_presets_test)
@@ -1622,6 +1840,7 @@ gtest_discover_tests(payload_update_preflight_test)
 gtest_discover_tests(apk_provider_test)
 gtest_discover_tests(pinned_apk_provider_test)
 gtest_discover_tests(native_update_test)
+gtest_discover_tests(roblox_update_offer_test)
 gtest_discover_tests(compatibility_catalog_test)
 gtest_discover_tests(support_bundle_runtime_test)
 gtest_discover_tests(vulkan_icd_selection_test)
@@ -1648,14 +1867,13 @@ gtest_discover_tests(runtime_paths_test)
 gtest_discover_tests(asset_overlay_names_test)
 gtest_discover_tests(custom_font_test)
 gtest_discover_tests(roblox_cursor_hook_test)
-gtest_discover_tests(roblox_sky_hook_test)
 gtest_discover_tests(roblox_http_failure_body_hook_test)
 gtest_discover_tests(roblox_mouse_behavior_query_test)
 gtest_discover_tests(cursor_picture_source_test)
 gtest_discover_tests(running_instance_test)
 gtest_discover_tests(roblox_cache_test)
 gtest_discover_tests(android_device_id_test)
-gtest_discover_tests(fleasion_test)
+gtest_discover_tests(ca_bundle_client_settings_test)
 gtest_discover_tests(appimage_menu_entry_test)
 gtest_discover_tests(launch_program_test)
 gtest_discover_tests(single_instance_lock_test)
@@ -1737,6 +1955,7 @@ gtest_discover_tests(roblox_fullscreen_menu_request_gate_test)
 gtest_discover_tests(roblox_fullscreen_runtime_bridge_test)
 gtest_discover_tests(server_info_test)
 gtest_discover_tests(https_json_test)
+gtest_discover_tests(roblox_share_link_test)
 gtest_discover_tests(bionic_datagram_observer_test)
 gtest_discover_tests(android_log_observer_test)
 gtest_discover_tests(roblox_output_device_bridge_test)
@@ -1753,7 +1972,6 @@ gtest_discover_tests(build_profile_test)
 gtest_discover_tests(host_abi_profile_test)
 gtest_discover_tests(payload_compatibility_host_abi_gate_test)
 gtest_discover_tests(host_abi_experiment_test)
-gtest_discover_tests(host_allocator_bridge_test)
 gtest_discover_tests(bionic_pthread_key_runtime_test)
 gtest_discover_tests(bionic_atfork_runtime_test)
 gtest_discover_tests(bionic_dns_runtime_test)
@@ -1821,10 +2039,16 @@ add_test(
 )
 
 add_test(
-  NAME RobloxSigningTrustTest.ActivePayloadIsPinned
+  NAME RobloxSigningTrustTest.EveryBuildIsSignedByATrustedCertificate
   COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/roblox_signing_trust_test.sh
           ${CMAKE_SOURCE_DIR}/config/roblox_signing_certificates.json
-          ${CMAKE_SOURCE_DIR}/config/roblox_payload.json
+          ${CMAKE_SOURCE_DIR}/config/roblox_compatibility.json
+)
+
+add_test(
+  NAME MirrorArchivesTest.AddsOnlyVerifiedMirrorBuilds
+  COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/mirror_archives_test.sh
+          ${CMAKE_SOURCE_DIR}/scripts/add_mirror_archives.sh
 )
 
 add_test(

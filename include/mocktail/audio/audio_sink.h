@@ -53,6 +53,8 @@ class AudioSink {
   virtual Status Flush() = 0;
   virtual Status Clear() = 0;
   virtual Status GetQueuedBytes(std::size_t* size_bytes) const = 0;
+  // Bytes the output device asked for that were not queued yet.
+  virtual std::uint64_t underrun_bytes() const { return 0; }
 
   // Idempotent. Waits for in-flight calls and borrowed buffers; later calls
   // fail closed.

@@ -167,6 +167,8 @@ class SignatureSpec:
     # differently. Each reference register must stand for one candidate
     # register across all of them, and the reverse.
     renamed_register_indices: tuple[int, ...] = ()
+    # Memory operands may address other fields of the same object.
+    field_offsets_may_change: bool = False
 
 
 @dataclass(frozen=True)
@@ -1042,7 +1044,7 @@ def longest_fixed_anchor(
 
 
 def semantic_operand(
-    instruction: Any, operand: Any, wildcard_size: bool
+    instruction: Any, operand: Any, wildcard_size: bool, any_field_offset: bool = False
 ) -> tuple[Any, ...]:
     if operand.type == capstone_x86.X86_OP_REG:
         return ("reg", instruction.reg_name(operand.reg), operand.size)
@@ -1061,9 +1063,12 @@ def semantic_operand(
         memory = operand.mem
         base = instruction.reg_name(memory.base) if memory.base else ""
         index = instruction.reg_name(memory.index) if memory.index else ""
-        displacement: Any = (
-            "rip-target" if memory.base == capstone_x86.X86_REG_RIP else memory.disp
-        )
+        if memory.base == capstone_x86.X86_REG_RIP:
+            displacement: Any = "rip-target"
+        elif any_field_offset:
+            displacement = "field-offset"
+        else:
+            displacement = memory.disp
         return (
             "mem",
             instruction.reg_name(memory.segment) if memory.segment else "",
@@ -1077,12 +1082,16 @@ def semantic_operand(
 
 
 def semantic_shape(
-    instruction: Any, wildcard_registry_object_size: bool = False
+    instruction: Any,
+    wildcard_registry_object_size: bool = False,
+    any_field_offset: bool = False,
 ) -> tuple[Any, ...]:
     return (
         instruction.mnemonic,
         tuple(
-            semantic_operand(instruction, operand, wildcard_registry_object_size)
+            semantic_operand(
+                instruction, operand, wildcard_registry_object_size, any_field_offset
+            )
             for operand in instruction.operands
         ),
     )
@@ -1149,8 +1158,12 @@ def validate_semantic_match(
             spec.allow_registry_object_size_change
             and index in spec.registry_size_indices
         )
-        reference_shape = semantic_shape(reference_instruction, wildcard_size)
-        candidate_shape = semantic_shape(candidate_instruction, wildcard_size)
+        reference_shape = semantic_shape(
+            reference_instruction, wildcard_size, spec.field_offsets_may_change
+        )
+        candidate_shape = semantic_shape(
+            candidate_instruction, wildcard_size, spec.field_offsets_may_change
+        )
         if (
             not renamed_shapes_match(
                 reference_shape, candidate_shape, forward, backward
@@ -1650,13 +1663,22 @@ def derive_fmod_output_device_bridge(
             if reference_relocations.get(source_vtable + old_slot * 8) != source[field]:
                 raise AnalyzerError("reference FMOD input slot changed")
             target = relocations.get(vtable + new_slot * 8)
-            matches = find_signature_matches(
-                reference, candidate,
-                SignatureSpec(field, source[field], length, minimum_anchor_bytes=3),
-                allow_multiple_candidates=True,
-            )
-            if target is None or target not in {match.rva for match in matches}:
+            if target is None:
                 raise AnalyzerError(f"candidate FMOD input contract changed: {field}")
+            # Compared in place: a byte search misses the method once a field
+            # offset needs a wider encoding, as 2.749's 0x80 did.
+            try:
+                validate_semantic_match(
+                    disassemble(reference, source[field], length),
+                    disassemble(candidate, target, length),
+                    SignatureSpec(
+                        field, source[field], length, field_offsets_may_change=True
+                    ),
+                )
+            except AnalyzerError as error:
+                raise AnalyzerError(
+                    f"candidate FMOD input contract changed: {field}: {error}"
+                ) from error
             candidate.require_code_rva(target)
             result[field] = format_rva(target)
     return result

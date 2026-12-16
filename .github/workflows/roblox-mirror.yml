@@ -1,0 +1,79 @@
+name: Roblox mirror archives
+
+# Opens a pull request that adds the GitHub mirror's APKs to each catalog
+# entry without archives, once the mirror publishes that build and its APKs
+# pass the updater's signer and Build ID checks.
+
+on:
+  schedule:
+    - cron: '41 6 * * *'
+  workflow_dispatch:
+
+permissions:
+  # Starts the required checks itself: a push made with this token runs no
+  # other workflow.
+  actions: write
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: roblox-mirror-archives
+  cancel-in-progress: false
+
+jobs:
+  archives:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install apksigner
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends apksigner
+
+      - name: Add archives for newly mirrored builds
+        # Adds pipefail, so a failed check is not hidden by tee.
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          bash scripts/add_mirror_archives.sh \
+            config/roblox_compatibility.json \
+            config/roblox_signing_certificates.json \
+            "${RUNNER_TEMP}/mirror" | tee "${RUNNER_TEMP}/mirror.log"
+
+      - name: Open a pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if git diff --quiet -- config/roblox_compatibility.json; then
+            echo "No newly mirrored builds."
+            exit 0
+          fi
+          codes="$(grep ': added ' "${RUNNER_TEMP}/mirror.log" |
+            cut -d' ' -f1 | sort -u | paste -sd- -)"
+          branch="update/mirror-archives-${codes}"
+          if git ls-remote --exit-code --heads origin "${branch}" >/dev/null
+          then
+            echo "${branch} is already open."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email \
+            "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch -c "${branch}"
+          git commit -q -m "update(catalog): add mirror archives for ${codes}" \
+            -- config/roblox_compatibility.json
+          git push -q origin "${branch}"
+          {
+            echo "The mirror published these builds, and their APKs passed"
+            echo "the signer and Build ID checks:"
+            echo
+            grep ': added ' "${RUNNER_TEMP}/mirror.log" | sed 's/^/- /'
+          } >"${RUNNER_TEMP}/body.md"
+          gh pr create --base main --head "${branch}" \
+            --title "update(catalog): add mirror archives for ${codes}" \
+            --body-file "${RUNNER_TEMP}/body.md"
+          gh workflow run ci.yml --ref "${branch}"
+          gh workflow run flatpak.yml --ref "${branch}"

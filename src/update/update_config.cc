@@ -161,8 +161,19 @@ UpdateConfigResult LoadUpdateConfig(const std::filesystem::path& path) {
       result.warnings.emplace_back(
           "updates.testing_latest_only is no longer supported and is ignored");
     } else if (key == "launch_after_update") {
-      if (!ParseBoolean(value, &result.config.launch_after_update)) {
+      bool ignored = false;
+      if (!ParseBoolean(value, &ignored)) {
         result.error = "updates.launch_after_update must be true or false";
+        break;
+      }
+      result.warnings.emplace_back(
+          "updates.launch_after_update is no longer supported and is ignored");
+    } else if (key == "nightcap") {
+      result.config.nightcap = Scalar(value);
+      if (result.config.nightcap != "auto" &&
+          result.config.nightcap != "notify" &&
+          result.config.nightcap != "off") {
+        result.error = "updates.nightcap must be auto, notify or off";
         break;
       }
     } else if (key == "source") {

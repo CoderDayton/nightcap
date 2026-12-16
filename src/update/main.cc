@@ -17,6 +17,9 @@
 #include "update/background_update_process.h"
 #include "update/compatibility_catalog.h"
 #include "update/host_abi_deriver.h"
+#include "update/nightcap_self_update.h"
+#include "update/update_config.h"
+#include "nightcap_release_key.h"
 #include "update/payload_store.h"
 #include "update/update_coordinator.h"
 #include "update/zip_archive.h"
@@ -29,11 +32,6 @@
 #ifndef MOCKTAIL_DEFAULT_SIGNING_TRUST_MANIFEST
 #define MOCKTAIL_DEFAULT_SIGNING_TRUST_MANIFEST \
   "config/roblox_signing_certificates.json"
-#endif
-
-#ifndef MOCKTAIL_DEFAULT_DOWNLOAD_SOURCES_MANIFEST
-#define MOCKTAIL_DEFAULT_DOWNLOAD_SOURCES_MANIFEST \
-  "config/roblox_download_sources.json"
 #endif
 
 namespace {
@@ -91,21 +89,6 @@ std::filesystem::path InstalledMetadata(std::string_view filename) {
   return InstalledMetadataEntry(filename, false);
 }
 
-// A directory of per-Build-ID sidecars wins over the single legacy file.
-std::filesystem::path DefaultHostAbiReference() {
-  const std::filesystem::path installed_directory =
-      InstalledMetadataEntry("host_abi", true);
-  if (!installed_directory.empty()) return installed_directory;
-  const std::filesystem::path installed_file =
-      InstalledMetadata("roblox_host_abi_reference.json");
-  if (!installed_file.empty()) return installed_file;
-  std::error_code error;
-  if (std::filesystem::is_directory("config/host_abi", error)) {
-    return "config/host_abi";
-  }
-  return "config/roblox_host_abi_reference.json";
-}
-
 mocktail::update::UpdatePaths ResolvePaths() {
   mocktail::update::UpdatePaths paths;
   paths.config_file = Environment("MOCKTAIL_CONFIG_FILE")
@@ -128,8 +111,6 @@ mocktail::update::UpdatePaths ResolvePaths() {
       InstalledMetadata("roblox_compatibility.json");
   const std::filesystem::path installed_trust =
       InstalledMetadata("roblox_signing_certificates.json");
-  const std::filesystem::path default_host_abi_reference =
-      DefaultHostAbiReference();
   paths.compatibility_manifest =
       Environment("MOCKTAIL_UPDATE_COMPATIBILITY_PATH")
           .value_or(installed_compatibility.empty()
@@ -140,32 +121,14 @@ mocktail::update::UpdatePaths ResolvePaths() {
           .value_or(installed_trust.empty()
                         ? MOCKTAIL_DEFAULT_SIGNING_TRUST_MANIFEST
                         : installed_trust.string());
-  const auto installed_sources = InstalledMetadata("roblox_download_sources.json");
-  paths.download_sources_manifest =
-      Environment("MOCKTAIL_UPDATE_DOWNLOAD_SOURCES_PATH")
-          .value_or(installed_sources.empty()
-                        ? MOCKTAIL_DEFAULT_DOWNLOAD_SOURCES_MANIFEST
-                        : installed_sources.string());
-  paths.host_abi_reference_profile =
-      Environment("MOCKTAIL_UPDATE_HOST_ABI_REFERENCE")
-          .value_or(default_host_abi_reference.string());
-  const std::filesystem::path executable = ExecutablePath();
-  std::filesystem::path runtime = executable.parent_path() / "mocktail";
-  if (executable.parent_path().filename() == "mocktail" &&
-      (executable.parent_path().parent_path().filename() == "lib" ||
-       executable.parent_path().parent_path().filename() == "lib64" ||
-       executable.parent_path().parent_path().filename() == "libexec")) {
-    const std::filesystem::path public_runtime =
-        executable.parent_path().parent_path().parent_path() / "bin/mocktail";
-    std::error_code error;
-    if (std::filesystem::is_regular_file(public_runtime, error)) {
-      runtime = public_runtime;
-    }
-  }
-  paths.runtime_launcher =
-      Environment("MOCKTAIL_UPDATE_CANARY_BIN").value_or(runtime.string());
-  paths.runtime_binary = Environment("MOCKTAIL_UPDATE_RUNTIME_BINARY")
-                             .value_or(paths.runtime_launcher.string());
+  const mocktail::update::RuntimeLocation runtime =
+      mocktail::update::LocateRuntime(ExecutablePath());
+  const std::optional<std::string> canary_bin =
+      Environment("MOCKTAIL_UPDATE_CANARY_BIN");
+  paths.runtime_launcher = canary_bin.value_or(runtime.launcher.string());
+  paths.runtime_binary =
+      Environment("MOCKTAIL_UPDATE_RUNTIME_BINARY")
+          .value_or(canary_bin ? *canary_bin : runtime.binary.string());
   return paths;
 }
 
@@ -184,7 +147,8 @@ int ProgressDescriptor() {
 void Usage(std::ostream& output) {
   output << "Usage: mocktail_updater COMMAND [OPTIONS]\n\n"
             "Commands:\n"
-            "  update [--startup-preflight] [--no-latest-check] "
+            "  update [--startup-preflight [--install-waiting]] "
+            "[--no-latest-check] "
             "[--skip-canary] [--download-only]\n"
             "  check-latest\n"
             "  verify-current\n"
@@ -193,7 +157,89 @@ void Usage(std::ostream& output) {
             "  derive-host-abi OUTPUT REF_LIB REF_PROFILE CANDIDATE_DIR "
             "[REF_COMPAT...]\n"
             "  status\n"
-            "  rollback\n";
+            "  rollback\n"
+            "  nightcap status [--force] [--offline]\n"
+            "  nightcap install\n"
+            "  nightcap auto\n";
+}
+
+// Nightcap's own updates; the Roblox commands above never touch it.
+int NightcapCommand(const mocktail::update::UpdatePaths& paths, int argc,
+                    char** argv) {
+  if (argc < 3) {
+    Usage(std::cerr);
+    return 2;
+  }
+  const std::string_view action = argv[2];
+  const auto environment = mocktail::update::SystemNightcapUpdaterEnvironment(
+      paths.data_root, paths.cache_root, MOCKTAIL_PROJECT_VERSION,
+      kNightcapReleasePublicKey);
+  std::string error;
+  if (action == "status") {
+    bool force = false;
+    bool offline = false;
+    for (int index = 3; index < argc; ++index) {
+      const std::string_view option = argv[index];
+      if (option == "--force") {
+        force = true;
+      } else if (option == "--offline") {
+        offline = true;
+      } else {
+        std::cerr << "[native-updater] unknown option: " << option << '\n';
+        return 2;
+      }
+    }
+    const auto status = mocktail::update::CheckNightcapRelease(
+        environment, force, offline, &error);
+    if (!status) {
+      std::cerr << "[native-updater] " << error << '\n';
+      return 1;
+    }
+    std::cout << status->ToJson() << '\n';
+    return 0;
+  }
+  // One launch-time pass: obeys updates.nightcap and only an AppImage
+  // installs without asking, since packages need an administrator prompt.
+  if (action == "auto" && argc == 3) {
+    mocktail::update::CleanUpInterruptedInstall(environment);
+    const auto config = mocktail::update::LoadUpdateConfig(paths.config_file);
+    if (!config || config.config.nightcap == "off") return 0;
+    const auto status = mocktail::update::CheckNightcapRelease(
+        environment, false, false, &error);
+    if (!status) {
+      std::cerr << "[native-updater] warning: Nightcap check: " << error
+                << '\n';
+      return 0;
+    }
+    if (!status->newer) return 0;
+    if (config.config.nightcap != "auto" || !status->can_install ||
+        status->method.kind != mocktail::update::InstallKind::kAppImage) {
+      std::cerr << "[native-updater] Nightcap " << *status->latest
+                << " is out\n";
+      return 0;
+    }
+    std::string message;
+    if (!mocktail::update::InstallNightcapRelease(environment, -1, &message,
+                                                  &error)) {
+      std::cerr << "[native-updater] warning: Nightcap update: " << error
+                << '\n';
+      return 0;
+    }
+    std::cerr << "[native-updater] " << message << '\n';
+    return 0;
+  }
+  if (action == "install" && argc == 3) {
+    std::string message;
+    if (!mocktail::update::InstallNightcapRelease(
+            environment, ProgressDescriptor(), &message, &error)) {
+      std::cerr << "[native-updater] " << error << '\n';
+      return 1;
+    }
+    std::cerr << "[native-updater] " << message << '\n';
+    return 0;
+  }
+  Usage(std::cerr);
+  return 2;
 }
 
 }  // namespace
@@ -207,6 +253,7 @@ int main(int argc, char** argv) {
   const std::string_view command = argv[1];
   mocktail::update::PayloadStore store(
       paths.data_root, paths.compatibility_manifest, paths.runtime_binary);
+  if (command == "nightcap") return NightcapCommand(paths, argc, argv);
   if (command == "check-latest") {
     if (argc != 2) return 2;
     const mocktail::update::ProviderVersion latest =
@@ -351,6 +398,8 @@ int main(int argc, char** argv) {
     const std::string_view option = argv[index];
     if (option == "--startup-preflight") {
       request.startup_preflight = true;
+    } else if (option == "--install-waiting") {
+      request.install_waiting = true;
     } else if (option == "--no-latest-check") {
       request.check_latest = false;
     } else if (option == "--download-only") {
@@ -397,7 +446,7 @@ int main(int argc, char** argv) {
   }
   // Still exits zero so the session launches, but the user has to be told:
   // it is the Roblox servers, not Mocktail, that will refuse the join.
-  if (updated.stale) {
+  if (updated.outdated) {
     std::cerr << "[native-updater] warning: the active Roblox payload is out "
                  "of date and joining an experience can be refused\n";
   }

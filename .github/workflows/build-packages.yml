@@ -54,19 +54,30 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          image=ghcr.io/archlinux/archlinux:base-devel@sha256:c3953446016873a756fb7814f10087cac1634c127f7302e80c81c512da796d05
+          # ghcr.io and the mirrors drop connections; one bad fetch shouldn't fail a release.
+          for attempt in 1 2 3; do
+            docker pull "$image" && break
+            [[ $attempt -lt 3 ]] || exit 1
+            sleep $((attempt * 20))
+          done
           docker run --rm \
             --volume "$GITHUB_WORKSPACE:/workspace" \
             --workdir /workspace \
             --env GH_TOKEN \
             --env UPINFO \
             --env APPIMAGE_NAME \
-            ghcr.io/archlinux/archlinux:base-devel@sha256:c3953446016873a756fb7814f10087cac1634c127f7302e80c81c512da796d05 bash -Eeuo pipefail -c '
+            "$image" bash -Eeuo pipefail -c '
+              for attempt in 1 2 3; do
               pacman -Syu --noconfirm --needed \
                 cmake git ninja pkgconf lld sdl3 sdl3_ttf curl openssl \
                 nlohmann-json libyaml libelf minizip minizip-ng capstone gtk4 \
                 libadwaita libsecret webkitgtk-6.0 libutf8proc fontconfig libglvnd \
                 vulkan-headers zlib libplacebo ffmpeg bubblewrap xdg-dbus-proxy \
-                patchelf jq unzip file ca-certificates dbus zsync
+                patchelf jq unzip file ca-certificates dbus zsync && break
+              [[ $attempt -lt 3 ]] || exit 1
+              sleep 20
+              done
 
               ./scripts/install_anylinux_dependencies.sh
 
@@ -175,12 +186,18 @@ jobs:
           else
             version="$(./scripts/package_version.sh)"
           fi
+          for attempt in 1 2 3; do
+            docker pull ubuntu:26.04 && break
+            [[ $attempt -lt 3 ]] || exit 1
+            sleep $((attempt * 20))
+          done
           docker run --rm \
             --volume "$GITHUB_WORKSPACE:/workspace" \
             --workdir /workspace \
             --env MOCKTAIL_PACKAGE_VERSION="$version" \
             ubuntu:26.04 bash -Eeuo pipefail -c '
               export DEBIAN_FRONTEND=noninteractive
+              echo "Acquire::Retries \"3\";" >/etc/apt/apt.conf.d/80-retries
               apt-get update
               apt-get install --yes --no-install-recommends \
                 build-essential cmake git ninja-build pkg-config lld fakeroot \
@@ -237,6 +254,11 @@ jobs:
           else
             version="$(./scripts/package_version.sh)"
           fi
+          for attempt in 1 2 3; do
+            docker pull "fedora:$FEDORA" && break
+            [[ $attempt -lt 3 ]] || exit 1
+            sleep $((attempt * 20))
+          done
           docker run --rm \
             --volume "$GITHUB_WORKSPACE:/workspace" \
             --workdir /workspace \
@@ -294,15 +316,25 @@ jobs:
             version="$(./scripts/package_version.sh)"
           fi
           sed -i "s/^pkgver=.*/pkgver=${version}/" packaging/arch/PKGBUILD
+          image=ghcr.io/archlinux/archlinux:base-devel@sha256:c3953446016873a756fb7814f10087cac1634c127f7302e80c81c512da796d05
+          for attempt in 1 2 3; do
+            docker pull "$image" && break
+            [[ $attempt -lt 3 ]] || exit 1
+            sleep $((attempt * 20))
+          done
           docker run --rm \
             --volume "$GITHUB_WORKSPACE:/workspace" \
             --workdir /workspace \
-            ghcr.io/archlinux/archlinux:base-devel@sha256:c3953446016873a756fb7814f10087cac1634c127f7302e80c81c512da796d05 bash -Eeuo pipefail -c '
+            "$image" bash -Eeuo pipefail -c '
+              for attempt in 1 2 3; do
               pacman -Syu --needed --noconfirm \
                 cmake git ninja pkgconf lld sdl3 sdl3_ttf curl openssl \
                 nlohmann-json libyaml libelf minizip capstone gtk4 \
                 libadwaita libsecret webkitgtk-6.0 libutf8proc fontconfig libpng \
-                libplacebo ffmpeg vulkan-headers vulkan-icd-loader libglvnd zlib
+                libplacebo ffmpeg vulkan-headers vulkan-icd-loader libglvnd zlib && break
+              [[ $attempt -lt 3 ]] || exit 1
+              sleep 20
+              done
               useradd --create-home builder
               chown -R builder:builder /workspace
               runuser -u builder -- env MOCKTAIL_SOURCE_DIR=/workspace \

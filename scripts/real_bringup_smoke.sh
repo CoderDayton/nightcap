@@ -101,7 +101,10 @@ PrepareActiveAssetLink() {
 case "${TIER}" in
   C|GAME|INPUT|RESIZE|NETWORK)
     if [[ "${MOCKTAIL_SKIP_UPDATE_CHECK:-0}" != 1 ]]; then
-      "${ROOT}/scripts/auto_update_roblox.sh" --skip-build --no-launch
+      # An installed mocktail keeps the updater in its runtime directory.
+      updater="$(dirname -- "${BIN}")/mocktail_updater"
+      [[ -x "${updater}" ]] || updater="${ROOT}/build/mocktail_updater"
+      "${updater}" update
       export MOCKTAIL_SKIP_UPDATE_CHECK=1
     fi
     PrepareActiveAssetLink
@@ -121,9 +124,6 @@ export MOCKTAIL_CALL_REAL_APP_BRIDGE_INIT="${MOCKTAIL_CALL_REAL_APP_BRIDGE_INIT:
 export MOCKTAIL_CALL_REAL_APP_BRIDGE_INIT_THREAD="${MOCKTAIL_CALL_REAL_APP_BRIDGE_INIT_THREAD:-0}"
 export MOCKTAIL_ENGINE_TRACE="${MOCKTAIL_ENGINE_TRACE:-1}"
 export MOCKTAIL_SKIP_LIBROBLOX_CTORS="${MOCKTAIL_SKIP_LIBROBLOX_CTORS:-0}"
-# The exact Build-ID profile selects Roblox's native mimalloc by default.
-# MOCKTAIL_HOST_ALLOCATOR_BRIDGES=1 remains an explicit research override.
-export MOCKTAIL_HOST_JNI_SINGLETON_SEED="${MOCKTAIL_HOST_JNI_SINGLETON_SEED:-0}"
 export MOCKTAIL_INIT_CLIENT_SETTINGS="${MOCKTAIL_INIT_CLIENT_SETTINGS:-1}"
 
 # Roblox 2.725's multithreaded pack loader performs fseek/fread pairs against

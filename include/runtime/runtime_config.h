@@ -12,6 +12,7 @@
 #include "runtime/environment.h"
 #include "runtime/frame_rate_policy.h"
 #include "runtime/performance_policy.h"
+#include "runtime/server_history.h"
 
 namespace mocktail {
 namespace runtime {
@@ -117,6 +118,10 @@ struct DiscordRpcImagesConfig {
   std::string small_text = "Roblox";
 };
 
+// Roblox's own Discord application. It has none of Nightcap's asset keys.
+inline constexpr std::string_view kRobloxDiscordApplicationId =
+    "363445589247131668";
+
 struct DiscordRpcConfig {
   bool enabled = true;
   bool show_place_name = true;
@@ -148,6 +153,10 @@ class RuntimeConfig {
   // MOCKTAIL_VR_ENABLED (--vr, --no-vr) wins over MOCKTAIL_VR_MODE.
   VrMode vr_mode() const { return vr_mode_; }
   bool vr_valid() const { return vr_valid_; }
+  // Servers kept in servers.json; 0 keeps none.
+  int server_history() const { return server_history_; }
+  // Skips the launcher and starts the game.
+  bool open_game_directly() const { return open_game_directly_; }
   bool use_libsecret() const { return use_libsecret_; }
   const std::filesystem::path& roblox_library_path() const {
     return roblox_library_path_;
@@ -155,6 +164,10 @@ class RuntimeConfig {
   GraphicsBackend graphics_backend() const { return graphics_backend_; }
   const std::string& graphics_backend_name() const {
     return graphics_backend_name_;
+  }
+  void UseGraphicsBackend(std::string name) {
+    graphics_backend_ = ParseGraphicsBackend(name);
+    graphics_backend_name_ = std::move(name);
   }
   const WindowConfig& window() const { return window_; }
   const std::string& theme_mode() const { return theme_mode_; }
@@ -190,7 +203,7 @@ class RuntimeConfig {
   bool texture_compression() const { return texture_compression_; }
   // Budget BC encodes, switching to the fast encoder when it runs dry.
   bool smooth_texture_loading() const { return smooth_texture_loading_; }
-  // Off, the asset_overlay folder and the texture override PNGs are ignored.
+  // Off, the asset_overlay folder is ignored.
   bool asset_overlay() const { return asset_overlay_; }
   bool texture_overrides() const { return texture_overrides_; }
   const std::string& present_mode() const { return present_mode_; }
@@ -215,16 +228,6 @@ class RuntimeConfig {
   }
   bool ca_bundle_valid() const { return ca_bundle_valid_; }
   bool use_system_proxy() const { return use_system_proxy_; }
-  bool fleasion_enabled() const { return fleasion_enabled_; }
-  bool fleasion_valid() const { return fleasion_valid_; }
-  const std::string& fleasion_proxy_mode() const { return fleasion_proxy_mode_; }
-  int fleasion_proxy_port() const { return fleasion_proxy_port_; }
-  bool fleasion_clear_cache_on_launch() const {
-    return fleasion_clear_cache_on_launch_;
-  }
-  const std::optional<std::filesystem::path>& fleasion_ca_certificate() const {
-    return fleasion_ca_certificate_;
-  }
   const DiscordRpcConfig& discord_rpc() const { return discord_rpc_; }
   bool discord_rpc_valid() const { return discord_rpc_valid_; }
   const OverlayConfig& overlay() const { return overlay_; }
@@ -245,6 +248,8 @@ class RuntimeConfig {
   bool vr_enabled_ = kDefaultVrEnabled;
   VrMode vr_mode_ = kDefaultVrEnabled ? VrMode::kOn : VrMode::kOff;
   bool vr_valid_ = true;
+  int server_history_ = nightcap::session::kServerHistoryDefault;
+  bool open_game_directly_ = false;
   bool use_libsecret_ = false;
   std::filesystem::path roblox_library_path_ = "rbx_bin/libroblox.so";
   GraphicsBackend graphics_backend_ = GraphicsBackend::kVulkan;
@@ -272,12 +277,6 @@ class RuntimeConfig {
   std::string audio_input_device_ = "default";
   bool audio_input_device_valid_ = true;
   bool use_system_proxy_ = false;
-  bool fleasion_enabled_ = false;
-  bool fleasion_valid_ = true;
-  std::string fleasion_proxy_mode_ = "env";
-  int fleasion_proxy_port_ = 58443;
-  bool fleasion_clear_cache_on_launch_ = false;
-  std::optional<std::filesystem::path> fleasion_ca_certificate_;
   std::optional<NetworkProxyConfig> network_proxy_;
   std::optional<std::filesystem::path> ca_bundle_;
   bool ca_bundle_valid_ = true;

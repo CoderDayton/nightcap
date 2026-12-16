@@ -379,6 +379,183 @@ bool ParseRanges(const Json& object, const char* name, std::size_t init_count,
   return true;
 }
 
+// The "profile" object external sidecars and catalog entries share. Built-in
+// profiles may leave the allocator object and empty string slots unset;
+// ARM64 2.748 has neither.
+bool ParseProfileBody(const Json& profile_json, bool allow_unset_seed_slots,
+                      HostAbiProfile* profile,
+                      std::array<std::string, kMaxHostBridgeEntries>* labels,
+                      std::string* error) {
+  const Json* bridge_entries = RequiredField(profile_json, "bridge_entries");
+  if (bridge_entries == nullptr || !bridge_entries->is_array() ||
+      bridge_entries->size() != 6) {
+    *error = "host ABI profile has an invalid bridge table";
+    return false;
+  }
+  std::array<bool, 5> observed_kinds{};
+  std::vector<uintptr_t> observed_rvas;
+  std::vector<std::string> observed_labels;
+  uintptr_t primary_allocate_rva = 0;
+  uintptr_t free_rva = 0;
+  for (const Json& entry : *bridge_entries) {
+    std::string kind_name;
+    std::string label;
+    uintptr_t rva = 0;
+    if (!entry.is_object() || !ReadRva(entry, "rva", &rva) ||
+        !ReadRequiredString(entry, "kind", &kind_name) ||
+        !ReadRequiredString(entry, "label", &label) || !IsSafeLabel(label)) {
+      *error = "host ABI profile has an invalid bridge entry";
+      return false;
+    }
+    const std::optional<HostBridgeKind> kind = ParseBridgeKind(kind_name);
+    const std::optional<HostBridgeKind> expected_kind =
+        ExpectedKindForLabel(label);
+    if (!kind.has_value() || !expected_kind.has_value() ||
+        *kind != *expected_kind ||
+        std::find(observed_rvas.begin(), observed_rvas.end(), rva) !=
+            observed_rvas.end() ||
+        std::find(observed_labels.begin(), observed_labels.end(), label) !=
+            observed_labels.end()) {
+      *error = "host ABI profile has an unknown or duplicate bridge";
+      return false;
+    }
+    const std::size_t index = profile->bridge_entry_count++;
+    (*labels)[index] = std::move(label);
+    profile->bridge_entries[index] = {rva, *kind, {}};
+    observed_rvas.push_back(rva);
+    observed_labels.push_back((*labels)[index]);
+    observed_kinds[static_cast<std::size_t>(*kind)] = true;
+    if ((*labels)[index] == "allocate") {
+      primary_allocate_rva = rva;
+    } else if ((*labels)[index] == "free") {
+      free_rva = rva;
+    }
+  }
+  if (!std::all_of(observed_kinds.begin(), observed_kinds.end(),
+                   [](bool observed) { return observed; })) {
+    *error = "host ABI profile is missing a required bridge kind";
+    return false;
+  }
+
+  const Json* seeds = RequiredField(profile_json, "data_seeds");
+  const auto read_optional_slot = [&](const char* name, uintptr_t* slot) {
+    return (allow_unset_seed_slots && !seeds->contains(name)) ||
+           ReadRva(*seeds, name, slot);
+  };
+  HostDataSeedProfile& data_seeds = profile->data_seeds;
+  if (seeds == nullptr || !seeds->is_object() ||
+      !read_optional_slot("allocator_object_slot",
+                          &data_seeds.allocator_object_slot) ||
+      !read_optional_slot("empty_string_slot", &data_seeds.empty_string_slot) ||
+      !ReadRva(*seeds, "jni_singleton_slot", &data_seeds.jni_singleton_slot) ||
+      !ReadRequiredSize(*seeds, "jni_singleton_bytes",
+                        kMaximumSeedAllocationBytes,
+                        &data_seeds.jni_singleton_bytes) ||
+      !ReadRva(*seeds, "arena_initializer", &data_seeds.arena_initializer) ||
+      !ReadRva(*seeds, "allocator_thread_initializer",
+               &data_seeds.allocator_thread_initializer) ||
+      !ReadRva(*seeds, "arena_guard_slot", &data_seeds.arena_guard_slot) ||
+      !ReadRva(*seeds, "arena_table_slot", &data_seeds.arena_table_slot) ||
+      !ReadRequiredSize(*seeds, "arena_table_slot_count",
+                        kMaximumArenaTableSlots,
+                        &data_seeds.arena_table_slot_count)) {
+    *error = "host ABI profile has invalid data seeds";
+    return false;
+  }
+  if (data_seeds.jni_singleton_bytes != 0x400 ||
+      data_seeds.arena_table_slot_count != 0x400000) {
+    *error = "host ABI profile changed fixed seed allocation sizes";
+    return false;
+  }
+
+  const Json* allocator = RequiredField(profile_json, "native_allocator");
+  const Json* bootstrap =
+      RequiredField(profile_json, "native_pre_jni_bootstrap");
+  if (allocator == nullptr || !allocator->is_object() ||
+      !ReadRva(*allocator, "allocate", &profile->native_allocator.allocate) ||
+      !ReadRva(*allocator, "deallocate",
+               &profile->native_allocator.deallocate) ||
+      bootstrap == nullptr || !bootstrap->is_object() ||
+      !ReadRva(*bootstrap, "registry_initializer",
+               &profile->native_pre_jni_bootstrap.registry_initializer) ||
+      !ReadRva(*bootstrap, "registry_slot",
+               &profile->native_pre_jni_bootstrap.registry_slot) ||
+      !ReadRva(profile_json, "init_array_offset",
+               &profile->init_array_offset) ||
+      !ReadRequiredSize(profile_json, "init_array_count",
+                        kMaximumInitArrayEntries, &profile->init_array_count) ||
+      profile->init_array_count == 0 ||
+      !ParseRanges(profile_json, "constructor_run_ranges",
+                   profile->init_array_count, &profile->constructor_run_ranges,
+                   &profile->constructor_run_range_count) ||
+      !ParseRanges(profile_json, "native_mimalloc_constructor_run_ranges",
+                   profile->init_array_count,
+                   &profile->native_mimalloc_constructor_run_ranges,
+                   &profile->native_mimalloc_constructor_run_range_count) ||
+      !ReadRequiredSize(
+          profile_json, "native_mimalloc_thread_initializer_after_constructor",
+          profile->init_array_count - 1,
+          &profile->native_mimalloc_thread_initializer_after_constructor)) {
+    *error = "host ABI profile has invalid native bootstrap fields";
+    return false;
+  }
+  if (profile->native_allocator.allocate != primary_allocate_rva ||
+      profile->native_allocator.deallocate != free_rva) {
+    *error = "host ABI profile native allocator disagrees with bridges";
+    return false;
+  }
+  std::vector<uintptr_t> writable_slots = {
+      data_seeds.allocator_object_slot,
+      data_seeds.empty_string_slot,
+      data_seeds.jni_singleton_slot,
+      data_seeds.arena_guard_slot,
+      data_seeds.arena_table_slot,
+      profile->native_pre_jni_bootstrap.registry_slot,
+  };
+  // Only an unset optional slot is zero.
+  writable_slots.erase(
+      std::remove(writable_slots.begin(), writable_slots.end(), 0U),
+      writable_slots.end());
+  if (std::any_of(writable_slots.begin(), writable_slots.end(),
+                  [](uintptr_t rva) { return rva % alignof(void*) != 0; })) {
+    *error = "host ABI profile contains an unaligned writable slot";
+    return false;
+  }
+  std::sort(writable_slots.begin(), writable_slots.end());
+  if (std::adjacent_find(writable_slots.begin(), writable_slots.end()) !=
+      writable_slots.end()) {
+    *error = "host ABI profile aliases writable state slots";
+    return false;
+  }
+
+  std::string strategy;
+  if (!ReadRequiredString(profile_json, "default_allocator_strategy",
+                          &strategy) ||
+      strategy != "native_mimalloc") {
+    *error = "host ABI profile must retain native mimalloc";
+    return false;
+  }
+  profile->default_allocator_strategy = HostAllocatorStrategy::kNativeMimalloc;
+  if (const Json* bridges =
+          RequiredField(profile_json, "host_allocator_bridges_supported")) {
+    if (!bridges->is_boolean()) {
+      *error = "host ABI profile has an invalid host_allocator_bridges_supported";
+      return false;
+    }
+    profile->host_allocator_bridges_supported = bridges->get<bool>();
+  }
+  if (!profile->native_allocator.IsValid() ||
+      !profile->HasValidConstructorRanges() ||
+      !profile->HasValidNativeMimallocConstructorRanges() ||
+      !profile->HasValidNativePreJniBootstrap() ||
+      !profile->ShouldInitializeNativeMimallocThreadAfterConstructor(
+          profile->native_mimalloc_thread_initializer_after_constructor)) {
+    *error = "host ABI profile has inconsistent constructor policy";
+    return false;
+  }
+  return true;
+}
+
 std::unique_ptr<OwnedHostAbiProfile> ParseProfile(const Json& root,
                                                   std::string* error) {
   const Json* schema = RequiredField(root, "schema_version");
@@ -465,170 +642,12 @@ std::unique_ptr<OwnedHostAbiProfile> ParseProfile(const Json& root,
     return nullptr;
   }
 
-  const Json* bridge_entries = RequiredField(*profile_json, "bridge_entries");
-  if (bridge_entries == nullptr || !bridge_entries->is_array() ||
-      bridge_entries->size() != 6) {
-    *error = "external host ABI profile has an invalid bridge table";
+  if (!ParseProfileBody(*profile_json, false, &owned->profile, &owned->labels,
+                        error)) {
+    *error = "external " + *error;
     return nullptr;
   }
-  std::array<bool, 5> observed_kinds{};
-  std::vector<uintptr_t> observed_rvas;
-  std::vector<std::string> observed_labels;
-  uintptr_t primary_allocate_rva = 0;
-  uintptr_t free_rva = 0;
-  for (const Json& entry : *bridge_entries) {
-    std::string kind_name;
-    std::string label;
-    uintptr_t rva = 0;
-    if (!entry.is_object() || !ReadRva(entry, "rva", &rva) ||
-        !ReadRequiredString(entry, "kind", &kind_name) ||
-        !ReadRequiredString(entry, "label", &label) || !IsSafeLabel(label)) {
-      *error = "external host ABI profile has an invalid bridge entry";
-      return nullptr;
-    }
-    const std::optional<HostBridgeKind> kind = ParseBridgeKind(kind_name);
-    const std::optional<HostBridgeKind> expected_kind =
-        ExpectedKindForLabel(label);
-    if (!kind.has_value() || !expected_kind.has_value() ||
-        *kind != *expected_kind ||
-        std::find(observed_rvas.begin(), observed_rvas.end(), rva) !=
-            observed_rvas.end() ||
-        std::find(observed_labels.begin(), observed_labels.end(), label) !=
-            observed_labels.end()) {
-      *error = "external host ABI profile has an unknown or duplicate bridge";
-      return nullptr;
-    }
-    const std::size_t index = owned->profile.bridge_entry_count++;
-    owned->labels[index] = std::move(label);
-    owned->profile.bridge_entries[index] = {rva, *kind, {}};
-    observed_rvas.push_back(rva);
-    observed_labels.push_back(owned->labels[index]);
-    observed_kinds[static_cast<std::size_t>(*kind)] = true;
-    if (owned->labels[index] == "allocate") {
-      primary_allocate_rva = rva;
-    } else if (owned->labels[index] == "free") {
-      free_rva = rva;
-    }
-  }
-  if (!std::all_of(observed_kinds.begin(), observed_kinds.end(),
-                   [](bool observed) { return observed; })) {
-    *error = "external host ABI profile is missing a required bridge kind";
-    return nullptr;
-  }
-
-  const Json* seeds = RequiredField(*profile_json, "data_seeds");
-  if (seeds == nullptr || !seeds->is_object() ||
-      !ReadRva(*seeds, "allocator_object_slot",
-               &owned->profile.data_seeds.allocator_object_slot) ||
-      !ReadRva(*seeds, "empty_string_slot",
-               &owned->profile.data_seeds.empty_string_slot) ||
-      !ReadRva(*seeds, "jni_singleton_slot",
-               &owned->profile.data_seeds.jni_singleton_slot) ||
-      !ReadRequiredSize(*seeds, "jni_singleton_bytes",
-                        kMaximumSeedAllocationBytes,
-                        &owned->profile.data_seeds.jni_singleton_bytes) ||
-      !ReadRva(*seeds, "arena_initializer",
-               &owned->profile.data_seeds.arena_initializer) ||
-      !ReadRva(*seeds, "allocator_thread_initializer",
-               &owned->profile.data_seeds.allocator_thread_initializer) ||
-      !ReadRva(*seeds, "arena_guard_slot",
-               &owned->profile.data_seeds.arena_guard_slot) ||
-      !ReadRva(*seeds, "arena_table_slot",
-               &owned->profile.data_seeds.arena_table_slot) ||
-      !ReadRequiredSize(*seeds, "arena_table_slot_count",
-                        kMaximumArenaTableSlots,
-                        &owned->profile.data_seeds.arena_table_slot_count)) {
-    *error = "external host ABI profile has invalid data seeds";
-    return nullptr;
-  }
-  if (owned->profile.data_seeds.jni_singleton_bytes != 0x400 ||
-      owned->profile.data_seeds.arena_table_slot_count != 0x400000) {
-    *error = "external host ABI profile changed fixed seed allocation sizes";
-    return nullptr;
-  }
-
-  const Json* allocator = RequiredField(*profile_json, "native_allocator");
-  const Json* bootstrap =
-      RequiredField(*profile_json, "native_pre_jni_bootstrap");
-  if (allocator == nullptr || !allocator->is_object() ||
-      !ReadRva(*allocator, "allocate",
-               &owned->profile.native_allocator.allocate) ||
-      !ReadRva(*allocator, "deallocate",
-               &owned->profile.native_allocator.deallocate) ||
-      bootstrap == nullptr || !bootstrap->is_object() ||
-      !ReadRva(*bootstrap, "registry_initializer",
-               &owned->profile.native_pre_jni_bootstrap.registry_initializer) ||
-      !ReadRva(*bootstrap, "registry_slot",
-               &owned->profile.native_pre_jni_bootstrap.registry_slot) ||
-      !ReadRva(*profile_json, "init_array_offset",
-               &owned->profile.init_array_offset) ||
-      !ReadRequiredSize(*profile_json, "init_array_count",
-                        kMaximumInitArrayEntries,
-                        &owned->profile.init_array_count) ||
-      owned->profile.init_array_count == 0 ||
-      !ParseRanges(*profile_json, "constructor_run_ranges",
-                   owned->profile.init_array_count,
-                   &owned->profile.constructor_run_ranges,
-                   &owned->profile.constructor_run_range_count) ||
-      !ParseRanges(
-          *profile_json, "native_mimalloc_constructor_run_ranges",
-          owned->profile.init_array_count,
-          &owned->profile.native_mimalloc_constructor_run_ranges,
-          &owned->profile.native_mimalloc_constructor_run_range_count) ||
-      !ReadRequiredSize(
-          *profile_json, "native_mimalloc_thread_initializer_after_constructor",
-          owned->profile.init_array_count - 1,
-          &owned->profile
-               .native_mimalloc_thread_initializer_after_constructor)) {
-    *error = "external host ABI profile has invalid native bootstrap fields";
-    return nullptr;
-  }
-  if (owned->profile.native_allocator.allocate != primary_allocate_rva ||
-      owned->profile.native_allocator.deallocate != free_rva) {
-    *error =
-        "external host ABI profile native allocator disagrees with bridges";
-    return nullptr;
-  }
-  std::array<uintptr_t, 6> writable_slots = {
-      owned->profile.data_seeds.allocator_object_slot,
-      owned->profile.data_seeds.empty_string_slot,
-      owned->profile.data_seeds.jni_singleton_slot,
-      owned->profile.data_seeds.arena_guard_slot,
-      owned->profile.data_seeds.arena_table_slot,
-      owned->profile.native_pre_jni_bootstrap.registry_slot,
-  };
-  if (std::any_of(writable_slots.begin(), writable_slots.end(),
-                  [](uintptr_t rva) { return rva % alignof(void*) != 0; })) {
-    *error = "external host ABI profile contains an unaligned writable slot";
-    return nullptr;
-  }
-  std::sort(writable_slots.begin(), writable_slots.end());
-  if (std::adjacent_find(writable_slots.begin(), writable_slots.end()) !=
-      writable_slots.end()) {
-    *error = "external host ABI profile aliases writable state slots";
-    return nullptr;
-  }
-
-  std::string strategy;
-  if (!ReadRequiredString(*profile_json, "default_allocator_strategy",
-                          &strategy) ||
-      strategy != "native_mimalloc") {
-    *error = "external host ABI profile must retain native mimalloc";
-    return nullptr;
-  }
-  owned->profile.default_allocator_strategy =
-      HostAllocatorStrategy::kNativeMimalloc;
   owned->BindViews();
-  if (!owned->profile.native_allocator.IsValid() ||
-      !owned->profile.HasValidConstructorRanges() ||
-      !owned->profile.HasValidNativeMimallocConstructorRanges() ||
-      !owned->profile.HasValidNativePreJniBootstrap() ||
-      !owned->profile.ShouldInitializeNativeMimallocThreadAfterConstructor(
-          owned->profile
-              .native_mimalloc_thread_initializer_after_constructor)) {
-    *error = "external host ABI profile has inconsistent constructor policy";
-    return nullptr;
-  }
   // The verified constructor layout is the same on both guest ABIs. Payloads
   // differ in the order of the four leading constructors, and the guest ABIs
   // differ in the index the native replay starts at.
@@ -859,6 +878,7 @@ bool ValidateCanaryRunId(std::string_view run_id, std::string_view payload_id,
 struct CanaryEvidence {
   std::string sha256;
   std::string run_id;
+  bool passed = false;
 };
 
 bool ValidateCanaryAttestation(const std::string& attestation_path,
@@ -893,7 +913,7 @@ bool ValidateCanaryAttestation(const std::string& attestation_path,
   if (schema == nullptr || !ReadSize(*schema, 1, &schema_version) ||
       schema_version != 1 ||
       !ReadRequiredString(attestation, "status", &status) ||
-      status != "passed" ||
+      (status != "passed" && status != "not-passed") ||
       !ReadRequiredString(attestation, "canary_tier", &canary_tier) ||
       canary_tier != "C" || !ReadRequiredSize(attestation, "run", 2, &run) ||
       run != expected_run ||
@@ -918,7 +938,9 @@ bool ValidateCanaryAttestation(const std::string& attestation_path,
       attestation_runtime_build_id != runtime_build_id ||
       !ReadRequiredString(attestation, "readiness_log_sha256",
                           &readiness_log_sha256) ||
-      !IsLowerHex(readiness_log_sha256, 64)) {
+      // A run that did not pass has no log to bind.
+      (status == "passed" ? !IsLowerHex(readiness_log_sha256, 64)
+                          : !readiness_log_sha256.empty())) {
     *error = "canary attestation does not match the exact approval evidence";
     return false;
   }
@@ -929,6 +951,7 @@ bool ValidateCanaryAttestation(const std::string& attestation_path,
     return false;
   }
   evidence->run_id = std::move(run_id);
+  evidence->passed = status == "passed";
   return true;
 }
 
@@ -983,7 +1006,7 @@ bool ValidateReceipt(const std::string& receipt_path,
                           &payload_fingerprint) ||
       !ReadRequiredString(receipt, "canary_tier", &canary_tier) ||
       !ReadRequiredSize(receipt, "successful_runs", 2, &successful_runs) ||
-      successful_runs != 2 || canary_tier != "C" ||
+      canary_tier != "C" ||
       receipt_build_id != build_id ||
       receipt_payload_path != canonical_payload_path ||
       receipt_payload_sha256 != payload_sha256 ||
@@ -1040,6 +1063,14 @@ bool ValidateReceipt(const std::string& receipt_path,
   }
   if (canary_evidence[0].run_id == canary_evidence[1].run_id) {
     *error = "approval receipt canary attestations reuse one run ID";
+    return false;
+  }
+  const std::size_t passed_runs =
+      static_cast<std::size_t>(canary_evidence[0].passed) +
+      static_cast<std::size_t>(canary_evidence[1].passed);
+  if (successful_runs != passed_runs) {
+    *error =
+        "approval receipt does not authorize the exact ABI profile and payload";
     return false;
   }
 
@@ -1343,6 +1374,77 @@ void ResetLoadedExternalHostAbiProfilesForTesting() noexcept {
     unregistered.push_back(std::move(profile));
   }
   g_external_profiles.clear();
+}
+
+struct HostAbiProfileCatalog::Entry {
+  HostAbiProfile profile;
+  std::string build_id;
+  std::array<std::string, kMaxHostBridgeEntries> labels;
+};
+
+HostAbiProfileCatalog::HostAbiProfileCatalog() = default;
+HostAbiProfileCatalog::~HostAbiProfileCatalog() = default;
+HostAbiProfileCatalog::HostAbiProfileCatalog(HostAbiProfileCatalog&&) noexcept =
+    default;
+HostAbiProfileCatalog& HostAbiProfileCatalog::operator=(
+    HostAbiProfileCatalog&&) noexcept = default;
+
+HostAbiProfileCatalog HostAbiProfileCatalog::Parse(
+    std::string_view catalog_json) {
+  HostAbiProfileCatalog catalog;
+  const Json document = Json::parse(catalog_json.begin(), catalog_json.end(),
+                                    nullptr, false);
+  if (document.is_discarded() || !document.is_object() ||
+      !document.contains("profiles") || !document["profiles"].is_array()) {
+    catalog.errors_.push_back("the compatibility catalog has no profile list");
+    return catalog;
+  }
+  for (const Json& entry : document["profiles"]) {
+    if (!entry.is_object() || !entry.contains("host_abi_profile")) continue;
+    auto parsed = std::make_unique<Entry>();
+    const Json& profile_json = entry["host_abi_profile"];
+    std::string nested_build_id;
+    std::string error;
+    if (!ReadRequiredString(entry, "elf_build_id", &parsed->build_id) ||
+        !IsValidBuildId(parsed->build_id) ||
+        parsed->build_id != Lowercase(parsed->build_id)) {
+      error = "invalid Build ID";
+    } else if (!profile_json.is_object() ||
+               !ReadRequiredString(profile_json, "elf_build_id",
+                                   &nested_build_id) ||
+               nested_build_id != parsed->build_id) {
+      error = "host ABI profile names a different Build ID";
+    } else if (catalog.Find(parsed->build_id) != nullptr) {
+      error = "listed twice";
+    } else {
+      ParseProfileBody(profile_json, true, &parsed->profile, &parsed->labels,
+                       &error);
+    }
+    if (!error.empty()) {
+      const Json* build_id = RequiredField(entry, "elf_build_id");
+      catalog.errors_.push_back(
+          (build_id != nullptr && build_id->is_string()
+               ? build_id->get<std::string>()
+               : std::string("an entry")) +
+          ": " + error);
+      continue;
+    }
+    parsed->profile.elf_build_id = parsed->build_id;
+    for (std::size_t index = 0; index < parsed->profile.bridge_entry_count;
+         ++index) {
+      parsed->profile.bridge_entries[index].label = parsed->labels[index];
+    }
+    catalog.entries_.push_back(std::move(parsed));
+  }
+  return catalog;
+}
+
+const HostAbiProfile* HostAbiProfileCatalog::Find(
+    std::string_view build_id) const noexcept {
+  for (const auto& entry : entries_) {
+    if (entry->build_id == build_id) return &entry->profile;
+  }
+  return nullptr;
 }
 
 }  // namespace mocktail::compat

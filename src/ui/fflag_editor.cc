@@ -9,7 +9,6 @@
 #include <vector>
 
 #include "accessible_rows.h"
-#include "icon_names.h"
 #include "runtime/runtime_config_store.h"
 #include "ui/fflag_presets.h"
 
@@ -541,7 +540,7 @@ void OnAdd(GtkButton* button, gpointer data) {
     return;
   }
   AddCatalogFlag(target, *row_data->flag);
-  gtk_button_set_icon_name(button, "object-select-symbolic");
+  gtk_button_set_icon_name(button, "nightcap-check-symbolic");
   gtk_widget_set_tooltip_text(GTK_WIDGET(button), "Added");
   SetAccessibleLabel(GTK_WIDGET(button), row_data->name + " added");
   gtk_widget_set_sensitive(GTK_WIDGET(button), FALSE);
@@ -557,7 +556,7 @@ GtkWidget* CatalogFlagRow(Editor* editor, const CatalogFlag& flag,
                                 Escaped(flag.summary).c_str());
   const bool added = target != nullptr && HasCatalogFlag(*target, flag);
   GtkWidget* add = gtk_button_new_from_icon_name(
-      added ? "object-select-symbolic" : "list-add-symbolic");
+      added ? "nightcap-check-symbolic" : "nightcap-plus-symbolic");
   gtk_widget_add_css_class(add, "flat");
   gtk_widget_add_css_class(add, "circular");
   gtk_widget_set_tooltip_text(add, added ? "Added" : "Add to the preset");
@@ -609,8 +608,7 @@ void OnAddFlags(GtkWidget*, gpointer data) {
 GtkWidget* EmptyPage(const char* icon, const char* title,
                      const char* description) {
   GtkWidget* status = adw_status_page_new();
-  adw_status_page_set_icon_name(ADW_STATUS_PAGE(status),
-                                ThemedIconName(icon).c_str());
+  adw_status_page_set_icon_name(ADW_STATUS_PAGE(status), icon);
   adw_status_page_set_title(ADW_STATUS_PAGE(status), title);
   adw_status_page_set_description(ADW_STATUS_PAGE(status), description);
   return status;
@@ -620,7 +618,7 @@ GtkWidget* PresetPage(Editor* editor) {
   const Preset* preset = Shown(editor);
   const std::vector<PresetRow> rows = PresetRows(*preset);
   if (rows.empty()) {
-    GtkWidget* status = EmptyPage("flag-symbolic", "No Flags Yet",
+    GtkWidget* status = EmptyPage("nightcap-flag-symbolic", "No Flags Yet",
                                   "Roblox uses its own settings.");
     GtkWidget* add = gtk_button_new_with_label("Add Flags");
     gtk_widget_add_css_class(add, "pill");
@@ -645,7 +643,7 @@ GtkWidget* PresetPage(Editor* editor) {
   }
   GtkWidget* add = adw_button_row_new();
   adw_preferences_row_set_title(ADW_PREFERENCES_ROW(add), "Add Flags");
-  adw_button_row_set_start_icon_name(ADW_BUTTON_ROW(add), "list-add-symbolic");
+  adw_button_row_set_start_icon_name(ADW_BUTTON_ROW(add), "nightcap-plus-symbolic");
   g_signal_connect(add, "activated", G_CALLBACK(OnAddFlags), editor);
   adw_preferences_group_add(ADW_PREFERENCES_GROUP(group), add);
   adw_preferences_page_add(ADW_PREFERENCES_PAGE(page),
@@ -656,7 +654,7 @@ GtkWidget* PresetPage(Editor* editor) {
 GtkWidget* FlagsPage(Editor* editor,
                      const std::vector<const CatalogFlag*>& flags) {
   if (flags.empty()) {
-    return EmptyPage("edit-find-symbolic", "No Results",
+    return EmptyPage("nightcap-search-symbolic", "No Results",
                      "Try a different word, like fps or memory.");
   }
   const Preset* target = Target(editor);
@@ -764,7 +762,7 @@ void Refresh(Editor* editor) {
   for (const Preset& preset : editor->presets.presets) {
     const bool active = preset.name == editor->presets.active;
     GtkWidget* row = SidebarRow(
-        active ? "object-select-symbolic" : nullptr, preset.name,
+        active ? "nightcap-check-symbolic" : nullptr, preset.name,
         active ? "In use" : std::to_string(PresetRows(preset).size()), false);
     g_object_set_data_full(G_OBJECT(row), "preset",
                            g_strdup(preset.name.c_str()), g_free);
@@ -774,7 +772,7 @@ void Refresh(Editor* editor) {
     }
   }
   GtkWidget* create =
-      SidebarRow("list-add-symbolic", "New Preset", "", true);
+      SidebarRow("nightcap-plus-symbolic", "New Preset", "", true);
   g_object_set_data(G_OBJECT(create), "new", GINT_TO_POINTER(1));
   // An action, not a page: moving focus onto it must not open the prompt.
   gtk_list_box_row_set_selectable(GTK_LIST_BOX_ROW(create), FALSE);
@@ -1105,8 +1103,7 @@ GtkWidget* BuildSidebar(Editor* editor) {
   for (const FlagGroup& group : FlagGroups()) {
     const std::string count =
         std::to_string(FindFlags(group.name, "").size());
-    GtkWidget* row = SidebarRow(
-        ThemedIconName(std::string(group.icon_name)).c_str(),
+    GtkWidget* row = SidebarRow(std::string(group.icon_name).c_str(),
                                 std::string(group.name), count, false);
     g_object_set_data(G_OBJECT(row), "group",
                       const_cast<char*>(group.name.data()));
@@ -1161,7 +1158,7 @@ GtkWidget* BuildContent(Editor* editor) {
   g_menu_append(menu, "Delete…", "editor.delete");
   editor->menu = gtk_menu_button_new();
   gtk_menu_button_set_icon_name(GTK_MENU_BUTTON(editor->menu),
-                                "view-more-symbolic");
+                                "nightcap-more-symbolic");
   gtk_menu_button_set_menu_model(GTK_MENU_BUTTON(editor->menu),
                                  G_MENU_MODEL(menu));
   gtk_widget_set_tooltip_text(editor->menu, "Preset");

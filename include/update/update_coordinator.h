@@ -21,9 +21,6 @@ struct UpdatePaths {
   std::filesystem::path state_root;
   std::filesystem::path compatibility_manifest;
   std::filesystem::path signing_trust_manifest;
-  std::filesystem::path download_sources_manifest;
-  // One HostAbi sidecar, or a directory holding one per supported build.
-  std::filesystem::path host_abi_reference_profile;
   std::filesystem::path runtime_binary;
   // Optional packaging wrapper; runtime_binary identifies the actual ELF.
   std::filesystem::path runtime_launcher;
@@ -31,6 +28,8 @@ struct UpdatePaths {
 
 struct UpdateRequest {
   bool startup_preflight = false;
+  // Startup otherwise keeps a runnable Roblox and installs nothing.
+  bool install_waiting = false;
   bool check_latest = true;
   bool run_canary = true;
   bool download_only = false;
@@ -45,8 +44,11 @@ struct UpdateRequest {
 
 struct UpdateResult {
   bool changed = false;
-  // A newer Roblox is published; Roblox's servers reject the active client.
+  // The active payload is older than the supported pin or a published release.
   bool stale = false;
+  // A newer Roblox has been seen published, so joins can be refused. Being
+  // behind the pin alone does not count.
+  bool outdated = false;
   std::string payload_id;
   std::string message;
   std::vector<std::string> warnings;
@@ -55,8 +57,7 @@ struct UpdateResult {
   explicit operator bool() const { return error.empty(); }
 };
 
-// Best first. The installed payload is never a plan: it is the fallback, so a
-// rejected candidate cannot pin the user to a version the catalog moved past.
+// The one build to install, the newest known; no older build follows it.
 struct UpdateCandidatePlan {
   ExpectedPayloadIdentity identity;
   bool exact_supported = false;
@@ -65,14 +66,14 @@ struct UpdateCandidatePlan {
   std::string origin;
 };
 
-// Newest supported profile whose own bytes an available sidecar describes,
-// with `sidecar` set to that file. `location` is one sidecar or a directory
-// of them. A library picked any other way cannot pass the derivation's own
-// reference check.
-std::optional<SupportedPayloadProfile> ResolveReferenceProfile(
-    const std::filesystem::path& location,
+// The catalog reference of the newest supported build. A library picked any
+// other way cannot pass the derivation's own reference check. With
+// `payloads`, one already staged there wins over a newer one that would have
+// to be downloaded.
+std::optional<CatalogReference> ResolveReferenceProfile(
+    const std::vector<CatalogReference>& references,
     const std::vector<SupportedPayloadProfile>& profiles,
-    std::filesystem::path* sidecar);
+    const std::filesystem::path& payloads = {});
 
 // `latest` is null when the provider could not be consulted. `current` is the
 // runnable payload (empty when there is none) and `installed` is whatever the
@@ -81,6 +82,40 @@ std::vector<UpdateCandidatePlan> PlanUpdateCandidates(
     const std::vector<SupportedPayloadProfile>& profiles,
     const SupportedPayloadProfile& preferred, const ProviderVersion* latest,
     const PayloadStoreResult& current, const PayloadStoreResult& installed);
+
+// Guest-ABI native libraries the candidate payload's APKs ship that the
+// reference payload's did not, other than those Nightcap loads itself. Empty
+// when the reference has no APKs to compare against.
+std::vector<std::string> NewNativeLibraries(
+    const std::filesystem::path& reference_payload,
+    const std::filesystem::path& candidate_payload, std::string* error);
+
+// True when a compatibility manifest's profile has no FMOD output-device
+// bridge, so an approved build keeps no audio device menu. False when the
+// manifest cannot be read.
+bool LacksFmodBridge(const std::filesystem::path& compatibility_manifest);
+
+// True when `current` was approved by probation and its payload lacks the
+// voice chat library its APK ships, or its profile lacks the FMOD bridge.
+// Nothing restages the newest Roblox, so these are repaired in place.
+bool NeedsRepair(const PayloadStoreResult& current);
+
+// Restages `staged` from its own APKs when they ship librobloxwebrtc.so and
+// the payload, staged before Nightcap kept that library, lacks it. Returns
+// `staged` unchanged when there is nothing to add.
+PayloadStoreResult AddMissingVoiceLibrary(
+    const UpdatePaths& paths, const PayloadStoreResult& staged,
+    const ExpectedPayloadIdentity& identity,
+    const std::filesystem::path& workspace);
+
+// An installed updater launches <prefix>/bin/mocktail, which a package may make
+// a wrapper with no build ID, so the runtime beside the updater identifies the
+// build.
+struct RuntimeLocation {
+  std::filesystem::path launcher;
+  std::filesystem::path binary;
+};
+RuntimeLocation LocateRuntime(const std::filesystem::path& updater);
 
 UpdateResult RunUpdate(const UpdatePaths& paths, const UpdateRequest& request,
                        const ApkProvider* source = nullptr);

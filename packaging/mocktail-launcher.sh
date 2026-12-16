@@ -505,8 +505,6 @@ CheckSystem() {
   Die "missing bundled Android validation tools"
 [[ -r "${METADATA_DIR}/roblox_compatibility.json" ]] ||
   Die "missing compatibility manifest"
-[[ -r "${METADATA_DIR}/roblox_host_abi_reference.json" ]] ||
-  Die "missing native HostAbi reference profile"
 
 CheckBundleAbi
 ConfigureStandaloneEnvironment
@@ -535,8 +533,6 @@ export MOCKTAIL_PROJECT_ROOT="${RUNTIME_ROOT}"
 export MOCKTAIL_COMPATIBILITY_MANIFEST="${METADATA_DIR}/roblox_compatibility.json"
 export MOCKTAIL_UPDATE_COMPATIBILITY_PATH="${METADATA_DIR}/roblox_compatibility.json"
 export MOCKTAIL_UPDATE_SIGNING_TRUST_PATH="${METADATA_DIR}/roblox_signing_certificates.json"
-export MOCKTAIL_UPDATE_DOWNLOAD_SOURCES_PATH="${METADATA_DIR}/roblox_download_sources.json"
-export MOCKTAIL_UPDATE_HOST_ABI_REFERENCE="${METADATA_DIR}/roblox_host_abi_reference.json"
 export MOCKTAIL_UPDATE_HELPER="${UPDATE_HELPER}"
 export MOCKTAIL_UPDATE_CANARY_BIN="${MAIN_BINARY}"
 export MOCKTAIL_BIN="${MAIN_BINARY}"

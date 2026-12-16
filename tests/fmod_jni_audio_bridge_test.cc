@@ -233,14 +233,13 @@ TEST(FmodJniAudioBridgeTest, RunsExactJavaContractThroughSdlSink) {
   EXPECT_TRUE(shutdown_status.ok()) << shutdown_status.message();
 }
 
-TEST(FmodJniAudioBridgeTest, RejectsUnavailableConfiguredOutput) {
+TEST(FmodJniAudioBridgeTest, StartsOnTheDefaultOutputWhenTheConfiguredOneIsGone) {
   ASSERT_EQ(setenv("MOCKTAIL_AUDIO_OUTPUT_DEVICE",
                    "Mocktail device that cannot exist", 1),
             0);
   jnivm::VM vm;
   const Status status = InstallFmodJniAudioBridge(&vm);
-  EXPECT_EQ(status.code(), StatusCode::kUnavailable);
-  EXPECT_NE(status.message().find("unavailable"), std::string::npos);
+  EXPECT_TRUE(status.ok()) << status.message();
   if (status.ok()) {
     EXPECT_TRUE(ShutdownFmodJniAudioBridge(&vm).ok());
   }
@@ -736,7 +735,7 @@ TEST(SdlAudioCaptureTest, ResolvesDefaultIdAndUnambiguousDeviceNames) {
 
   const Status ambiguous =
       ResolveSdlRecordingDevice("USB Microphone", devices, &id, &name);
-  EXPECT_EQ(ambiguous.code(), StatusCode::kInvalidArgument);
+  EXPECT_EQ(ambiguous.code(), StatusCode::kUnavailable);
   const Status unavailable =
       ResolveSdlRecordingDevice("Missing Microphone", devices, &id, &name);
   EXPECT_EQ(unavailable.code(), StatusCode::kUnavailable);

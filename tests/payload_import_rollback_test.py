@@ -129,8 +129,7 @@ class PayloadImportRollbackTest(unittest.TestCase):
             archive.writestr('lib/x86_64/libroblox.so', b'NEW-LIBRARY')
 
     def active_path(self, component):
-        directory = 'config' if component == 'roblox_payload.json' else 'rbx_bin'
-        return self.project / directory / component
+        return self.project / 'rbx_bin' / component
 
     def create_previous(self, components=COMPONENTS):
         shutil.rmtree(self.project / 'rbx_bin', ignore_errors=True)

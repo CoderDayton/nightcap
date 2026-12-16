@@ -1,6 +1,8 @@
 #include "runtime/owned_pthread.h"
 
 #include <gtest/gtest.h>
+#include <sys/resource.h>
+#include <unistd.h>
 
 #include <atomic>
 #include <chrono>
@@ -120,6 +122,30 @@ TEST(OwnedPthreadTest, DeferredCancellationNeverConvertsToDetach) {
   EXPECT_TRUE(worker.joinable());
   probe.release.store(true, std::memory_order_release);
   EXPECT_TRUE(worker.WaitFor(1000, 1).joined());
+}
+
+TEST(DetachedThreadTest, RunsTheWork) {
+  std::atomic<bool> ran{false};
+  ASSERT_TRUE(StartDetachedThread([&ran] { ran.store(true); }));
+  const auto deadline =
+      std::chrono::steady_clock::now() + std::chrono::seconds(5);
+  while (!ran.load() && std::chrono::steady_clock::now() < deadline) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+  }
+  EXPECT_TRUE(ran.load());
+}
+
+TEST(DetachedThreadDeathTest, ReportsAFailedStartInsteadOfAborting) {
+  if (geteuid() == 0) {
+    GTEST_SKIP() << "RLIMIT_NPROC does not limit root";
+  }
+  EXPECT_EXIT(
+      {
+        const rlimit none{};
+        setrlimit(RLIMIT_NPROC, &none);
+        _exit(StartDetachedThread([] {}) ? 1 : 0);
+      },
+      testing::ExitedWithCode(0), "");
 }
 
 TEST(OwnedPthreadTest, WaitStatusNamesAreStable) {

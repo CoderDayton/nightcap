@@ -83,6 +83,7 @@ Makefile.cmake
 *.log
 *.core
 core
+!src/plugins/core/
 core.*
 vgcore.*
 
@@ -142,6 +143,7 @@ desktop.ini
 .env.*
 !.env.example
 *.pem
+/.release-keys/
 cookies*.txt
 *credentials*
 *secret*
@@ -180,3 +182,4 @@ lsan.log*
 
 # Working plans, not part of the shipped documentation
 /docs/plans/
+docs/internal

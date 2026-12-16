@@ -4,8 +4,11 @@
 #include <jni.h>
 
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <vector>
+
+#include "runtime/roblox_mouse_behavior_query.h"
 
 namespace mocktail {
 namespace runtime {
@@ -135,7 +138,7 @@ struct RobloxInputSymbols {
   NativeGamepadDisconnectEventFn gamepad_disconnect_event = nullptr;
   NativeGetMainWindowIsMouseLockedCenterFn
       get_main_window_is_mouse_locked_center = nullptr;
-  std::uint8_t* mouse_lock_compare = nullptr;
+  std::optional<MouseBehaviorRead> mouse_behavior;
   NativePassVector3Fn pass_accelerometer_change = nullptr;
   NativePassVector3Fn pass_gravity_change = nullptr;
   NativePassGyroscopeChangeFn pass_gyroscope_change = nullptr;

@@ -3,6 +3,7 @@
 
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace mocktail::compat {
 
@@ -18,6 +19,10 @@ struct BuildIdResult {
 BuildIdResult ReadElfBuildId(const std::string& path);
 
 bool IsValidBuildId(std::string_view build_id) noexcept;
+
+// Names of the undefined dynamic symbols of an ELF64 file. Empty when the
+// file is missing or is not a well-formed ELF64 file.
+std::vector<std::string> ReadElfUndefinedImports(const std::string& path);
 
 }  // namespace mocktail::compat
 

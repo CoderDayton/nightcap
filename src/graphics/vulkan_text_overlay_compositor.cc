@@ -7,6 +7,7 @@
 #include <libplacebo/vulkan.h>
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
@@ -21,6 +22,7 @@
 #include <vector>
 
 #include "mocktail/graphics/text_overlay_frame.h"
+#include "overlay_layer_slots.h"
 
 namespace mocktail {
 namespace graphics {
@@ -32,6 +34,8 @@ using OverlayQueryFn = bool (*)(MocktailTextOverlayFrameInfo* frame);
 using OverlayCopyFn = bool (*)(std::uint64_t revision, void* rgba,
                                std::size_t rgba_capacity);
 using OverlayMayPresentFn = bool (*)();
+using OverlayQueryLayersFn =
+    std::uint32_t (*)(MocktailTextOverlayFrameInfo* frames, std::uint32_t capacity);
 
 template <typename Function>
 Function ResolveDeviceFunction(PFN_vkGetDeviceProcAddr get_device_proc_addr,
@@ -176,23 +180,32 @@ struct VulkanTextOverlayCompositor::Impl {
     pl_log log = nullptr;
     pl_vulkan vulkan = nullptr;
     pl_dispatch dispatch = nullptr;
-    pl_tex source = nullptr;
+    struct Layer {
+      pl_tex texture = nullptr;
+      std::uint64_t revision = 0;
+      std::uint32_t width = 0;
+      std::uint32_t height = 0;
+    };
+    std::array<Layer, kNightcapTextOverlayMaxLayers> layers{};
     // Reused for every upload; cleared after each, but keeps its capacity.
     std::vector<std::uint8_t> source_pixels;
-    std::uint64_t source_revision = 0;
-    std::uint32_t source_width = 0;
-    std::uint32_t source_height = 0;
     bool enabled = true;
     bool dispatch_failure_logged = false;
     std::vector<QueueState> queues;
     std::vector<std::unique_ptr<SwapchainState>> swapchains;
   };
 
+  struct LayerDraw {
+    std::uint32_t slot = 0;
+    pl_rect2df source_rect{};
+    pl_rect2d target_rect{};
+  };
+
   struct WorkItem {
     SwapchainState* swapchain = nullptr;
     ImageState* image = nullptr;
-    pl_rect2df source_rect{};
-    pl_rect2d target_rect{};
+    std::array<LayerDraw, kNightcapTextOverlayMaxLayers> draws{};
+    std::uint32_t draw_count = 0;
   };
 
   std::mutex mutex;
@@ -203,6 +216,7 @@ struct VulkanTextOverlayCompositor::Impl {
           dlsym(RTLD_DEFAULT, "mocktail_text_overlay_may_present"));
   OverlayQueryFn overlay_query = nullptr;
   OverlayCopyFn overlay_copy = nullptr;
+  OverlayQueryLayersFn overlay_query_layers = nullptr;
 
   static void LockQueue(void* context, std::uint32_t, std::uint32_t) {
     if (context != nullptr) {
@@ -259,6 +273,10 @@ struct VulkanTextOverlayCompositor::Impl {
     if (overlay_copy == nullptr) {
       overlay_copy = reinterpret_cast<OverlayCopyFn>(
           dlsym(RTLD_DEFAULT, "mocktail_text_overlay_copy"));
+    }
+    if (overlay_query_layers == nullptr) {
+      overlay_query_layers = reinterpret_cast<OverlayQueryLayersFn>(
+          dlsym(RTLD_DEFAULT, "nightcap_text_overlay_query_layers"));
     }
     return overlay_query != nullptr && overlay_copy != nullptr;
   }
@@ -360,8 +378,10 @@ struct VulkanTextOverlayCompositor::Impl {
       DestroySwapchainResources(device, swapchain.get(), false);
     }
     device->swapchains.clear();
-    if (device->source != nullptr && device->vulkan != nullptr) {
-      pl_tex_destroy(device->vulkan->gpu, &device->source);
+    for (DeviceState::Layer& layer : device->layers) {
+      if (layer.texture != nullptr && device->vulkan != nullptr) {
+        pl_tex_destroy(device->vulkan->gpu, &layer.texture);
+      }
     }
     if (device->dispatch != nullptr) {
       pl_dispatch_destroy(&device->dispatch);
@@ -374,16 +394,14 @@ struct VulkanTextOverlayCompositor::Impl {
     }
   }
 
-  bool EnsureSource(DeviceState* device,
+  bool EnsureSource(DeviceState* device, DeviceState::Layer* layer,
                     const MocktailTextOverlayFrameInfo& frame) {
     if (device == nullptr || device->vulkan == nullptr ||
         overlay_copy == nullptr) {
       return false;
     }
-    if (device->source != nullptr &&
-        device->source_revision == frame.revision &&
-        device->source_width == frame.width &&
-        device->source_height == frame.height) {
+    if (layer->texture != nullptr && layer->revision == frame.revision &&
+        layer->width == frame.width && layer->height == frame.height) {
       return true;
     }
 
@@ -404,17 +422,17 @@ struct VulkanTextOverlayCompositor::Impl {
     }
 
     bool uploaded = false;
-    if (device->source != nullptr && device->source_width == frame.width &&
-        device->source_height == frame.height) {
+    if (layer->texture != nullptr && layer->width == frame.width &&
+        layer->height == frame.height) {
       pl_tex_transfer_params transfer{};
-      transfer.tex = device->source;
+      transfer.tex = layer->texture;
       transfer.row_pitch = frame.row_bytes;
       transfer.ptr = pixels.data();
       transfer.no_import = true;
       uploaded = pl_tex_upload(device->vulkan->gpu, &transfer);
     } else {
-      if (device->source != nullptr) {
-        pl_tex_destroy(device->vulkan->gpu, &device->source);
+      if (layer->texture != nullptr) {
+        pl_tex_destroy(device->vulkan->gpu, &layer->texture);
       }
       const pl_fmt format = pl_find_fmt(device->vulkan->gpu, PL_FMT_UNORM, 4, 8,
                                         8, PL_FMT_CAP_SAMPLEABLE);
@@ -426,30 +444,87 @@ struct VulkanTextOverlayCompositor::Impl {
         texture.sampleable = true;
         texture.host_writable = true;
         texture.initial_data = pixels.data();
-        device->source = pl_tex_create(device->vulkan->gpu, &texture);
+        layer->texture = pl_tex_create(device->vulkan->gpu, &texture);
       }
-      uploaded = device->source != nullptr;
+      uploaded = layer->texture != nullptr;
     }
     SecureClear(&pixels);
     if (!uploaded) {
-      device->source_revision = 0;
-      device->source_width = 0;
-      device->source_height = 0;
+      layer->revision = 0;
+      layer->width = 0;
+      layer->height = 0;
       return false;
     }
-    device->source_revision = frame.revision;
-    device->source_width = frame.width;
-    device->source_height = frame.height;
+    layer->revision = frame.revision;
+    layer->width = frame.width;
+    layer->height = frame.height;
+    return true;
+  }
+
+  static bool MapLayer(const MocktailTextOverlayFrameInfo& frame,
+                       VkExtent2D extent, LayerDraw* draw) {
+    if (frame.coordinate_width == 0 || frame.coordinate_height == 0) {
+      return false;
+    }
+    const std::int64_t source_x0 =
+        std::max<std::int64_t>(0, -static_cast<std::int64_t>(frame.x));
+    const std::int64_t source_y0 =
+        std::max<std::int64_t>(0, -static_cast<std::int64_t>(frame.y));
+    const std::int64_t logical_x0 = std::max<std::int64_t>(0, frame.x);
+    const std::int64_t logical_y0 = std::max<std::int64_t>(0, frame.y);
+    const std::int64_t visible_width = std::min<std::int64_t>(
+        static_cast<std::int64_t>(frame.width) - source_x0,
+        static_cast<std::int64_t>(frame.coordinate_width) - logical_x0);
+    const std::int64_t visible_height = std::min<std::int64_t>(
+        static_cast<std::int64_t>(frame.height) - source_y0,
+        static_cast<std::int64_t>(frame.coordinate_height) - logical_y0);
+    if (visible_width <= 0 || visible_height <= 0 ||
+        source_x0 > std::numeric_limits<int>::max() ||
+        source_y0 > std::numeric_limits<int>::max() ||
+        visible_width > std::numeric_limits<int>::max() ||
+        visible_height > std::numeric_limits<int>::max()) {
+      return false;
+    }
+
+    const std::uint64_t target_x0 = static_cast<std::uint64_t>(logical_x0) *
+                                    extent.width / frame.coordinate_width;
+    const std::uint64_t target_y0 = static_cast<std::uint64_t>(logical_y0) *
+                                    extent.height / frame.coordinate_height;
+    const std::uint64_t logical_x1 =
+        static_cast<std::uint64_t>(logical_x0 + visible_width);
+    const std::uint64_t logical_y1 =
+        static_cast<std::uint64_t>(logical_y0 + visible_height);
+    const std::uint64_t target_x1 =
+        (logical_x1 * extent.width + frame.coordinate_width - 1) /
+        frame.coordinate_width;
+    const std::uint64_t target_y1 =
+        (logical_y1 * extent.height + frame.coordinate_height - 1) /
+        frame.coordinate_height;
+    if (target_x1 <= target_x0 || target_y1 <= target_y0 ||
+        target_x1 > extent.width || target_y1 > extent.height ||
+        target_x1 >
+            static_cast<std::uint64_t>(std::numeric_limits<int>::max()) ||
+        target_y1 >
+            static_cast<std::uint64_t>(std::numeric_limits<int>::max())) {
+      return false;
+    }
+    draw->source_rect = {static_cast<float>(source_x0),
+                         static_cast<float>(source_y0),
+                         static_cast<float>(source_x0 + visible_width),
+                         static_cast<float>(source_y0 + visible_height)};
+    draw->target_rect = {
+        static_cast<int>(target_x0), static_cast<int>(target_y0),
+        static_cast<int>(target_x1), static_cast<int>(target_y1)};
     return true;
   }
 
   bool BuildWorkItems(DeviceState* device, QueueState* queue,
                       const VkPresentInfoKHR& present_info,
-                      const MocktailTextOverlayFrameInfo& frame,
+                      const MocktailTextOverlayFrameInfo* frames,
+                      const OverlaySlots& slots, std::uint32_t count,
                       std::vector<WorkItem>* work_items) {
     if (device == nullptr || queue == nullptr || work_items == nullptr ||
-        queue->family != device->graphics_queue_family ||
-        frame.coordinate_width == 0 || frame.coordinate_height == 0 ||
+        queue->family != device->graphics_queue_family || count == 0 ||
         present_info.swapchainCount == 0 ||
         present_info.pSwapchains == nullptr ||
         present_info.pImageIndices == nullptr) {
@@ -476,63 +551,19 @@ struct VulkanTextOverlayCompositor::Impl {
         continue;
       }
 
-      const std::int64_t source_x0 =
-          std::max<std::int64_t>(0, -static_cast<std::int64_t>(frame.x));
-      const std::int64_t source_y0 =
-          std::max<std::int64_t>(0, -static_cast<std::int64_t>(frame.y));
-      const std::int64_t logical_x0 = std::max<std::int64_t>(0, frame.x);
-      const std::int64_t logical_y0 = std::max<std::int64_t>(0, frame.y);
-      const std::int64_t visible_width = std::min<std::int64_t>(
-          static_cast<std::int64_t>(frame.width) - source_x0,
-          static_cast<std::int64_t>(frame.coordinate_width) - logical_x0);
-      const std::int64_t visible_height = std::min<std::int64_t>(
-          static_cast<std::int64_t>(frame.height) - source_y0,
-          static_cast<std::int64_t>(frame.coordinate_height) - logical_y0);
-      if (visible_width <= 0 || visible_height <= 0 ||
-          source_x0 > std::numeric_limits<int>::max() ||
-          source_y0 > std::numeric_limits<int>::max() ||
-          visible_width > std::numeric_limits<int>::max() ||
-          visible_height > std::numeric_limits<int>::max()) {
-        continue;
-      }
-
-      const std::uint64_t target_x0 = static_cast<std::uint64_t>(logical_x0) *
-                                      swapchain->extent.width /
-                                      frame.coordinate_width;
-      const std::uint64_t target_y0 = static_cast<std::uint64_t>(logical_y0) *
-                                      swapchain->extent.height /
-                                      frame.coordinate_height;
-      const std::uint64_t logical_x1 =
-          static_cast<std::uint64_t>(logical_x0 + visible_width);
-      const std::uint64_t logical_y1 =
-          static_cast<std::uint64_t>(logical_y0 + visible_height);
-      const std::uint64_t target_x1 =
-          (logical_x1 * swapchain->extent.width + frame.coordinate_width - 1) /
-          frame.coordinate_width;
-      const std::uint64_t target_y1 = (logical_y1 * swapchain->extent.height +
-                                       frame.coordinate_height - 1) /
-                                      frame.coordinate_height;
-      if (target_x1 <= target_x0 || target_y1 <= target_y0 ||
-          target_x1 > swapchain->extent.width ||
-          target_y1 > swapchain->extent.height ||
-          target_x1 >
-              static_cast<std::uint64_t>(std::numeric_limits<int>::max()) ||
-          target_y1 >
-              static_cast<std::uint64_t>(std::numeric_limits<int>::max())) {
-        continue;
-      }
-
       WorkItem item;
       item.swapchain = swapchain;
       item.image = image;
-      item.source_rect = {static_cast<float>(source_x0),
-                          static_cast<float>(source_y0),
-                          static_cast<float>(source_x0 + visible_width),
-                          static_cast<float>(source_y0 + visible_height)};
-      item.target_rect = {
-          static_cast<int>(target_x0), static_cast<int>(target_y0),
-          static_cast<int>(target_x1), static_cast<int>(target_y1)};
-      work_items->push_back(item);
+      for (std::uint32_t layer = 0; layer < count; ++layer) {
+        LayerDraw& draw = item.draws[item.draw_count];
+        if (MapLayer(frames[layer], swapchain->extent, &draw)) {
+          draw.slot = slots[layer];
+          ++item.draw_count;
+        }
+      }
+      if (item.draw_count > 0) {
+        work_items->push_back(item);
+      }
     }
     return !work_items->empty();
   }
@@ -593,29 +624,39 @@ struct VulkanTextOverlayCompositor::Impl {
 
   bool DispatchWork(DeviceState* device, const WorkItem& item) {
     if (device == nullptr || device->dispatch == nullptr ||
-        device->source == nullptr || item.image == nullptr ||
-        item.image->target == nullptr) {
+        item.image == nullptr || item.image->target == nullptr) {
       return false;
     }
-    pl_shader shader = pl_dispatch_begin(device->dispatch);
-    pl_sample_src source{};
-    source.tex = device->source;
-    source.rect = item.source_rect;
-    source.address_mode = PL_TEX_ADDRESS_CLAMP;
-    source.new_w = pl_rect_w(item.target_rect);
-    source.new_h = pl_rect_h(item.target_rect);
-    if (shader == nullptr || !pl_shader_sample_direct(shader, &source)) {
-      if (shader != nullptr) {
-        pl_dispatch_abort(device->dispatch, &shader);
+    bool all = true;
+    for (std::uint32_t index = 0; index < item.draw_count; ++index) {
+      const LayerDraw& draw = item.draws[index];
+      const pl_tex texture = device->layers[draw.slot].texture;
+      if (texture == nullptr) {
+        all = false;
+        continue;
       }
-      return false;
+      pl_shader shader = pl_dispatch_begin(device->dispatch);
+      pl_sample_src source{};
+      source.tex = texture;
+      source.rect = draw.source_rect;
+      source.address_mode = PL_TEX_ADDRESS_CLAMP;
+      source.new_w = pl_rect_w(draw.target_rect);
+      source.new_h = pl_rect_h(draw.target_rect);
+      if (shader == nullptr || !pl_shader_sample_direct(shader, &source)) {
+        if (shader != nullptr) {
+          pl_dispatch_abort(device->dispatch, &shader);
+        }
+        all = false;
+        continue;
+      }
+      pl_dispatch_params dispatch{};
+      dispatch.shader = &shader;
+      dispatch.target = item.image->target;
+      dispatch.rect = draw.target_rect;
+      dispatch.blend_params = &pl_alpha_overlay;
+      all = pl_dispatch_finish(device->dispatch, &dispatch) && all;
     }
-    pl_dispatch_params dispatch{};
-    dispatch.shader = &shader;
-    dispatch.target = item.image->target;
-    dispatch.rect = item.target_rect;
-    dispatch.blend_params = &pl_alpha_overlay;
-    return pl_dispatch_finish(device->dispatch, &dispatch);
+    return all;
   }
 };
 
@@ -1002,11 +1043,43 @@ VkResult VulkanTextOverlayCompositor::QueuePresent(
   // global registry lock across a potentially blocking host queue call.
   std::lock_guard<std::mutex> overlay_lock(device->overlay_mutex);
 
-  MocktailTextOverlayFrameInfo frame{};
-  if (!impl_->overlay_query(&frame) ||
-      frame.abi_version != MocktailTextOverlayFrameInfo::kAbiVersion ||
-      frame.visible == 0 || frame.revision == 0 ||
-      !impl_->EnsureSource(device, frame)) {
+  std::array<MocktailTextOverlayFrameInfo, kNightcapTextOverlayMaxLayers>
+      frames{};
+  std::uint32_t queried = 0;
+  if (impl_->overlay_query_layers != nullptr) {
+    queried = std::min(impl_->overlay_query_layers(
+                           frames.data(), kNightcapTextOverlayMaxLayers),
+                       kNightcapTextOverlayMaxLayers);
+  } else if (impl_->overlay_query(&frames[0])) {
+    queried = 1;
+  }
+  std::uint32_t count = 0;
+  for (std::uint32_t index = 0; index < queried; ++index) {
+    const MocktailTextOverlayFrameInfo& frame = frames[index];
+    if (frame.abi_version == MocktailTextOverlayFrameInfo::kAbiVersion &&
+        frame.visible != 0 && frame.revision != 0) {
+      frames[count++] = frame;
+    }
+  }
+  std::array<std::uint64_t, kNightcapTextOverlayMaxLayers> held{};
+  for (std::size_t slot = 0; slot < held.size(); ++slot) {
+    held[slot] = device->layers[slot].texture != nullptr
+                     ? device->layers[slot].revision
+                     : 0;
+  }
+  const OverlaySlots assigned =
+      AssignOverlaySlots(held, frames.data(), count);
+  OverlaySlots slots{};
+  std::uint32_t ready = 0;
+  for (std::uint32_t index = 0; index < count; ++index) {
+    if (impl_->EnsureSource(device, &device->layers[assigned[index]],
+                            frames[index])) {
+      frames[ready] = frames[index];
+      slots[ready] = assigned[index];
+      ++ready;
+    }
+  }
+  if (ready == 0) {
     return impl_->CallFallback(shared_queue_mutex, queue, present_info,
                                fallback);
   }
@@ -1027,8 +1100,8 @@ VkResult VulkanTextOverlayCompositor::QueuePresent(
 
   std::vector<Impl::WorkItem> work_items;
   work_items.reserve(present_info->swapchainCount);
-  if (!impl_->BuildWorkItems(device, &queue_state, *present_info, frame,
-                             &work_items)) {
+  if (!impl_->BuildWorkItems(device, &queue_state, *present_info,
+                             frames.data(), slots, ready, &work_items)) {
     return impl_->CallFallback(shared_queue_mutex, queue, present_info,
                                fallback);
   }

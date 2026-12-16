@@ -174,7 +174,8 @@ class RobloxTextEditor final {
                                         bool extend_selection);
   RobloxTextEditResult SelectAllLocked();
   RobloxTextEditResult CopySelectionLocked(bool cut);
-  RobloxTextEditResult PasteLocked();
+  RobloxTextEditResult PasteLocked(const Status& clipboard_status,
+                                   std::string* clipboard_text);
   RobloxTextEditResult FinishLocked();
   RobloxTextEditResult ReleaseLocked();
   Status SyncLocked();

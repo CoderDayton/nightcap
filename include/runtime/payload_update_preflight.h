@@ -28,9 +28,15 @@ struct PayloadUpdatePreflightResult {
   explicit operator bool() const { return error.empty(); }
 };
 
+// Startup keeps a runnable Roblox unless `install_waiting`, set when Roblox
+// refuses the installed build.
 PayloadUpdatePreflightResult RunPayloadUpdatePreflight(
     const Environment& environment, const RuntimePaths& paths,
-    bool force_run_latest = false);
+    bool force_run_latest = false, bool install_waiting = false);
+
+// Home's Update: checks, downloads, installs and tests the newest Roblox.
+PayloadUpdatePreflightResult RunRobloxUpdate(const Environment& environment,
+                                             const RuntimePaths& paths);
 
 // Turns the updater's failure into dialog text: its FAQ hint as a sentence
 // first, then the underlying error without the updater's internal prefixes.
@@ -46,6 +52,45 @@ std::string QueryRobloxUpgradeAction(const std::string& version_name,
 
 using UpgradeActionQuery = std::function<std::string(
     const std::string& version_name, const std::atomic<bool>* cancel)>;
+
+// The installed Roblox version, e.g. "2.746.123"; empty when none is.
+std::string ActiveVersionName(const RuntimePaths& paths);
+
+struct NightcapUpdateNeed {
+  bool required = false;
+  std::string installed_roblox;
+  std::string newest_roblox;
+};
+
+// Required when this build rejected the newest Roblox and Roblox refuses the
+// installed one. Roblox is asked only when such a rejection is on record.
+NightcapUpdateNeed AssessNightcapUpdateNeed(const RuntimePaths& paths,
+                                            std::string_view runtime_build_id,
+                                            const UpgradeActionQuery& ask_roblox);
+
+struct NightcapUpdaterStatus {
+  std::string error;
+  std::string installed;
+  std::string installed_pending;
+  bool newer = false;
+  bool can_install = false;
+  std::string kind;
+  std::string latest;
+  std::string command;
+  std::string note;
+};
+
+// kCached asks GitHub only when the last answer is 6 hours old; kOffline
+// never asks; kForce always does.
+enum class NightcapCheck { kCached, kOffline, kForce };
+
+NightcapUpdaterStatus ReadNightcapUpdaterStatus(const Environment& environment,
+                                                const RuntimePaths& paths,
+                                                NightcapCheck check);
+
+// `mocktail_updater nightcap install` behind the update progress window.
+PayloadUpdatePreflightResult RunNightcapInstall(const Environment& environment,
+                                                const RuntimePaths& paths);
 
 class BackgroundPayloadUpdate final {
  public:

@@ -78,6 +78,10 @@ install -m 0644 -- "${PROJECT_DIR}/site/styles.css" "${OUTPUT}/styles.css"
 install -m 0644 -- "${PROJECT_DIR}/site/terms.html" "${OUTPUT}/terms.html"
 install -m 0644 -- "${PROJECT_DIR}/site/privacy.html" "${OUTPUT}/privacy.html"
 install -m 0644 -- "${PROJECT_DIR}/site/preview.png" "${OUTPUT}/preview.png"
+install -m 0644 -- "${PROJECT_DIR}/site/brand.svg" "${OUTPUT}/brand.svg"
+install -d -m 0755 -- "${OUTPUT}/shots/crops"
+install -m 0644 -- "${PROJECT_DIR}"/site/shots/*.png "${OUTPUT}/shots/"
+install -m 0644 -- "${PROJECT_DIR}"/site/shots/crops/*.png "${OUTPUT}/shots/crops/"
 
 cat >"${OUTPUT}/robots.txt" <<EOF
 User-agent: *

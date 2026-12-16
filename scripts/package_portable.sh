@@ -38,6 +38,7 @@ readonly -a PROJECT_ARTIFACTS=(
   mocktail_settings
   mocktail_webview_helper
   mocktail_cookie_helper
+  nightcap_plugins
   libmocktail_audio_sdl.so
   libc.so
   libdl.so
@@ -494,8 +495,6 @@ CopyRuntimeTree() {
   install -m 0755 -- "${PROJECT_ROOT}/scripts/install_thin_dependencies.sh" \
     "${runtime_root}/scripts/install_thin_dependencies.sh"
   install -m 0644 -- "${PROJECT_ROOT}/config/roblox_compatibility.json" \
-    "${PROJECT_ROOT}/config/roblox_download_sources.json" \
-    "${PROJECT_ROOT}/config/roblox_host_abi_reference.json" \
     "${PROJECT_ROOT}/config/roblox_signing_certificates.json" \
     "${runtime_root}/metadata/"
 

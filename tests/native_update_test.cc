@@ -100,14 +100,12 @@ std::string MetadataRecord(std::string_view version_name,
   return record;
 }
 
-bool CreateZip(const std::filesystem::path& path) {
+bool CreateZipWith(
+    const std::filesystem::path& path,
+    const std::vector<std::pair<std::string, std::string>>& entries) {
+  std::filesystem::create_directories(path.parent_path());
   zipFile archive = zipOpen64(path.c_str(), APPEND_STATUS_CREATE);
   if (archive == nullptr) return false;
-  const std::vector<std::pair<std::string, std::string>> entries = {
-      {"ignored.txt", "ignored"},
-      {"assets/content/first.txt", "first"},
-      {"assets/nested/second.txt", "second"},
-  };
   for (const auto& [name, contents] : entries) {
     if (zipOpenNewFileInZip64(archive, name.c_str(), nullptr, nullptr, 0,
                               nullptr, 0, nullptr, Z_DEFLATED,
@@ -120,6 +118,211 @@ bool CreateZip(const std::filesystem::path& path) {
     }
   }
   return zipClose(archive, nullptr) == ZIP_OK;
+}
+
+bool CreateZip(const std::filesystem::path& path) {
+  return CreateZipWith(path, {
+                                 {"ignored.txt", "ignored"},
+                                 {"assets/content/first.txt", "first"},
+                                 {"assets/nested/second.txt", "second"},
+                             });
+}
+
+// 2.749 moved voice chat into a new library. A build shipping a library the
+// reference lacks needs Nightcap to load it before probation can pass it.
+TEST(NativeLibraryCheckTest, NamesLibrariesTheReferenceDidNotShip) {
+  TemporaryDirectory temporary;
+  const std::filesystem::path reference = temporary.root() / "reference";
+  const std::filesystem::path candidate = temporary.root() / "candidate";
+  const std::string lib = "lib/" + std::string(compat::kGuestAbi) + "/";
+  const std::string split =
+      "sober_apk/" + std::string(compat::kGuestSplitApkFile);
+  ASSERT_TRUE(CreateZipWith(reference / "sober_apk/base.apk",
+                            {{lib + "libroblox.so", "x"},
+                             {lib + "libother.so", "x"}}));
+  ASSERT_TRUE(CreateZipWith(reference / split, {{lib + "libroblox.so", "x"}}));
+  ASSERT_TRUE(CreateZipWith(candidate / "sober_apk/base.apk",
+                            {{lib + "libroblox.so", "x"},
+                             {lib + "libother.so", "x"},
+                             {"lib/mips/libelsewhere.so", "x"}}));
+  ASSERT_TRUE(CreateZipWith(candidate / split,
+                            {{lib + "libroblox.so", "x"},
+                             {lib + "libnewfeature.so", "x"}}));
+
+  std::string error;
+  EXPECT_EQ(NewNativeLibraries(reference, candidate, &error),
+            std::vector<std::string>{"libnewfeature.so"})
+      << error;
+  // Without the reference's archives there is nothing to compare against.
+  EXPECT_TRUE(
+      NewNativeLibraries(temporary.root() / "missing", candidate, &error)
+          .empty());
+}
+
+// 2.749 was approved before its bridge could be derived; its profile has to
+// be derived again instead of being approved a second time.
+TEST(ReusedProfileTest, FindsAManifestWithoutTheFmodBridge) {
+  TemporaryDirectory temporary;
+  const auto with = temporary.root() / "with.json";
+  const auto without = temporary.root() / "without.json";
+  Write(with, nlohmann::json{{"profiles",
+                              {{{"elf_build_id", std::string(40, 'c')},
+                                {"fmod_output_device_bridge",
+                                 {{"vtable_rva", "0x10"}}}}}}}
+                  .dump());
+  Write(without,
+        nlohmann::json{{"profiles", {{{"elf_build_id", std::string(40, 'c')}}}}}
+            .dump());
+
+  EXPECT_FALSE(LacksFmodBridge(with));
+  EXPECT_TRUE(LacksFmodBridge(without));
+  // An unreadable manifest is left to the approval check that already reads it.
+  EXPECT_FALSE(LacksFmodBridge(temporary.root() / "missing.json"));
+}
+
+// A prepared payload for 2.749.0, with or without the voice chat library.
+nlohmann::json WriteVoicePayload(const std::filesystem::path& prepared,
+                                 bool with_webrtc) {
+  Write(prepared / "libroblox.so", "library");
+  Write(prepared / "sober_apk/base.apk", "base");
+  Write(prepared / "sober_apk" / compat::kGuestSplitApkFile, "split");
+  Write(prepared / "assets/content/fixture", "asset");
+  std::size_t asset_count = 0;
+  const auto asset_hash = HashAssetTree(prepared / "assets", &asset_count);
+  nlohmann::json metadata = {
+      {"schema_version", 1},
+      {"package", "com.roblox.client"},
+      {"version_name", "2.749.0"},
+      {"version_code", 749},
+      {"elf_build_id", std::string(40, 'c')},
+      {"sha256",
+       {{"libroblox", HashRegularFile(prepared / "libroblox.so")},
+        {"base_apk", HashRegularFile(prepared / "sober_apk/base.apk")},
+        {std::string(compat::kGuestSplitApkHashKey),
+         HashRegularFile(prepared / "sober_apk" /
+                         compat::kGuestSplitApkFile)}}},
+      {"assets", {{"file_count", asset_count}, {"sha256_tree", asset_hash}}}};
+  if (with_webrtc) {
+    Write(prepared / "librobloxwebrtc.so", "webrtc");
+    metadata["sha256"]["librobloxwebrtc"] =
+        HashRegularFile(prepared / "librobloxwebrtc.so");
+  }
+  Write(prepared / "roblox_payload.json", metadata.dump());
+  return metadata;
+}
+
+// Nothing restages the newest Roblox, so a 2.749 approved by an older
+// Nightcap has to be repaired in place.
+TEST(LocateRuntimeTest, IdentifiesTheRealRuntimeBehindAWrapper) {
+  TemporaryDirectory temporary;
+  const std::filesystem::path prefix = temporary.root();
+  const std::filesystem::path runtime_dir = prefix / "lib/mocktail";
+  const std::filesystem::path updater = runtime_dir / "mocktail_updater";
+  Write(updater, "updater");
+  Write(prefix / "bin/mocktail", "#!/bin/sh\nexec real\n");
+
+  // Without a runtime beside the updater, the launcher is all there is.
+  RuntimeLocation location = LocateRuntime(updater);
+  EXPECT_EQ(location.launcher, prefix / "bin/mocktail");
+  EXPECT_EQ(location.binary, prefix / "bin/mocktail");
+
+  Write(runtime_dir / "mocktail", "real runtime");
+  location = LocateRuntime(updater);
+  EXPECT_EQ(location.launcher, prefix / "bin/mocktail");
+  EXPECT_EQ(location.binary, runtime_dir / "mocktail");
+
+  // A build tree has no bin/ wrapper.
+  const std::filesystem::path build = prefix / "build";
+  Write(build / "mocktail", "real runtime");
+  location = LocateRuntime(build / "mocktail_updater");
+  EXPECT_EQ(location.launcher, build / "mocktail");
+  EXPECT_EQ(location.binary, build / "mocktail");
+}
+
+TEST(RepairCurrentTest, RepairsAnApprovedBuildMissingTheVoiceLibraryOrBridge) {
+  TemporaryDirectory temporary;
+  const std::string split =
+      "sober_apk/" + std::string(compat::kGuestSplitApkFile);
+  const std::string lib = "lib/" + std::string(compat::kGuestAbi) + "/";
+  const auto manifest = [&](const char* name, bool bridge) {
+    nlohmann::json profile = {{"elf_build_id", std::string(40, 'c')}};
+    if (bridge) profile["fmod_output_device_bridge"] = {{"vtable_rva", "0x10"}};
+    const auto path = temporary.root() / name;
+    Write(path, nlohmann::json{{"profiles", {profile}}}.dump());
+    return path;
+  };
+  const auto payload = [&](const char* name, bool ships, bool kept) {
+    const auto directory = temporary.root() / name;
+    WriteVoicePayload(directory, kept);
+    std::filesystem::remove(directory / split);
+    std::vector<std::pair<std::string, std::string>> entries = {
+        {lib + "libroblox.so", "x"}};
+    if (ships) entries.push_back({lib + "librobloxwebrtc.so", "x"});
+    EXPECT_TRUE(CreateZipWith(directory / split, entries));
+    return directory;
+  };
+  const auto approved = [&](const std::filesystem::path& directory,
+                            const std::filesystem::path& compatibility) {
+    PayloadStoreResult current;
+    current.payload_directory = directory;
+    current.host_abi_profile = temporary.root() / "profile.json";
+    current.compatibility_manifest = compatibility;
+    return current;
+  };
+  const auto bridged = manifest("bridged.json", true);
+
+  EXPECT_TRUE(NeedsRepair(approved(payload("lost", true, false), bridged)));
+  EXPECT_FALSE(NeedsRepair(approved(payload("kept", true, true), bridged)));
+  EXPECT_FALSE(NeedsRepair(approved(payload("none", false, false), bridged)));
+  EXPECT_TRUE(NeedsRepair(approved(payload("nobridge", false, false),
+                                   manifest("bare.json", false))));
+  // A shipped, exact-supported build carries no probation profile to redo.
+  PayloadStoreResult exact = approved(payload("exact", true, false), bridged);
+  exact.host_abi_profile.clear();
+  exact.compatibility_manifest.clear();
+  EXPECT_FALSE(NeedsRepair(exact));
+}
+
+TEST(VoiceLibraryPayloadTest, ARecordedVoiceLibraryMustMatchItsHash) {
+  TemporaryDirectory temporary;
+  const auto prepared = temporary.root() / "prepared";
+  WriteVoicePayload(prepared, true);
+  ASSERT_TRUE(VerifyPreparedPayload(prepared));
+
+  std::filesystem::permissions(prepared / "librobloxwebrtc.so",
+                               std::filesystem::perms::owner_write,
+                               std::filesystem::perm_options::add);
+  Write(prepared / "librobloxwebrtc.so", "tampered");
+  const auto tampered = VerifyPreparedPayload(prepared);
+  EXPECT_FALSE(tampered);
+  EXPECT_NE(tampered.error.find("librobloxwebrtc.so"), std::string::npos)
+      << tampered.error;
+
+  std::filesystem::remove(prepared / "librobloxwebrtc.so");
+  EXPECT_FALSE(InspectPreparedPayload(prepared));
+}
+
+TEST(VoiceLibraryPayloadTest, StagingWithTheVoiceLibraryReplacesAPayloadWithout) {
+  TemporaryDirectory temporary;
+  const auto data = temporary.root() / "data";
+  const auto compatibility = temporary.root() / "compatibility.json";
+  Write(compatibility,
+        nlohmann::json{{"schema_version", 1},
+                       {"profiles", nlohmann::json::array()}}
+            .dump());
+  PayloadStore store(data, compatibility);
+  WriteVoicePayload(temporary.root() / "without", false);
+  const auto first = store.Stage(temporary.root() / "without");
+  ASSERT_TRUE(first) << first.error;
+  ASSERT_FALSE(
+      std::filesystem::exists(first.payload_directory / "librobloxwebrtc.so"));
+
+  WriteVoicePayload(temporary.root() / "with", true);
+  const auto second = store.Stage(temporary.root() / "with");
+  ASSERT_TRUE(second) << second.error;
+  EXPECT_EQ(second.payload_directory, first.payload_directory);
+  EXPECT_EQ(ReadFile(second.payload_directory / "librobloxwebrtc.so"),
+            "webrtc");
 }
 
 TEST(UpdateFileLockTest, GivesUpOnAHeldLockAndTakesAFreeOne) {
@@ -154,12 +357,12 @@ TEST(NativeUpdateConfigTest, ReadsOnlyTypedUpdaterSection) {
         "updates:\n"
         "  automatic: false\n"
         "  source: apk-pure\n"
-        "  launch_after_update: true\n");
+        "  nightcap: notify\n");
   const UpdateConfigResult result = LoadUpdateConfig(config);
   ASSERT_TRUE(result) << result.error;
   EXPECT_TRUE(result.file_loaded);
   EXPECT_FALSE(result.config.automatic);
-  EXPECT_TRUE(result.config.launch_after_update);
+  EXPECT_EQ(result.config.nightcap, "notify");
   EXPECT_EQ(result.config.source, "apk-pure");
   EXPECT_TRUE(result.warnings.empty());
 }
@@ -176,6 +379,22 @@ TEST(NativeUpdateConfigTest, IgnoresDeprecatedTestingLatestOnlyWithWarning) {
             std::string::npos);
 }
 
+// Only the removed update script read it; old configs still load.
+TEST(NativeUpdateConfigTest, IgnoresRemovedLaunchAfterUpdateWithWarning) {
+  TemporaryDirectory temporary;
+  const auto config = temporary.root() / "config.yaml";
+  Write(config, "version: 1\nupdates:\n  launch_after_update: true\n");
+  UpdateConfigResult result = LoadUpdateConfig(config);
+  ASSERT_TRUE(result) << result.error;
+  ASSERT_EQ(result.warnings.size(), 1U);
+  EXPECT_NE(result.warnings.front().find("updates.launch_after_update"),
+            std::string::npos);
+
+  Write(config, "version: 1\nupdates:\n  launch_after_update: maybe\n");
+  result = LoadUpdateConfig(config);
+  EXPECT_FALSE(result);
+}
+
 TEST(NativeUpdateConfigTest, MissingFileUsesSafeDefaults) {
   TemporaryDirectory temporary;
   const UpdateConfigResult result =
@@ -184,6 +403,16 @@ TEST(NativeUpdateConfigTest, MissingFileUsesSafeDefaults) {
   EXPECT_FALSE(result.file_loaded);
   EXPECT_TRUE(result.config.automatic);
   EXPECT_EQ(result.config.source, "apk-pure");
+  EXPECT_EQ(result.config.nightcap, "auto");
+}
+
+TEST(NativeUpdateConfigTest, RejectsUnknownNightcapMode) {
+  TemporaryDirectory temporary;
+  const auto config = temporary.root() / "config.yaml";
+  Write(config, "version: 1\nupdates:\n  nightcap: always\n");
+  const UpdateConfigResult result = LoadUpdateConfig(config);
+  EXPECT_FALSE(result);
+  EXPECT_NE(result.error.find("updates.nightcap"), std::string::npos);
 }
 
 TEST(NativeUpdateConfigTest, RejectsUnsupportedSource) {
@@ -740,6 +969,26 @@ TEST(ReadinessCanaryTest, AcceptsRealPresentWithoutShaderPackSummary) {
   EXPECT_NE(error.find("real queue present"), std::string::npos);
 }
 
+// 2.749 moved voice chat into a library the payload lacked. It still reached
+// the home screen and passed, and voice chat never connected.
+TEST(ReadinessCanaryTest, RejectsALibraryRobloxCouldNotLoad) {
+  const std::string valid =
+      "[compat] legacy binary patches: disabled\n"
+      "[compat] signal-recovery handler disabled\n"
+      "[compat] native allocator retained; host allocator bridges disabled\n"
+      "[window] vkQueuePresentKHR #240 window=0x1234\n"
+      "[window] first Roblox Vulkan frame presented\n"
+      "[vulkan] SDL WSI adapter shut down\n"
+      "[main] Roblox lifecycle shutdown: Stopped\n";
+  const std::string missing =
+      "[W/RBXWebRTC] librobloxwebrtc.so not available: dlopen failed: "
+      "library \"librobloxwebrtc.so\" not found\n";
+  std::string error;
+  EXPECT_FALSE(ValidateReadinessLog(CanaryGraphicsBackend::kDirectVulkan,
+                                    valid + missing, &error));
+  EXPECT_NE(error.find("librobloxwebrtc.so"), std::string::npos) << error;
+}
+
 TEST(ReadinessCanaryTest, ValidatesRealOpenGlEsThreeSwap) {
   const std::string valid =
       "[compat] legacy binary patches: disabled\n"
@@ -839,6 +1088,19 @@ class CoordinatorProvider final : public ApkProvider {
   }
 };
 
+// Keys of the updater's retry store in update.json that start with `prefix`.
+std::vector<std::string> RetryKeys(const std::filesystem::path& data_root,
+                                   std::string_view prefix) {
+  std::vector<std::string> keys;
+  const auto state = ReadStateFile(data_root / "update.json");
+  if (!state.is_object() || !state.contains("retry_after")) return keys;
+  for (const auto& entry : state["retry_after"].items()) {
+    if (entry.key().compare(0, prefix.size(), prefix) == 0)
+      keys.push_back(entry.key());
+  }
+  return keys;
+}
+
 class UpdateCoordinatorDownloadTest : public ::testing::Test {
  protected:
   void SetUp() override {
@@ -911,10 +1173,50 @@ TEST_F(UpdateCoordinatorDownloadTest,
   EXPECT_EQ(state["active"]["version_code"], 100);
 }
 
-// A staged update whose canary failed stays skipped on later launches, and
-// startup never asks the provider for the latest version.
+// A working Roblox starts at once; Home's Update installs the newer one.
+TEST_F(UpdateCoordinatorDownloadTest, StartupKeepsAWorkingRobloxUntilAsked) {
+  const auto original = ReadFile(paths.data_root / "current.json");
+  const auto attempts = temporary.root() / "attempts";
+  paths.runtime_binary = std::filesystem::read_symlink("/proc/self/exe");
+  paths.runtime_launcher = temporary.root() / "canary.sh";
+  Write(paths.runtime_launcher,
+        "#!/bin/sh\nprintf x >> '" + attempts.string() + "'\nexit 0\n");
+  ASSERT_EQ(chmod(paths.runtime_launcher.c_str(), 0700), 0);
+  UpdateRequest request;
+  request.startup_preflight = true;
+  const auto kept = RunUpdate(paths, request, &provider);
+  ASSERT_TRUE(kept) << kept.error;
+  EXPECT_FALSE(kept.changed);
+  EXPECT_EQ(ReadFile(paths.data_root / "current.json"), original);
+  EXPECT_EQ(provider.downloads, 0);
+  EXPECT_FALSE(std::filesystem::exists(attempts));
+
+  request.install_waiting = true;
+  const auto installed = RunUpdate(paths, request, &provider);
+  ASSERT_TRUE(installed) << installed.error;
+  EXPECT_TRUE(installed.changed);
+  EXPECT_NE(ReadFile(paths.data_root / "current.json"), original);
+}
+
+// Roblox refuses the installed build: startup looks for the newest even when
+// the background run never downloaded it.
+TEST_F(UpdateCoordinatorDownloadTest, InstallWaitingFetchesTheNewestRelease) {
+  PayloadStore store(paths.data_root, paths.compatibility_manifest);
+  ASSERT_TRUE(store.Promote("200-" + std::string(40, 'b')));
+  provider.latest = {"2.300.0", 300, {}};
+  UpdateRequest request;
+  request.startup_preflight = true;
+  request.install_waiting = true;
+  const auto result = RunUpdate(paths, request, &provider);
+  ASSERT_TRUE(result) << result.error;
+  EXPECT_EQ(provider.checks, 1);
+  EXPECT_EQ(provider.requested_versions, std::vector<std::uint64_t>({300}));
+}
+
+// A staged update whose test launch fails is installed all the same, tested
+// once, and an ordinary startup never asks the provider for the latest version.
 TEST_F(UpdateCoordinatorDownloadTest,
-       StartupTriesAStagedUpdateOnceWithoutRemoteDiscovery) {
+       StartupInstallsAStagedUpdateEvenWhenItsTestFails) {
   const auto original = ReadFile(paths.data_root / "current.json");
   const auto attempts = temporary.root() / "attempts";
   paths.runtime_binary = std::filesystem::read_symlink("/proc/self/exe");
@@ -924,16 +1226,47 @@ TEST_F(UpdateCoordinatorDownloadTest,
   ASSERT_EQ(chmod(paths.runtime_launcher.c_str(), 0700), 0);
   UpdateRequest request;
   request.startup_preflight = true;
-  for (int launch = 1; launch <= 2; ++launch) {
-    const auto result = RunUpdate(paths, request, &provider);
-    ASSERT_TRUE(result) << result.error;
-    EXPECT_TRUE(result.stale);
-    EXPECT_EQ(provider.checks, 0);
-    EXPECT_EQ(ReadFile(attempts), "x");
-    EXPECT_EQ(ReadFile(paths.data_root / "current.json"), original);
-  }
-  EXPECT_FALSE(std::filesystem::is_empty(paths.data_root / "rejections"));
+  request.install_waiting = true;
+  const auto first = RunUpdate(paths, request, &provider);
+  ASSERT_TRUE(first) << first.error;
+  EXPECT_TRUE(first.changed);
+  EXPECT_FALSE(first.stale);
+  EXPECT_NE(first.message.find("failed its test launch"), std::string::npos)
+      << first.message;
+  EXPECT_NE(ReadFile(paths.data_root / "current.json"), original);
+  const int checks = provider.checks;
+  request.install_waiting = false;
+  const auto second = RunUpdate(paths, request, &provider);
+  ASSERT_TRUE(second) << second.error;
+  EXPECT_FALSE(second.changed);
+  EXPECT_EQ(provider.checks, checks);
+  EXPECT_EQ(ReadFile(attempts), "x");
+  EXPECT_EQ(RetryKeys(paths.data_root, "rejected:").size(), 0U);
+  const auto state = ReadStateFile(paths.data_root / "update.json");
+  EXPECT_EQ(state["active"]["version_code"], 200);
+  ASSERT_TRUE(state.contains("latest_rejected"));
+  EXPECT_EQ(state["latest_rejected"]["version_code"], 200);
+  EXPECT_EQ(state["latest_rejected"]["runtime_build_id"],
+            compat::ReadElfBuildId(paths.runtime_binary.string()).build_id);
 }
+
+// A failed fresh install names why, and tries no older build after it.
+TEST_F(UpdateCoordinatorDownloadTest, AFailedInstallNamesTheReason) {
+  std::filesystem::remove(paths.data_root / "current.json");
+  provider.latest = {"2.300.0", 300, {}};
+  paths.runtime_binary = std::filesystem::read_symlink("/proc/self/exe");
+  paths.runtime_launcher = temporary.root() / "canary.sh";
+  Write(paths.runtime_launcher, "#!/bin/sh\nexit 1\n");
+  ASSERT_EQ(chmod(paths.runtime_launcher.c_str(), 0700), 0);
+  const auto result = RunUpdate(paths, UpdateRequest{}, &provider);
+  ASSERT_FALSE(result);
+  EXPECT_NE(result.error.find("2.300.0"), std::string::npos) << result.error;
+  EXPECT_NE(result.error.find("network unavailable"), std::string::npos)
+      << result.error;
+  EXPECT_EQ(result.error.find("2.200.0"), std::string::npos) << result.error;
+  EXPECT_EQ(provider.requested_versions, (std::vector<std::uint64_t>{300}));
+}
+
 
 TEST_F(UpdateCoordinatorDownloadTest,
        ActivatesDownloadedReleaseWhenMetadataIsUnavailable) {
@@ -955,7 +1288,7 @@ TEST_F(UpdateCoordinatorDownloadTest,
 }
 
 TEST_F(UpdateCoordinatorDownloadTest,
-       FreshStartupDownloadsTheSupportedVersionFirst) {
+       FreshStartupDownloadsOnlyTheSupportedVersion) {
   paths.data_root = temporary.root() / "fresh-store";
   provider.latest = {"2.999.0", 999, {}};
   UpdateRequest request;
@@ -963,9 +1296,113 @@ TEST_F(UpdateCoordinatorDownloadTest,
   const auto result = RunUpdate(paths, request, &provider);
   EXPECT_FALSE(result);
   EXPECT_EQ(provider.checks, 0);
-  EXPECT_EQ(provider.requested_versions, std::vector<std::uint64_t>{200});
+  // No older build follows when the pinned one cannot be had.
+  EXPECT_EQ(provider.requested_versions, (std::vector<std::uint64_t>{200}));
   EXPECT_EQ(ReadStateFile(paths.data_root / "update.json")["metadata_status"],
             "deferred");
+}
+
+// Being behind the pin leaves the update blocked, but only a newer Roblox
+// actually seen published means joins can be refused.
+TEST_F(UpdateCoordinatorDownloadTest, OnlyAPublishedReleaseMakesTheInstallOutdated) {
+  // A pin the mirror cannot serve yet keeps the installed build.
+  auto catalog = ReadStateFile(paths.compatibility_manifest);
+  catalog["profiles"].push_back({{"version_name", "2.300.0"},
+                                 {"version_code", 300},
+                                 {"abi", compat::kGuestAbi},
+                                 {"elf_build_id", std::string(40, 'c')},
+                                 {"status", "supported"},
+                                 {"default_allowed", true},
+                                 {"allow_legacy_binary_patches", false}});
+  Write(paths.compatibility_manifest, catalog.dump());
+  UpdateRequest startup;
+  startup.startup_preflight = true;
+  auto result = RunUpdate(paths, startup, &provider);
+  ASSERT_TRUE(result) << result.error;
+  EXPECT_TRUE(result.stale);
+  EXPECT_FALSE(result.outdated);
+
+  UpdateRequest background;
+  background.download_only = true;
+  ASSERT_TRUE(RunUpdate(paths, background, &provider));
+  result = RunUpdate(paths, startup, &provider);
+  ASSERT_TRUE(result) << result.error;
+  EXPECT_TRUE(result.outdated);
+}
+
+// A pin that cannot be downloaded, say because the network blocks the
+// provider, is retried hours later, not on every launch.
+TEST_F(UpdateCoordinatorDownloadTest, StartupBacksOffAPinThatCannotBeDownloaded) {
+  auto catalog = ReadStateFile(paths.compatibility_manifest);
+  catalog["profiles"].push_back({{"version_name", "2.300.0"},
+                                 {"version_code", 300},
+                                 {"abi", compat::kGuestAbi},
+                                 {"elf_build_id", std::string(40, 'c')},
+                                 {"status", "supported"},
+                                 {"default_allowed", true},
+                                 {"allow_legacy_binary_patches", false}});
+  Write(paths.compatibility_manifest, catalog.dump());
+  PayloadStore store(paths.data_root, paths.compatibility_manifest);
+  ASSERT_TRUE(store.Promote("200-" + std::string(40, 'b')));
+  UpdateRequest startup;
+  startup.startup_preflight = true;
+  startup.install_waiting = true;
+  for (int launch = 1; launch <= 2; ++launch) {
+    const auto result = RunUpdate(paths, startup, &provider);
+    ASSERT_TRUE(result) << result.error;
+    EXPECT_NE(result.message.find("2.300.0"), std::string::npos)
+        << result.message;
+  }
+  EXPECT_EQ(provider.requested_versions, (std::vector<std::uint64_t>{300}));
+  // An update the user asks for still tries.
+  ASSERT_TRUE(RunUpdate(paths, UpdateRequest{}, &provider));
+  EXPECT_EQ(provider.requested_versions,
+            (std::vector<std::uint64_t>{300, 300}));
+  // So does startup once the wait is over.
+  auto state = ReadStateFile(paths.data_root / "update.json");
+  ASSERT_TRUE(state["retry_after"].contains("download:300")) << state.dump();
+  auto& at = state["retry_after"]["download:300"]["at"];
+  at = at.get<std::int64_t>() - 7 * 3600;
+  ASSERT_TRUE(WriteStateFile(paths.data_root / "update.json", state));
+  ASSERT_TRUE(RunUpdate(paths, startup, &provider));
+  EXPECT_EQ(provider.requested_versions,
+            (std::vector<std::uint64_t>{300, 300, 300}));
+}
+
+// Stable 0.6.0 shares this data and still keeps download failures in
+// update.json and probation failures as rejections/*.txt. Both are read into
+// the one store, expired ones dropped, and left in place for stable.
+TEST_F(UpdateCoordinatorDownloadTest, ReadsTheStableBuildsBackoffsAndKeepsThem) {
+  const std::int64_t now = std::time(nullptr);
+  auto state = ReadStateFile(paths.data_root / "update.json");
+  if (!state.is_object()) state = nlohmann::json::object();
+  state["download_failed"] = {{"300", now - 3000},
+                              {"301", now - 60},
+                              {"302", now - 7 * 3600}};
+  // Recorded later by this build; stable's older time must not shorten it.
+  state["retry_after"]["download:300"] = {{"at", now - 10}, {"reason", "x"}};
+  ASSERT_TRUE(WriteStateFile(paths.data_root / "update.json", state));
+  const std::string marker = "200-" + std::string(40, 'b') + "-runtime-hash";
+  const auto marker_file =
+      paths.data_root / "rejections" / (marker + "-direct-vulkan.txt");
+  Write(marker_file, "graphics canary exited with status 1\n");
+
+  UpdateRequest startup;
+  startup.startup_preflight = true;
+  startup.install_waiting = true;
+  ASSERT_TRUE(RunUpdate(paths, startup, &provider));
+
+  state = ReadStateFile(paths.data_root / "update.json");
+  EXPECT_EQ(RetryKeys(paths.data_root, "download:"),
+            (std::vector<std::string>{"download:300", "download:301"}));
+  EXPECT_EQ(state["retry_after"]["download:300"]["at"], now - 10);
+  const auto rejected = RetryKeys(paths.data_root, "rejected:");
+  ASSERT_EQ(rejected.size(), 1U);
+  EXPECT_EQ(rejected[0], "rejected:" + marker + "-direct-vulkan");
+  EXPECT_EQ(state["retry_after"][rejected[0]]["reason"],
+            "graphics canary exited with status 1");
+  EXPECT_EQ(state["download_failed"]["301"], now - 60) << state.dump();
+  EXPECT_TRUE(std::filesystem::is_regular_file(marker_file));
 }
 
 // Startup never learns the latest version; old payloads still go.
@@ -1202,9 +1639,8 @@ TEST(BackgroundUpdateProcessTest, RefusesToRunWhenItsParentIsAlreadyGone) {
   EXPECT_EQ(WEXITSTATUS(status), 1);
 }
 
-// A rejected candidate used to end the update, leaving the user on whatever
-// was installed.
-TEST(UpdateCandidatePlanTest, FallsBackToTheNewestSupportedProfile) {
+// One build for everyone: the newest, with no older build behind it.
+TEST(UpdateCandidatePlanTest, TheNewestBuildIsTheOnlyCandidate) {
   const auto profiles = CatalogFixture();
   const ProviderVersion latest{"2.736.1408", 2998, {}};
   const PayloadStoreResult current = InstalledFixture("2.725.1142", 2546);
@@ -1213,13 +1649,9 @@ TEST(UpdateCandidatePlanTest, FallsBackToTheNewestSupportedProfile) {
       PlanUpdateCandidates(profiles, profiles.back(), &latest, current,
                            current);
 
-  ASSERT_EQ(plans.size(), 2U);
+  ASSERT_EQ(plans.size(), 1U);
   EXPECT_EQ(plans[0].identity.version_code, 2998U);
   EXPECT_FALSE(plans[0].exact_supported);
-  EXPECT_EQ(plans[1].identity.version_code, 2908U);
-  EXPECT_TRUE(plans[1].exact_supported);
-  EXPECT_EQ(plans[1].identity.exact_build_id,
-            "63c5109637b7d7b2bdb8ed8f858023ff5ef49326");
 }
 
 TEST(UpdateCandidatePlanTest, OffersTheLatestOnceWhenItIsExactSupported) {
@@ -1234,6 +1666,8 @@ TEST(UpdateCandidatePlanTest, OffersTheLatestOnceWhenItIsExactSupported) {
   ASSERT_EQ(plans.size(), 1U);
   EXPECT_EQ(plans[0].identity.version_code, 2908U);
   EXPECT_TRUE(plans[0].exact_supported);
+  EXPECT_EQ(plans[0].identity.exact_build_id,
+            "63c5109637b7d7b2bdb8ed8f858023ff5ef49326");
 }
 
 TEST(UpdateCandidatePlanTest, NeverDowngradesARunnablePayload) {
@@ -1248,6 +1682,19 @@ TEST(UpdateCandidatePlanTest, NeverDowngradesARunnablePayload) {
   EXPECT_TRUE(PlanUpdateCandidates(profiles, profiles.back(), nullptr, current,
                                    current)
                   .empty());
+}
+
+// Without the provider's answer the pinned build is the newest known.
+TEST(UpdateCandidatePlanTest, AFreshInstallGetsOnlyThePinnedBuild) {
+  const auto profiles = CatalogFixture();
+
+  const std::vector<UpdateCandidatePlan> plans = PlanUpdateCandidates(
+      profiles, profiles.back(), nullptr, PayloadStoreResult{},
+      PayloadStoreResult{});
+
+  ASSERT_EQ(plans.size(), 1U);
+  EXPECT_EQ(plans[0].identity.version_code, 2908U);
+  EXPECT_TRUE(plans[0].exact_supported);
 }
 
 TEST(UpdateCandidatePlanTest, InstallsTheSupportedProfileWithoutAProvider) {
@@ -1275,6 +1722,85 @@ TEST(UpdateCandidatePlanTest, ReusesAnApprovedPayloadForTheSameVersion) {
   ASSERT_FALSE(plans.empty());
   EXPECT_EQ(plans[0].identity.version_code, 2998U);
   EXPECT_TRUE(plans[0].reuse_installed);
+}
+
+nlohmann::json ReferenceEntry(const std::string& version_name,
+                              std::uint64_t version_code,
+                              const std::string& build_id) {
+  return {{"version_name", version_name},
+          {"version_code", version_code},
+          {"abi", compat::kGuestAbi},
+          {"elf_build_id", build_id},
+          {"host_abi_profile", {{"init_array_count", 1}}},
+          {"host_abi_reference",
+           {{"payload_sha256", std::string(64, 'c')},
+            {"reference", {{"elf_build_id", "x"}}},
+            {"derivation_anchors", {{"signature_version", 1}}}}}};
+}
+
+TEST(HostAbiSidecarTest, CatalogReferencesCarryTheirProfile) {
+  TemporaryDirectory temporary;
+  const std::string build_id(40, 'b');
+  nlohmann::json other_abi =
+      ReferenceEntry("2.748.1527", 22294, std::string(40, 'f'));
+  other_abi["abi"] = compat::kGuestAbi == std::string_view("x86_64")
+                         ? "arm64-v8a"
+                         : "x86_64";
+  const std::filesystem::path catalog = temporary.root() / "catalog.json";
+  Write(catalog,
+        nlohmann::json(
+            {{"schema_version", 1},
+             {"profiles",
+              {ReferenceEntry("2.749.1425", 23328, build_id),
+               other_abi,
+               {{"version_name", "2.748.1527"},
+                {"version_code", 22294},
+                {"elf_build_id", std::string(40, 'd')}}}}})
+            .dump(2));
+
+  std::string error;
+  const std::vector<CatalogReference> references =
+      LoadCatalogReferences(catalog, &error);
+  EXPECT_EQ(error, "");
+  ASSERT_EQ(references.size(), 1U);
+  const std::string payload_id = "23328-" + build_id;
+  EXPECT_EQ(references[0].payload_id, payload_id);
+  EXPECT_EQ(references[0].profile.version_code, 23328U);
+  const std::filesystem::path sidecar = temporary.root() / "sidecar.json";
+  Write(sidecar, references[0].sidecar);
+  const HostAbiSidecarIdentity identity = ReadHostAbiSidecarIdentity(sidecar);
+  ASSERT_TRUE(identity) << identity.error;
+  EXPECT_EQ(identity.elf_build_id, build_id);
+  EXPECT_EQ(identity.payload_id, payload_id);
+  const auto written = nlohmann::json::parse(references[0].sidecar);
+  EXPECT_EQ(written.at("payload_sha256"), std::string(64, 'c'));
+  EXPECT_EQ(written.at("profile").at("init_array_count"), 1);
+}
+
+// One bad entry costs only itself, and a catalog past 64 KiB still loads.
+TEST(HostAbiSidecarTest, ABadOrLargeCatalogStillLoadsTheGoodReferences) {
+  TemporaryDirectory temporary;
+  const std::string build_id(40, 'b');
+  nlohmann::json bad = ReferenceEntry("2.750.1", 24000, std::string(40, 'e'));
+  bad["host_abi_reference"] = "not an object";
+  nlohmann::json unprofiled =
+      ReferenceEntry("2.750.2", 24001, std::string(40, 'a'));
+  unprofiled.erase("host_abi_profile");
+  nlohmann::json good = ReferenceEntry("2.749.1425", 23328, build_id);
+  good["reason"] = std::string(96 * 1024, 'x');
+  const std::filesystem::path catalog = temporary.root() / "catalog.json";
+  Write(catalog, nlohmann::json({{"schema_version", 1},
+                                 {"profiles", {bad, unprofiled, good}}})
+                     .dump(2));
+  ASSERT_GT(std::filesystem::file_size(catalog), 64U * 1024U);
+
+  std::string error;
+  const std::vector<CatalogReference> references =
+      LoadCatalogReferences(catalog, &error);
+  EXPECT_NE(error.find("24000"), std::string::npos) << error;
+  EXPECT_NE(error.find("24001"), std::string::npos) << error;
+  ASSERT_EQ(references.size(), 1U);
+  EXPECT_EQ(references[0].payload_id, "23328-" + build_id);
 }
 
 TEST(HostAbiSidecarTest, RejectsAnIdentityThatDoesNotDescribeItsOwnPayload) {
@@ -1306,147 +1832,148 @@ TEST(HostAbiSidecarTest, RejectsAnIdentityThatDoesNotDescribeItsOwnPayload) {
   EXPECT_FALSE(ReadHostAbiSidecarIdentity(mismatched));
 }
 
+CatalogReference ReferenceFor(const SupportedPayloadProfile& profile) {
+  CatalogReference reference;
+  reference.profile = profile;
+  reference.payload_id =
+      std::to_string(profile.version_code) + "-" + profile.elf_build_id;
+  return reference;
+}
+
 // The regression: the library used to be the newest supported profile while
 // the sidecar stayed whatever file shipped, and the pair failed every
 // derivation.
-TEST(ReferenceProfileTest, FollowsTheSidecarRatherThanTheNewestProfile) {
-  TemporaryDirectory temporary;
+TEST(ReferenceProfileTest, FollowsTheReferenceRatherThanTheNewestProfile) {
   const auto profiles = CatalogFixture();
   const auto preferred = PreferredSupportedProfile(profiles);
   ASSERT_TRUE(preferred.has_value());
   const auto& older = profiles[1];
-  const std::string payload_id =
-      std::to_string(older.version_code) + "-" + older.elf_build_id;
-  const auto reference_file = temporary.root() / "reference.json";
-  Write(reference_file,
-        nlohmann::json({{"schema_version", 1},
-                        {"elf_build_id", older.elf_build_id},
-                        {"payload_id", payload_id},
-                        {"payload_path", "payloads/" + payload_id}})
-                .dump(2) +
-            "\n");
 
-  std::filesystem::path sidecar;
   const auto reference =
-      ResolveReferenceProfile(reference_file, profiles, &sidecar);
+      ResolveReferenceProfile({ReferenceFor(older)}, profiles);
   ASSERT_TRUE(reference.has_value());
-  EXPECT_EQ(sidecar, reference_file);
-  EXPECT_EQ(reference->elf_build_id,
-            ReadHostAbiSidecarIdentity(sidecar).elf_build_id);
-  EXPECT_EQ(reference->elf_build_id, older.elf_build_id);
-  EXPECT_NE(reference->elf_build_id, preferred->elf_build_id);
+  EXPECT_EQ(reference->profile.elf_build_id, older.elf_build_id);
+  EXPECT_NE(reference->profile.elf_build_id, preferred->elf_build_id);
 }
 
-TEST(ReferenceProfileTest, PicksTheNewestSidecarInADirectory) {
-  TemporaryDirectory temporary;
-  const std::filesystem::path directory = temporary.root() / "host_abi";
+TEST(ReferenceProfileTest, PicksTheNewestReference) {
   const auto profiles = CatalogFixture();
-  for (const SupportedPayloadProfile& profile : {profiles[1], profiles[2]}) {
-    const std::string payload_id =
-        std::to_string(profile.version_code) + "-" + profile.elf_build_id;
-    Write(directory / (profile.elf_build_id + ".json"),
-          nlohmann::json({{"schema_version", 1},
-                          {"elf_build_id", profile.elf_build_id},
-                          {"payload_id", payload_id},
-                          {"payload_path", "payloads/" + payload_id}})
-                  .dump(2) +
-              "\n");
-  }
-
-  std::filesystem::path sidecar;
-  const auto reference =
-      ResolveReferenceProfile(directory, profiles, &sidecar);
+  const auto reference = ResolveReferenceProfile(
+      {ReferenceFor(profiles[1]), ReferenceFor(profiles[2])}, profiles);
   ASSERT_TRUE(reference.has_value());
-  EXPECT_EQ(reference->version_code, 2908U);
-  EXPECT_EQ(sidecar, directory / (profiles[2].elf_build_id + ".json"));
+  EXPECT_EQ(reference->profile.version_code, 2908U);
 
-  // A sidecar for a Build ID no supported profile owns is not a reference.
+  // A reference for a Build ID no supported profile owns is not one.
   const auto orphaned = ResolveReferenceProfile(
-      directory, {{"2.740.0", 3100, std::string(40, 'c')}}, &sidecar);
+      {ReferenceFor(profiles[2])}, {{"2.740.0", 3100, std::string(40, 'c')}});
   EXPECT_FALSE(orphaned.has_value());
 }
 
-// A sidecar for a Build ID the catalog does not carry disables Tier C.
-TEST(ShippedMetadataTest, ReferenceSidecarDescribesASupportedProfile) {
-  const std::filesystem::path root = MOCKTAIL_TEST_SOURCE_DIR;
-  const CompatibilityCatalogResult catalog =
-      LoadCompatibilityCatalog(root / "config/roblox_compatibility.json");
-  ASSERT_TRUE(catalog) << catalog.error;
-  const HostAbiSidecarIdentity identity = ReadHostAbiSidecarIdentity(
-      root / "config/roblox_host_abi_reference.json");
-  ASSERT_TRUE(identity) << identity.error;
-  std::string sidecar_abi = "x86_64";
-  for (const auto& entry :
-       nlohmann::json::parse(
-           ReadFile(root / "config/roblox_compatibility.json"))
-           .at("profiles")) {
-    if (entry.value("elf_build_id", "") == identity.elf_build_id) {
-      sidecar_abi = entry.value("abi", "x86_64");
+// Someone on an older build derives from what they have, rather than
+// downloading a newer reference their network may block.
+TEST(ReferenceProfileTest, PrefersAReferenceAlreadyInTheStore) {
+  TemporaryDirectory temporary;
+  const std::filesystem::path payloads = temporary.root() / "payloads";
+  const auto profiles = CatalogFixture();
+  const std::vector<CatalogReference> references = {ReferenceFor(profiles[1]),
+                                                    ReferenceFor(profiles[2])};
+  std::filesystem::create_directories(payloads / references[0].payload_id);
+
+  auto reference = ResolveReferenceProfile(references, profiles, payloads);
+  ASSERT_TRUE(reference.has_value());
+  EXPECT_EQ(reference->profile.version_code, profiles[1].version_code);
+
+  // Once the newest is in the store too, it wins again.
+  std::filesystem::create_directories(payloads / references[1].payload_id);
+  reference = ResolveReferenceProfile(references, profiles, payloads);
+  ASSERT_TRUE(reference.has_value());
+  EXPECT_EQ(reference->profile.version_code, 2908U);
+}
+
+nlohmann::json ShippedCatalog() {
+  return nlohmann::json::parse(
+      ReadFile(std::filesystem::path(MOCKTAIL_TEST_SOURCE_DIR) /
+               "config/roblox_compatibility.json"));
+}
+
+// The sidecar the updater hands the deriver for `payload_id`, from the shipped
+// catalog.
+std::filesystem::path ShippedReferenceSidecar(
+    const std::filesystem::path& directory, const std::string& payload_id) {
+  std::string error;
+  const std::vector<CatalogReference> references = LoadCatalogReferences(
+      std::filesystem::path(MOCKTAIL_TEST_SOURCE_DIR) /
+          "config/roblox_compatibility.json",
+      &error);
+  EXPECT_EQ(error, "");
+  const std::filesystem::path sidecar =
+      directory / ("reference-" + payload_id + ".json");
+  for (const CatalogReference& reference : references) {
+    if (reference.payload_id == payload_id) Write(sidecar, reference.sidecar);
+  }
+  EXPECT_TRUE(std::filesystem::exists(sidecar)) << payload_id;
+  return sidecar;
+}
+
+std::vector<SupportedPayloadProfile> ShippedProfiles(
+    const nlohmann::json& catalog, std::string_view abi) {
+  std::vector<SupportedPayloadProfile> profiles;
+  for (const auto& entry : catalog.at("profiles")) {
+    if (entry.value("abi", "x86_64") == abi &&
+        entry.value("status", "") == "supported" &&
+        entry.value("default_allowed", false) &&
+        !entry.value("allow_legacy_binary_patches", true)) {
+      profiles.push_back({entry.at("version_name").get<std::string>(),
+                          entry.at("version_code").get<std::uint64_t>(),
+                          entry.at("elf_build_id").get<std::string>()});
     }
   }
-  if (sidecar_abi != compat::kGuestAbi) {
-    GTEST_SKIP() << "shipped reference sidecar targets " << sidecar_abi;
+  return profiles;
+}
+
+// Every build carries its reference, so whichever one a user has installed
+// can derive the next Roblox. A reference for a Build ID the catalog does not
+// carry disables Tier C, and a stale one derives a client without fullscreen
+// sync or the audio device menu.
+TEST(ShippedMetadataTest, EveryBuildCarriesItsDerivationReference) {
+  const std::filesystem::path root = MOCKTAIL_TEST_SOURCE_DIR;
+  const std::filesystem::path catalog_path =
+      root / "config/roblox_compatibility.json";
+  const CompatibilityCatalogResult catalog =
+      LoadCompatibilityCatalog(catalog_path);
+  ASSERT_TRUE(catalog) << catalog.error;
+  if (compat::kGuestAbi != std::string_view("x86_64")) {
+    GTEST_SKIP() << "derivation references cover x86_64 only";
   }
-
-  const auto supported = std::find_if(
-      catalog.profiles.begin(), catalog.profiles.end(),
-      [&](const SupportedPayloadProfile& profile) {
-        return profile.elf_build_id == identity.elf_build_id;
-      });
-  ASSERT_NE(supported, catalog.profiles.end())
-      << "no supported profile owns reference Build ID "
-      << identity.elf_build_id;
-  EXPECT_EQ(identity.payload_id,
-            std::to_string(supported->version_code) + "-" +
-                supported->elf_build_id);
-
-  // A stale reference can derive a runnable client while silently dropping
-  // fullscreen synchronization and the host audio output menu.
-  const auto preferred = PreferredSupportedProfile(catalog.profiles);
-  ASSERT_TRUE(preferred.has_value());
-  EXPECT_EQ(identity.elf_build_id, preferred->elf_build_id);
-  const auto runtime = compat::FindBuildProfile(
-      (root / "config/roblox_compatibility.json").string(),
-      identity.elf_build_id);
-  ASSERT_TRUE(runtime) << runtime.error;
-  ASSERT_TRUE(runtime.profile.has_value());
-  EXPECT_TRUE(
-      runtime.profile->user_game_settings_fullscreen_setter_rva.has_value());
-  ASSERT_TRUE(runtime.profile->fmod_output_device_bridge.has_value());
-  EXPECT_TRUE(runtime.profile->fmod_output_device_bridge->has_input_devices());
+  TemporaryDirectory temporary;
+  for (const SupportedPayloadProfile& profile : catalog.profiles) {
+    SCOPED_TRACE(profile.version_name);
+    const std::string payload_id =
+        std::to_string(profile.version_code) + "-" + profile.elf_build_id;
+    const HostAbiSidecarIdentity identity = ReadHostAbiSidecarIdentity(
+        ShippedReferenceSidecar(temporary.root(), payload_id));
+    ASSERT_TRUE(identity) << identity.error;
+    EXPECT_EQ(identity.elf_build_id, profile.elf_build_id);
+    const auto runtime =
+        compat::FindBuildProfile(catalog_path.string(), profile.elf_build_id);
+    ASSERT_TRUE(runtime) << runtime.error;
+    ASSERT_TRUE(runtime.profile.has_value());
+    EXPECT_TRUE(
+        runtime.profile->user_game_settings_fullscreen_setter_rva.has_value());
+    ASSERT_TRUE(runtime.profile->fmod_output_device_bridge.has_value());
+    EXPECT_TRUE(runtime.profile->fmod_output_device_bridge->has_input_devices());
+  }
 }
 
 TEST(ShippedMetadataTest, EveryArchitectureCanUpgradeToThePinnedRelease) {
   const std::filesystem::path root = MOCKTAIL_TEST_SOURCE_DIR;
-  const auto catalog = nlohmann::json::parse(
-      ReadFile(root / "config/roblox_compatibility.json"));
-  for (const char* filename : {"roblox_payload.json",
-                               "roblox_payload.arm64-v8a.json"}) {
-    SCOPED_TRACE(filename);
-    const auto payload =
-        nlohmann::json::parse(ReadFile(root / "config" / filename));
-    std::vector<SupportedPayloadProfile> profiles;
-    for (const auto& entry : catalog.at("profiles")) {
-      if (entry.value("abi", "x86_64") == payload.at("abi") &&
-          entry.value("status", "") == "supported" &&
-          entry.value("default_allowed", false) &&
-          !entry.value("allow_legacy_binary_patches", true)) {
-        profiles.push_back({entry.at("version_name").get<std::string>(),
-                            entry.at("version_code").get<std::uint64_t>(),
-                            entry.at("elf_build_id").get<std::string>()});
-      }
-    }
+  const nlohmann::json catalog = ShippedCatalog();
+  for (const char* abi : {"x86_64", "arm64-v8a"}) {
+    SCOPED_TRACE(abi);
+    std::vector<SupportedPayloadProfile> profiles =
+        ShippedProfiles(catalog, abi);
     const auto preferred = PreferredSupportedProfile(profiles);
     ASSERT_TRUE(preferred.has_value());
-    EXPECT_EQ(preferred->version_name, payload.at("version_name"));
-    EXPECT_EQ(preferred->version_code, payload.at("version_code"));
-    EXPECT_EQ(preferred->elf_build_id, payload.at("elf_build_id"));
-    const auto pinned = LoadPinnedApkSource(
-        root / "config/roblox_download_sources.json",
-        {preferred->version_name, preferred->version_code, {}},
-        payload.at("abi").get<std::string>());
-    ASSERT_TRUE(pinned) << pinned.error;
-    EXPECT_EQ(pinned.build_id, preferred->elf_build_id);
     const auto* builtin = compat::FindHostAbiProfile(preferred->elf_build_id);
     ASSERT_NE(builtin, nullptr);
     EXPECT_TRUE(builtin->HasValidNativeMimallocConstructorRanges());
@@ -1455,66 +1982,28 @@ TEST(ShippedMetadataTest, EveryArchitectureCanUpgradeToThePinnedRelease) {
     const auto installed = InstalledFixture("2.736.1408", 2998);
     const auto plans = PlanUpdateCandidates(profiles, *preferred, nullptr,
                                             installed, installed);
-    ASSERT_EQ(plans.size(), 1U);
+    ASSERT_FALSE(plans.empty());
     EXPECT_TRUE(plans.front().exact_supported);
-    EXPECT_EQ(plans.front().identity.version_name, payload.at("version_name"));
-    EXPECT_EQ(plans.front().identity.exact_build_id, payload.at("elf_build_id"));
-  }
-}
+    EXPECT_EQ(plans.front().identity.exact_build_id, preferred->elf_build_id);
 
-TEST(ShippedMetadataTest, DefaultPayloadHasABuiltinProfileAndMatchingReference) {
-  const std::filesystem::path root = MOCKTAIL_TEST_SOURCE_DIR;
-  const auto catalog =
-      LoadCompatibilityCatalog(root / "config/roblox_compatibility.json");
-  ASSERT_TRUE(catalog) << catalog.error;
-  const auto preferred = PreferredSupportedProfile(catalog.profiles);
-  ASSERT_TRUE(preferred.has_value());
-  const auto payload = nlohmann::json::parse(
-      ReadFile(root / "config/roblox_payload.json"));
-  if (payload.at("abi").get_ref<const std::string&>() != compat::kGuestAbi) {
-    EXPECT_NE(compat::FindHostAbiProfile(preferred->elf_build_id), nullptr);
-    GTEST_SKIP() << "shipped default payload targets "
-                 << payload.at("abi").get<std::string>();
+    // A pinned build the mirror lacks comes from APKPure; one the mirror
+    // carries must follow it, or a blocked APKPure leaves nothing to install.
+    std::sort(profiles.begin(), profiles.end(),
+              [](const auto& left, const auto& right) {
+                return left.version_code > right.version_code;
+              });
+    bool mirrored = false;
+    for (const SupportedPayloadProfile& profile : profiles) {
+      const auto pinned = LoadPinnedApkSource(
+          root / "config/roblox_compatibility.json",
+          {profile.version_name, profile.version_code, {}}, abi);
+      if (!pinned) continue;
+      EXPECT_EQ(pinned.build_id, profile.elf_build_id);
+      EXPECT_NE(compat::FindHostAbiProfile(profile.elf_build_id), nullptr);
+      mirrored = true;
+    }
+    EXPECT_TRUE(mirrored);
   }
-  EXPECT_EQ(payload.at("version_name"), preferred->version_name);
-  EXPECT_EQ(payload.at("version_code"), preferred->version_code);
-  EXPECT_EQ(payload.at("elf_build_id"), preferred->elf_build_id);
-  EXPECT_EQ(payload.at("compatibility_status"), "supported");
-
-  const auto reference = nlohmann::json::parse(
-      ReadFile(root / "config/roblox_host_abi_reference.json"));
-  EXPECT_EQ(reference.at("payload_sha256"),
-            payload.at("sha256").at("libroblox"));
-  const auto* builtin = compat::FindHostAbiProfile(preferred->elf_build_id);
-  ASSERT_NE(builtin, nullptr);
-  const auto& profile = reference.at("profile");
-  const auto rva = [](const nlohmann::json& value) {
-    return std::stoull(value.get<std::string>(), nullptr, 16);
-  };
-  EXPECT_EQ(builtin->init_array_offset, rva(profile.at("init_array_offset")));
-  EXPECT_EQ(builtin->init_array_count, profile.at("init_array_count"));
-  ASSERT_EQ(builtin->bridge_entry_count, profile.at("bridge_entries").size());
-  for (std::size_t i = 0; i < builtin->bridge_entry_count; ++i) {
-    EXPECT_EQ(builtin->bridge_entries[i].rva,
-              rva(profile.at("bridge_entries").at(i).at("rva")));
-  }
-  EXPECT_EQ(builtin->native_allocator.allocate,
-            rva(profile.at("native_allocator").at("allocate")));
-  EXPECT_EQ(builtin->native_allocator.deallocate,
-            rva(profile.at("native_allocator").at("deallocate")));
-  EXPECT_EQ(builtin->native_pre_jni_bootstrap.registry_initializer,
-            rva(profile.at("native_pre_jni_bootstrap")
-                    .at("registry_initializer")));
-  EXPECT_EQ(builtin->native_pre_jni_bootstrap.registry_slot,
-            rva(profile.at("native_pre_jni_bootstrap").at("registry_slot")));
-  EXPECT_TRUE(builtin->HasValidConstructorRanges());
-  EXPECT_TRUE(builtin->HasValidNativeMimallocConstructorRanges());
-  EXPECT_EQ(builtin->NativeMimallocConstructorRangeEndExclusive(),
-            builtin->init_array_count);
-  EXPECT_EQ(builtin->default_allocator_strategy,
-            compat::HostAllocatorStrategy::kNativeMimalloc);
-  EXPECT_EQ(builtin->native_mimalloc_thread_initializer_after_constructor,
-            profile.at("native_mimalloc_thread_initializer_after_constructor"));
 }
 
 std::string ActivationManifestFixture(const std::string& payload_id) {
@@ -2285,6 +2774,7 @@ class UpdateCoordinatorTest : public PayloadStorePromotionTest {
     paths.compatibility_manifest = compatibility;
     paths.runtime_binary = runtime;
     request.startup_preflight = true;
+    request.install_waiting = true;
     request.check_latest = false;
     request.run_canary = true;
     script = temporary.root() / "canary.sh";
@@ -2323,30 +2813,6 @@ class UpdateCoordinatorTest : public PayloadStorePromotionTest {
     };
   }
 
-  // The marker name also carries a hash of the manifest and current payload,
-  // so it is matched on everything else. Empty when there is none.
-  std::filesystem::path Marker() const {
-    const auto identity = compat::ReadElfBuildId(paths.runtime_binary.string());
-    EXPECT_TRUE(identity) << identity.error;
-    const std::string prefix = newer_id + "-" + identity.build_id + "-";
-    const std::string suffix =
-        "-" +
-        std::string(CanaryGraphicsBackendName(request.canary_graphics_backend)) +
-        ".txt";
-    std::error_code error;
-    for (const auto& entry :
-         std::filesystem::directory_iterator(root / "rejections", error)) {
-      const std::string name = entry.path().filename().string();
-      if (name.size() > prefix.size() + suffix.size() &&
-          name.compare(0, prefix.size(), prefix) == 0 &&
-          name.compare(name.size() - suffix.size(), suffix.size(), suffix) ==
-              0) {
-        return entry.path();
-      }
-    }
-    return {};
-  }
-
   std::string CurrentId() const {
     PayloadStore store(root, compatibility, paths.runtime_binary);
     const auto current = store.VerifyCurrent();
@@ -2354,16 +2820,23 @@ class UpdateCoordinatorTest : public PayloadStorePromotionTest {
     return current.payload_id;
   }
 
-  void RejectOnce() {
+  std::uint64_t RejectedVersion() const {
+    const auto state = ReadStateFile(root / "update.json");
+    if (!state.contains("latest_rejected")) return 0;
+    return state["latest_rejected"].value("version_code", std::uint64_t{0});
+  }
+
+  void FailOnce(int spawn_error = 0) {
     WriteScript(false);
-    request.canary_spawn = Spawn();
+    request.canary_spawn = Spawn(spawn_error);
     const auto result = RunUpdate(paths, request);
     ASSERT_TRUE(result) << result.error;
-    EXPECT_FALSE(result.changed);
-    EXPECT_EQ(result.payload_id, active_id);
-    EXPECT_EQ(CurrentId(), active_id);
+    EXPECT_TRUE(result.changed);
+    EXPECT_EQ(result.payload_id, newer_id);
+    EXPECT_EQ(CurrentId(), newer_id);
     EXPECT_EQ(spawns, 1);
-    EXPECT_TRUE(std::filesystem::exists(Marker()));
+    EXPECT_EQ(RejectedVersion(), 2908U);
+    EXPECT_EQ(RetryKeys(root, "rejected:").size(), 0U);
     WriteScript();
   }
 
@@ -2385,34 +2858,58 @@ class UpdateCoordinatorTest : public PayloadStorePromotionTest {
   int spawns = 0;
 };
 
-TEST_P(UpdateCoordinatorTest, BackgroundDownloadReportsARejectedCandidate) {
-  RejectOnce();
-  request.startup_preflight = false;
-  request.download_only = true;
-  const auto result = RunUpdate(paths, request);
-  ASSERT_TRUE(result) << result.error;
-  EXPECT_NE(result.message.find("already failed probation"), std::string::npos)
-      << result.message;
-  EXPECT_EQ(ReadStateFile(root / "update.json")["phase"], "blocked");
-}
-
-TEST_P(UpdateCoordinatorTest, RetriesTheSameCandidateOnNextStartupAfterEagain) {
-  request.canary_spawn = Spawn(EAGAIN);
-  const auto first = RunUpdate(paths, request);
-  ASSERT_TRUE(first) << first.error;
-  EXPECT_FALSE(first.changed);
-  EXPECT_EQ(first.payload_id, active_id);
-  EXPECT_EQ(CurrentId(), active_id);
-  EXPECT_EQ(spawns, 1);
-  EXPECT_FALSE(std::filesystem::exists(Marker()));
-
+TEST_P(UpdateCoordinatorTest, AFailedTestLaunchStillInstallsTheBuild) {
+  FailOnce();
   const auto second = RunUpdate(paths, request);
   ASSERT_TRUE(second) << second.error;
-  EXPECT_TRUE(second.changed);
-  EXPECT_EQ(second.payload_id, newer_id);
+  EXPECT_FALSE(second.changed);
   EXPECT_EQ(CurrentId(), newer_id);
-  EXPECT_EQ(spawns, 2);
-  EXPECT_FALSE(std::filesystem::exists(Marker()));
+  EXPECT_EQ(spawns, 1) << "an installed build is not tested again";
+}
+
+TEST_P(UpdateCoordinatorTest, AnUntestableBuildIsStillInstalled) {
+  request.canary_spawn = Spawn(EAGAIN);
+  const auto result = RunUpdate(paths, request);
+  ASSERT_TRUE(result) << result.error;
+  EXPECT_TRUE(result.changed);
+  EXPECT_EQ(CurrentId(), newer_id);
+  EXPECT_EQ(spawns, 1);
+  EXPECT_NE(result.message.find("could not be tested"), std::string::npos)
+      << result.message;
+  EXPECT_EQ(RejectedVersion(), 0U) << "an untested build did not fail";
+}
+
+TEST_P(UpdateCoordinatorTest, ASpawnFailureStillInstallsTheBuild) {
+  FailOnce(ENOEXEC);
+}
+
+TEST_P(UpdateCoordinatorTest, APassingTestLaunchClearsAnOldRejection) {
+  auto state = ReadStateFile(root / "update.json");
+  if (!state.is_object()) state = nlohmann::json::object();
+  state["latest_rejected"] = {{"version_name", "2.734.917"},
+                              {"version_code", 2908},
+                              {"runtime_build_id", std::string(40, 'f')}};
+  ASSERT_TRUE(WriteStateFile(root / "update.json", state));
+  request.canary_spawn = Spawn();
+  const auto result = RunUpdate(paths, request);
+  ASSERT_TRUE(result) << result.error;
+  EXPECT_TRUE(result.changed);
+  EXPECT_EQ(RejectedVersion(), 0U);
+}
+
+TEST_P(UpdateCoordinatorTest, AnUntestedInstallKeepsTheRejection) {
+  auto state = ReadStateFile(root / "update.json");
+  if (!state.is_object()) state = nlohmann::json::object();
+  state["latest_rejected"] = {{"version_name", "2.734.917"},
+                              {"version_code", 2908},
+                              {"runtime_build_id", std::string(40, 'f')}};
+  ASSERT_TRUE(WriteStateFile(root / "update.json", state));
+  request.run_canary = false;
+  const auto result = RunUpdate(paths, request);
+  ASSERT_TRUE(result) << result.error;
+  EXPECT_TRUE(result.changed);
+  EXPECT_EQ(spawns, 0);
+  EXPECT_EQ(RejectedVersion(), 2908U);
 }
 
 TEST_P(UpdateCoordinatorTest, StartupKeepsTheCurrentPayloadWhenUpdatesAreOff) {
@@ -2435,106 +2932,6 @@ TEST_P(UpdateCoordinatorTest, StartupKeepsTheCurrentPayloadWhenUpdatesAreOff) {
   EXPECT_EQ(CurrentId(), newer_id);
 }
 
-TEST_P(UpdateCoordinatorTest, RealRejectionIsFilteredOnNextStartup) {
-  RejectOnce();
-  const auto second = RunUpdate(paths, request);
-  ASSERT_TRUE(second) << second.error;
-  EXPECT_FALSE(second.changed);
-  EXPECT_EQ(second.payload_id, active_id);
-  EXPECT_EQ(CurrentId(), active_id);
-  EXPECT_EQ(spawns, 1);
-  EXPECT_TRUE(std::filesystem::exists(Marker()));
-  EXPECT_NE(second.message.find("already failed"), std::string::npos);
-}
-
-// Another build sharing this data, such as the nightly, re-activates the same
-// Roblox version with a new timestamp. The rejection must still hold.
-TEST_P(UpdateCoordinatorTest, RejectionHoldsWhenTheSameVersionIsReactivated) {
-  RejectOnce();
-  auto manifest = nlohmann::json::parse(ReadFile(root / "current.json"));
-  ASSERT_TRUE(manifest.contains("activated_at_epoch"));
-  manifest["activated_at_epoch"] =
-      manifest["activated_at_epoch"].get<std::int64_t>() + 60;
-  Write(root / "current.json", manifest.dump(2) + "\n");
-  const auto second = RunUpdate(paths, request);
-  ASSERT_TRUE(second) << second.error;
-  EXPECT_EQ(CurrentId(), active_id);
-  EXPECT_EQ(spawns, 1);
-  EXPECT_NE(second.message.find("already failed"), std::string::npos);
-}
-
-TEST_P(UpdateCoordinatorTest, DifferentBackendRetriesRejectedCandidate) {
-  RejectOnce();
-  const auto old_marker = Marker();
-  request.canary_graphics_backend = CanaryGraphicsBackend::kOpenGlEs;
-  EXPECT_FALSE(std::filesystem::exists(Marker()));
-  const auto result = RunUpdate(paths, request);
-  ASSERT_TRUE(result) << result.error;
-  EXPECT_TRUE(result.changed);
-  EXPECT_EQ(CurrentId(), newer_id);
-  EXPECT_EQ(spawns, 2);
-  EXPECT_TRUE(std::filesystem::exists(old_marker));
-  EXPECT_FALSE(std::filesystem::exists(Marker()));
-}
-
-TEST_P(UpdateCoordinatorTest, DifferentRuntimeBuildIdRetriesRejectedCandidate) {
-  RejectOnce();
-  const auto old_marker = Marker();
-  const auto original = compat::ReadElfBuildId(paths.runtime_binary.string());
-  const auto different = std::filesystem::canonical("/usr/bin/true");
-  const auto identity = compat::ReadElfBuildId(different.string());
-  ASSERT_TRUE(original) << original.error;
-  ASSERT_TRUE(identity) << identity.error;
-  ASSERT_NE(identity.build_id, original.build_id);
-  paths.runtime_binary = different;
-  EXPECT_FALSE(std::filesystem::exists(Marker()));
-  const auto result = RunUpdate(paths, request);
-  ASSERT_TRUE(result) << result.error;
-  EXPECT_TRUE(result.changed);
-  EXPECT_EQ(CurrentId(), newer_id);
-  EXPECT_EQ(spawns, 2);
-  EXPECT_TRUE(std::filesystem::exists(old_marker));
-  EXPECT_FALSE(std::filesystem::exists(Marker()));
-}
-
-TEST_P(UpdateCoordinatorTest, ExplicitUpdateCanRetryARejectedCandidate) {
-  RejectOnce();
-  request.startup_preflight = false;
-  const auto result = RunUpdate(paths, request);
-  ASSERT_TRUE(result) << result.error;
-  EXPECT_TRUE(result.changed);
-  EXPECT_EQ(result.payload_id, newer_id);
-  EXPECT_EQ(CurrentId(), newer_id);
-  EXPECT_EQ(spawns, 2);
-}
-
-TEST_P(UpdateCoordinatorTest, FirstInstallCanRetryARejectedCandidate) {
-  RejectOnce();
-  ASSERT_TRUE(std::filesystem::remove(root / "current.json"));
-  const auto result = RunUpdate(paths, request);
-  ASSERT_TRUE(result) << result.error;
-  EXPECT_TRUE(result.changed);
-  EXPECT_EQ(result.payload_id, newer_id);
-  EXPECT_EQ(CurrentId(), newer_id);
-  EXPECT_EQ(spawns, 2);
-}
-
-TEST_P(UpdateCoordinatorTest, NonEagainSpawnErrorKeepsExistingRejectionPolicy) {
-  request.canary_spawn = Spawn(ENOEXEC);
-  const auto first = RunUpdate(paths, request);
-  ASSERT_TRUE(first) << first.error;
-  EXPECT_FALSE(first.changed);
-  EXPECT_EQ(first.payload_id, active_id);
-  EXPECT_EQ(spawns, 1);
-  EXPECT_TRUE(std::filesystem::exists(Marker()));
-  request.canary_spawn = Spawn();
-  const auto second = RunUpdate(paths, request);
-  ASSERT_TRUE(second) << second.error;
-  EXPECT_FALSE(second.changed);
-  EXPECT_EQ(CurrentId(), active_id);
-  EXPECT_EQ(spawns, 1);
-}
-
 TEST_P(UpdateCoordinatorTest, CanaryReportsSpawnEagainAndCleansItsWorkspace) {
   auto options = Options();
   options.spawn = Spawn(EAGAIN);
@@ -2551,7 +2948,7 @@ TEST_P(UpdateCoordinatorTest, CanaryReportsSpawnEagainAndCleansItsWorkspace) {
     EXPECT_NE(entry.path().filename().string().find(".native-update-canary"),
               0U);
   }
-  EXPECT_FALSE(std::filesystem::exists(Marker()));
+  EXPECT_EQ(RetryKeys(root, "rejected:").size(), 0U);
 }
 
 TEST_P(UpdateCoordinatorTest, CanaryFailureBeforeSpawnHasNoSpawnError) {
@@ -2940,7 +3337,7 @@ TEST(PayloadStoreTest, EmptyResultCannotReportFalsePromotion) {
   EXPECT_FALSE(result);
 }
 
-TEST(PayloadStoreTest, RequiresTwoRuntimeBoundCanariesForLatestCandidate) {
+TEST(PayloadStoreTest, BindsTheTestRunsOfALatestCandidate) {
   TemporaryDirectory temporary;
   const std::filesystem::path prepared = temporary.root() / "prepared";
   Write(prepared / "libroblox.so", "new-native-library");
@@ -3054,6 +3451,23 @@ TEST(PayloadStoreTest, RequiresTwoRuntimeBoundCanariesForLatestCandidate) {
       ReadFile(temporary.root() / "store/current.json"));
   EXPECT_EQ(activation["payload_sha256"],
             metadata["sha256"]["libroblox"]);
+
+  // A build whose second test run did not pass is approved all the same, and
+  // its receipt cannot claim a pass it lacks.
+  const PayloadStoreResult partly = store.PromoteProbation(
+      staged.payload_id, profile, candidate_compatibility,
+      {canary_logs[0], std::filesystem::path()});
+  ASSERT_TRUE(partly) << partly.error;
+  ASSERT_TRUE(store.VerifyCurrent()) << store.VerifyCurrent().error;
+  const std::filesystem::path receipt_path =
+      temporary.root() / "store" / partly.approval_receipt;
+  nlohmann::json receipt = nlohmann::json::parse(ReadFile(receipt_path));
+  EXPECT_EQ(receipt["successful_runs"], 1);
+  receipt["successful_runs"] = 2;
+  ASSERT_EQ(chmod(receipt_path.c_str(), 0644), 0);
+  Write(receipt_path, receipt.dump(2) + "\n");
+  ASSERT_EQ(chmod(receipt_path.c_str(), 0444), 0);
+  EXPECT_FALSE(store.VerifyCurrent());
 }
 
 // Needs real Roblox payloads. MOCKTAIL_TEST_UPDATE_DATA_ROOT is an updater data
@@ -3078,7 +3492,9 @@ TEST(HostAbiDeriverRealPayloadTest, FallbackLibrarySuppliesMissingFmodBridge) {
       break;
     }
   }
-  ASSERT_FALSE(installed_profile.empty());
+  if (installed_profile.empty()) {
+    GTEST_SKIP() << "no derived " << reference_id << " profile in " << root;
+  }
   char pattern[] = "/tmp/mocktail_fmod_fallback_XXXXXX";
   const char* created = mkdtemp(pattern);
   ASSERT_NE(created, nullptr);
@@ -3120,6 +3536,173 @@ TEST(HostAbiDeriverRealPayloadTest, FallbackLibrarySuppliesMissingFmodBridge) {
 
   std::error_code filesystem_error;
   std::filesystem::remove_all(output, filesystem_error);
+}
+
+// 2.749 moved the device list fields (0x58 to 0x78, 0xa4 to 0x118); the bridge
+// only calls the methods through the vtable.
+TEST(HostAbiDeriverRealPayloadTest, Roblox2749KeepsTheFmodBridge) {
+  const char* data_root = std::getenv("MOCKTAIL_TEST_UPDATE_DATA_ROOT");
+  if (data_root == nullptr) {
+    GTEST_SKIP() << "real Roblox payloads were not explicitly provided";
+  }
+  const std::filesystem::path root = data_root;
+  const std::filesystem::path source = MOCKTAIL_TEST_SOURCE_DIR;
+  TemporaryDirectory temporary;
+  HostAbiDerivationOptions options;
+  options.reference_library =
+      root / "payloads/22294-00ce2627eafafafe6257fdf5a544879fa2da7424/libroblox.so";
+  options.reference_profile = ShippedReferenceSidecar(
+      temporary.root(), "22294-00ce2627eafafafe6257fdf5a544879fa2da7424");
+  options.reference_compatibility_manifests = {
+      source / "config/roblox_compatibility.json"};
+  options.candidate_payload_directory =
+      root / "payloads/23328-4b14fd9636e1f009a892a8040c1364394e7ac7e4";
+  options.output_directory = temporary.root() / "derived";
+  const HostAbiDerivationResult derived = DeriveHostAbiProfile(options);
+  ASSERT_TRUE(derived) << derived.error;
+  const auto bridge = nlohmann::json::parse(ReadFile(
+      derived.compatibility_manifest))["profiles"][0]["fmod_output_device_bridge"];
+  EXPECT_EQ(bridge["input_count_method_rva"], "0x2ba6692");
+  EXPECT_EQ(bridge["input_info_method_rva"], "0x2ba66a2");
+  EXPECT_EQ(bridge["input_current_method_rva"], "0x2ba6b8c");
+  EXPECT_EQ(bridge["input_select_method_rva"], "0x2ba58a6");
+}
+
+// The updater re-derives an approved build from the shipped reference, never
+// from itself; a derivation against itself must say why it stopped.
+TEST(HostAbiDeriverRealPayloadTest, NamesWhyItCannotDeriveABuildFromItself) {
+  const char* data_root = std::getenv("MOCKTAIL_TEST_UPDATE_DATA_ROOT");
+  if (data_root == nullptr) {
+    GTEST_SKIP() << "real Roblox payloads were not explicitly provided";
+  }
+  const std::filesystem::path root = data_root;
+  const std::string id = "23328-4b14fd9636e1f009a892a8040c1364394e7ac7e4";
+  std::string sidecar;
+  std::error_code scan_error;
+  for (const auto& entry : std::filesystem::directory_iterator(
+           root / "host_abi_profiles", scan_error)) {
+    const std::string name = entry.path().filename().string();
+    if (name.rfind(id + "-", 0) == 0 &&
+        std::filesystem::exists(root / "compatibility_profiles" / name)) {
+      sidecar = name;
+    }
+  }
+  ASSERT_FALSE(sidecar.empty());
+  TemporaryDirectory temporary;
+  HostAbiDerivationOptions options;
+  options.reference_library = root / "payloads" / id / "libroblox.so";
+  options.reference_profile = root / "host_abi_profiles" / sidecar;
+  options.reference_compatibility_manifests = {
+      root / "compatibility_profiles" / sidecar,
+      std::filesystem::path(MOCKTAIL_TEST_SOURCE_DIR) /
+          "config/roblox_compatibility.json"};
+  options.runtime_fallback_library =
+      root / "payloads/22294-00ce2627eafafafe6257fdf5a544879fa2da7424/libroblox.so";
+  options.candidate_payload_directory = root / "payloads" / id;
+  options.output_directory = temporary.root() / "derived";
+  const HostAbiDerivationResult derived = DeriveHostAbiProfile(options);
+  EXPECT_FALSE(derived);
+  EXPECT_EQ(derived.error, "reference and candidate are the same Roblox build");
+}
+
+// Without its FMOD bridge a build plays sound only through the fallback path
+// and loses the output device menu, so it must not pass. The data root must
+// hold 2.748.1527 and 2.749.1425.
+TEST(HostAbiDeriverRealPayloadTest, FailsInsteadOfDroppingTheFmodBridge) {
+  const char* data_root = std::getenv("MOCKTAIL_TEST_UPDATE_DATA_ROOT");
+  if (data_root == nullptr) {
+    GTEST_SKIP() << "real Roblox payloads were not explicitly provided";
+  }
+  const std::filesystem::path root = data_root;
+  const std::filesystem::path source = MOCKTAIL_TEST_SOURCE_DIR;
+  TemporaryDirectory temporary;
+  auto manifest =
+      nlohmann::json::parse(ReadFile(source / "config/roblox_compatibility.json"));
+  for (auto& profile : manifest["profiles"]) {
+    if (profile["elf_build_id"] == "00ce2627eafafafe6257fdf5a544879fa2da7424") {
+      profile["fmod_output_device_bridge"]["input_select_method_rva"] = "0x1000";
+    }
+  }
+  const auto manifest_path = temporary.root() / "compatibility.json";
+  Write(manifest_path, manifest.dump());
+
+  HostAbiDerivationOptions options;
+  options.reference_library =
+      root / "payloads/22294-00ce2627eafafafe6257fdf5a544879fa2da7424/libroblox.so";
+  options.reference_profile = ShippedReferenceSidecar(
+      temporary.root(), "22294-00ce2627eafafafe6257fdf5a544879fa2da7424");
+  options.reference_compatibility_manifests = {manifest_path};
+  options.candidate_payload_directory =
+      root / "payloads/23328-4b14fd9636e1f009a892a8040c1364394e7ac7e4";
+  options.output_directory = temporary.root() / "derived";
+  const HostAbiDerivationResult derived = DeriveHostAbiProfile(options);
+
+  EXPECT_FALSE(derived);
+  EXPECT_NE(derived.error.find("FMOD output-device bridge"), std::string::npos)
+      << derived.error;
+}
+
+// Every 2.749 payload staged before Nightcap kept the voice chat library.
+TEST(NativeLibraryRealPayloadTest, RestagesA2749PayloadWithoutItsVoiceLibrary) {
+  const char* data_root = std::getenv("MOCKTAIL_TEST_UPDATE_DATA_ROOT");
+  if (data_root == nullptr) {
+    GTEST_SKIP() << "real Roblox payloads were not explicitly provided";
+  }
+  const std::string id = "23328-4b14fd9636e1f009a892a8040c1364394e7ac7e4";
+  TemporaryDirectory temporary;
+  UpdatePaths paths;
+  paths.data_root = temporary.root() / "data";
+  paths.compatibility_manifest = temporary.root() / "compatibility.json";
+  paths.signing_trust_manifest = std::filesystem::path(MOCKTAIL_TEST_SOURCE_DIR) /
+                                 "config/roblox_signing_certificates.json";
+  Write(paths.compatibility_manifest,
+        nlohmann::json{{"schema_version", 1},
+                       {"profiles", nlohmann::json::array()}}
+            .dump());
+  const auto apks = std::filesystem::path(data_root) / "payloads" / id /
+                    "sober_apk";
+  const PreparedPayload prepared = PreparePayloadFromArchives(
+      {apks / "base.apk", apks / compat::kGuestSplitApkFile},
+      {"2.749.1425", 23328, std::nullopt}, paths.signing_trust_manifest,
+      temporary.root() / "old", "test");
+  ASSERT_TRUE(prepared) << prepared.error;
+  std::filesystem::remove(prepared.directory / "librobloxwebrtc.so");
+  auto metadata = nlohmann::json::parse(
+      ReadFile(prepared.directory / "roblox_payload.json"));
+  metadata["sha256"].erase("librobloxwebrtc");
+  Write(prepared.directory / "roblox_payload.json", metadata.dump());
+  PayloadStore store(paths.data_root, paths.compatibility_manifest);
+  const PayloadStoreResult staged = store.Stage(prepared.directory);
+  ASSERT_TRUE(staged) << staged.error;
+  const auto old = staged.payload_directory;
+  ASSERT_FALSE(std::filesystem::exists(old / "librobloxwebrtc.so"));
+
+  const PayloadStoreResult restaged = AddMissingVoiceLibrary(
+      paths, staged, {"2.749.1425", 23328, std::nullopt},
+      temporary.root() / "workspace");
+
+  ASSERT_TRUE(restaged) << restaged.error;
+  EXPECT_EQ(restaged.payload_directory, old);
+  const PayloadIntegrityResult verified = VerifyPreparedPayload(old);
+  ASSERT_TRUE(verified) << verified.error;
+  EXPECT_EQ(verified.metadata.webrtc_library_sha256,
+            "e8b82e8eaa96cc080c57a1e6a445c57f80b924ff0d07bf63ff6ac18e3018a875");
+}
+
+TEST(NativeLibraryRealPayloadTest, Roblox2749AddsNoLibraryNightcapCannotLoad) {
+  const char* data_root = std::getenv("MOCKTAIL_TEST_UPDATE_DATA_ROOT");
+  if (data_root == nullptr) {
+    GTEST_SKIP() << "real Roblox payloads were not explicitly provided";
+  }
+  const std::filesystem::path payloads =
+      std::filesystem::path(data_root) / "payloads";
+  std::string error;
+  EXPECT_EQ(
+      NewNativeLibraries(
+          payloads / "22294-00ce2627eafafafe6257fdf5a544879fa2da7424",
+          payloads / "23328-4b14fd9636e1f009a892a8040c1364394e7ac7e4", &error),
+      std::vector<std::string>{})
+      << error;
 }
 
 }  // namespace

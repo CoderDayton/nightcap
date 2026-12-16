@@ -74,81 +74,9 @@ std::string ParseIpInfoPlace(const nlohmann::json& document) {
   return country.empty() ? place : place + ", " + country;
 }
 
-void AckPingEstimator::OnSend(std::int64_t now_us) {
-  std::lock_guard<std::mutex> lock(mutex_);
-  sends_[send_next_] = now_us;
-  send_next_ = (send_next_ + 1) % kSendHistory;
-  send_count_ = std::min(send_count_ + 1, kSendHistory);
+bool StatsHaveSomethingToShow(bool fps_on, bool ping_on, std::optional<int> ping_ms) {
+  return fps_on || (ping_on && ping_ms.has_value());
 }
-
-void AckPingEstimator::OnReceive(std::int64_t now_us, std::size_t bytes) {
-  if (bytes != kAckBytes) {
-    return;
-  }
-  constexpr std::int64_t kBinUs = kBinMs * 1000;
-  const std::int64_t index = now_us / 1000000;
-  std::lock_guard<std::mutex> lock(mutex_);
-  Second& second = seconds_[static_cast<std::size_t>(index % kWindowSeconds)];
-  if (second.index != index) {
-    second.index = index;
-    second.bins.fill(0);
-  }
-  for (std::size_t slot = 0; slot < send_count_; ++slot) {
-    const std::int64_t delay = now_us - sends_[slot];
-    if (delay <= 0 || delay >= kBins * kBinUs) {
-      continue;
-    }
-    std::uint16_t& bin = second.bins[static_cast<std::size_t>(delay / kBinUs)];
-    if (bin != UINT16_MAX) {
-      ++bin;
-    }
-  }
-}
-
-std::optional<int> AckPingEstimator::EstimateMs(std::int64_t now_us) const {
-  const std::int64_t current = now_us / 1000000;
-  std::array<int, kBins> totals{};
-  {
-    std::lock_guard<std::mutex> lock(mutex_);
-    for (const Second& second : seconds_) {
-      if (second.index < 0 || second.index > current ||
-          second.index <= current - kWindowSeconds) {
-        continue;
-      }
-      for (int bin = 0; bin < kBins; ++bin) {
-        totals[bin] += second.bins[bin];
-      }
-    }
-  }
-  int best = 0;
-  int best_total = 0;
-  for (int bin = 1; bin + 1 < kBins; ++bin) {
-    const int total = totals[bin - 1] + totals[bin] + totals[bin + 1];
-    if (total > best_total) {
-      best = bin;
-      best_total = total;
-    }
-  }
-  if (best_total < kMinimumPeak) {
-    return std::nullopt;
-  }
-  double weighted = 0.0;
-  for (int bin = best - 1; bin <= best + 1; ++bin) {
-    weighted += static_cast<double>(totals[bin]) * (bin * kBinMs + kBinMs / 2.0);
-  }
-  return static_cast<int>(weighted / best_total + 0.5);
-}
-
-void AckPingEstimator::Reset() {
-  std::lock_guard<std::mutex> lock(mutex_);
-  send_count_ = 0;
-  send_next_ = 0;
-  for (Second& second : seconds_) {
-    second.index = -1;
-    second.bins.fill(0);
-  }
-}
-
 PingRating RatePing(int ping_ms) {
   if (ping_ms < 80) {
     return PingRating::kGood;
@@ -279,10 +207,24 @@ OverlayConfigReloader::OverlayConfigReloader(std::filesystem::path file,
                                              const OverlayConfig& launched)
     : file_(std::move(file)),
       written_(StampOf(file_)),
-      seen_(Read(nullptr).value_or(launched)) {}
+      seen_(Read(file_, nullptr).value_or(launched)) {}
 
-std::optional<OverlayConfig> OverlayConfigReloader::Read(std::string* error) {
-  RuntimeConfigLoadResult loaded = LoadRuntimeConfig(NoEnvironment(), file_);
+OverlayConfigReloader::OverlayConfigReloader(std::filesystem::path file,
+                                             const Baseline& baseline)
+    : file_(std::move(file)),
+      written_(baseline.written),
+      seen_(baseline.seen) {}
+
+OverlayConfigReloader::Baseline OverlayConfigReloader::Snapshot(
+    const std::filesystem::path& file) {
+  // Stamp first: a save between the two reads is then seen as a change.
+  const Stamp written = StampOf(file);
+  return {written, Read(file, nullptr).value_or(OverlayConfig{})};
+}
+
+std::optional<OverlayConfig> OverlayConfigReloader::Read(
+    const std::filesystem::path& file, std::string* error) {
+  RuntimeConfigLoadResult loaded = LoadRuntimeConfig(NoEnvironment(), file);
   if (!loaded) {
     if (error != nullptr) {
       *error = std::move(loaded.error);
@@ -308,7 +250,7 @@ std::optional<OverlayConfig> OverlayConfigReloader::Reload(
     return std::nullopt;
   }
   written_ = written;
-  const std::optional<OverlayConfig> read = Read(error);
+  const std::optional<OverlayConfig> read = Read(file_, error);
   if (!read.has_value()) {
     return std::nullopt;
   }

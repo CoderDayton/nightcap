@@ -15,6 +15,8 @@
 #include <sstream>
 #include <thread>
 
+#include "runtime/launcher.h"
+
 #ifndef CLOSE_RANGE_CLOEXEC
 #define CLOSE_RANGE_CLOEXEC (1U << 2)
 #endif
@@ -310,8 +312,10 @@ bool RestartRunningInstance(const std::filesystem::path& lock_file,
     *error = "cannot read how Nightcap was started, so it was left running";
     return false;
   }
+  LaunchCommand restart = command.value_or(LaunchCommand{});
+  nightcap::launcher::AddSkipLauncher(&restart.environment, environ);
   return StopInstance(lock_file, instance, timeout, error) &&
-         StartDetached(program, error, command.value_or(LaunchCommand{}));
+         StartDetached(program, error, restart);
 }
 
 bool ReplaceProcess(const std::filesystem::path& program,

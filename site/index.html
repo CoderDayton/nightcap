@@ -1,165 +1,340 @@
 <!doctype html>
 <!-- Modified by vii from komaruworld/mocktail. See README "About this fork". -->
-<html lang="en">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="color-scheme" content="dark">
-  <title>Nightcap: Roblox on Linux</title>
-  <meta name="description" content="Roblox on Linux, tuned for desktop play. A Mocktail fork that keeps up with Roblox updates, with extra bug fixes, custom assets and more.">
-  <meta name="google-site-verification" content="vznL8W2txRlmfwhGg7ZBPSxQaPV9OtaIUoYPvmd9aUA">
-  <link rel="canonical" href="https://coderdayton.github.io/nightcap/">
-  <link rel="icon" href="nightcap.svg" type="image/svg+xml">
-  <meta property="og:type" content="website">
-  <meta property="og:site_name" content="Nightcap">
-  <meta property="og:title" content="Nightcap: Roblox on Linux">
-  <meta property="og:description" content="Roblox on Linux, tuned for desktop play. A Mocktail fork that keeps up with Roblox updates, with extra bug fixes, custom assets and more.">
-  <meta property="og:url" content="https://coderdayton.github.io/nightcap/">
-  <meta property="og:image" content="https://coderdayton.github.io/nightcap/preview.png">
-  <meta property="og:image:alt" content="Roblox running on Linux with Nightcap">
-  <meta name="twitter:card" content="summary_large_image">
-  <script type="application/ld+json">
-  {
-    "@context": "https://schema.org",
-    "@type": "SoftwareApplication",
-    "name": "Nightcap",
-    "description": "Roblox on Linux, tuned for desktop play. A Mocktail fork that keeps up with Roblox updates, with extra bug fixes, custom assets and more.",
-    "applicationCategory": "GameApplication",
-    "operatingSystem": "Linux",
-    "url": "https://coderdayton.github.io/nightcap/",
-    "downloadUrl": "https://github.com/CoderDayton/nightcap/releases/latest",
-    "license": "https://www.apache.org/licenses/LICENSE-2.0",
-    "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" }
-  }
-  </script>
-  <link rel="stylesheet" href="styles.css">
-</head>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Nightcap: Roblox on Linux</title>
+<meta name="description" content="Nightcap runs Roblox on Linux. Two editions: Roblox's Android client or its macOS desktop client with our own darwin compatibility layer.">
+<meta name="google-site-verification" content="vznL8W2txRlmfwhGg7ZBPSxQaPV9OtaIUoYPvmd9aUA">
+<meta name="color-scheme" content="dark">
+<link rel="canonical" href="https://coderdayton.github.io/nightcap/">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Nightcap">
+<meta property="og:title" content="Nightcap: Roblox on Linux">
+<meta property="og:description" content="Nightcap runs Roblox on Linux. Two editions: Roblox's Android client or its macOS desktop client with our own darwin compatibility layer.">
+<meta property="og:url" content="https://coderdayton.github.io/nightcap/">
+<meta property="og:image" content="https://coderdayton.github.io/nightcap/preview.png">
+<meta property="og:image:alt" content="Nightcap's Android and Mac editions side by side">
+<meta name="twitter:card" content="summary_large_image">
+<script type="application/ld+json">
+{"@context":"https://schema.org","@type":"SoftwareApplication","name":"Nightcap","description":"Nightcap runs Roblox on Linux. Two editions: Roblox's Android client or its macOS desktop client with our own darwin compatibility layer.","applicationCategory":"GameApplication","operatingSystem":"Linux","url":"https://coderdayton.github.io/nightcap/","downloadUrl":"https://github.com/CoderDayton/nightcap/releases/latest","offers":{"@type":"Offer","price":"0","priceCurrency":"USD"}}
+</script>
+<link rel="icon" href="data:image/svg+xml;base64,PD94bWwgdmVyc2lvbj0iMS4wIiBlbmNvZGluZz0iVVRGLTgiPz4KPCEtLSBDb3B5cmlnaHQgMjAyNiBDb2RlckRheXRvbiAtLT4KPCEtLSBTUERYLUxpY2Vuc2UtSWRlbnRpZmllcjogR1BMLTMuMC1vci1sYXRlciAtLT4KPHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIxMDI0IiBoZWlnaHQ9IjEwMjQiIHZpZXdCb3g9IjEwLjUgMTAuNSA3OSA3OSI+CiAgPHRpdGxlPk5pZ2h0Y2FwPC90aXRsZT4KICA8ZGVmcz4KICAgIDxsaW5lYXJHcmFkaWVudCBpZD0iYmFzZSIgZ3JhZGllbnRVbml0cz0idXNlclNwYWNlT25Vc2UiIHgxPSIyOC43OSIgeTE9IjEzLjI2IiB4Mj0iNzEuMjEiIHkyPSI4Ni43NCI+PHN0b3Agc3RvcC1jb2xvcj0iIzJjMWM3OCIvPjxzdG9wIG9mZnNldD0iMSIgc3RvcC1jb2xvcj0iIzM4MTc5NSIvPjwvbGluZWFyR3JhZGllbnQ+CiAgICA8bGluZWFyR3JhZGllbnQgaWQ9InBMIiBncmFkaWVudFVuaXRzPSJ1c2VyU3BhY2VPblVzZSIgeDE9IjEzLjI2IiB5MT0iNzEuMjEiIHgyPSI0Ny42NyIgeTI9IjU4LjY5Ij48c3RvcCBzdG9wLWNvbG9yPSIjN2E1ZGUyIi8+PHN0b3Agb2Zmc2V0PSIxIiBzdG9wLWNvbG9yPSIjNmE0ZmQ2Ii8+PC9saW5lYXJHcmFkaWVudD4KICAgIDxsaW5lYXJHcmFkaWVudCBpZD0icFIiIGdyYWRpZW50VW5pdHM9InVzZXJTcGFjZU9uVXNlIiB4MT0iNzEuMjEiIHkxPSI4Ni43NCIgeDI9IjQ4LjQ1IiB5Mj0iNTUuODAiPjxzdG9wIHN0b3AtY29sb3I9IiM5OTg3ZTMiLz48c3RvcCBvZmZzZXQ9IjEiIHN0b3AtY29sb3I9IiM4ZDcyZWYiLz48L2xpbmVhckdyYWRpZW50PgogICAgPGZpbHRlciBpZD0ic2hhZG93IiB4PSItMjUlIiB5PSItMjUlIiB3aWR0aD0iMTUwJSIgaGVpZ2h0PSIxNTAlIiBjb2xvci1pbnRlcnBvbGF0aW9uLWZpbHRlcnM9InNSR0IiPgogICAgICA8ZmVHYXVzc2lhbkJsdXIgaW49IlNvdXJjZUFscGhhIiBzdGREZXZpYXRpb249Ii43Ii8+PGZlT2Zmc2V0IGR4PSIuNSIgZHk9Ii44IiByZXN1bHQ9ImMiLz4KICAgICAgPGZlRmxvb2QgZmxvb2QtY29sb3I9IiMwZDAyMmUiIGZsb29kLW9wYWNpdHk9Ii4zNSIvPjxmZUNvbXBvc2l0ZSBpbjI9ImMiIG9wZXJhdG9yPSJpbiIgcmVzdWx0PSJjb250YWN0Ii8+CiAgICAgIDxmZUdhdXNzaWFuQmx1ciBpbj0iU291cmNlQWxwaGEiIHN0ZERldmlhdGlvbj0iMi4yIi8+PGZlT2Zmc2V0IGR4PSIxLjEiIGR5PSIxLjciIHJlc3VsdD0iYSIvPgogICAgICA8ZmVGbG9vZCBmbG9vZC1jb2xvcj0iIzBkMDIyZSIgZmxvb2Qtb3BhY2l0eT0iLjI1Ii8+PGZlQ29tcG9zaXRlIGluMj0iYSIgb3BlcmF0b3I9ImluIiByZXN1bHQ9ImFtYmllbnQiLz4KICAgICAgPGZlTWVyZ2U+PGZlTWVyZ2VOb2RlIGluPSJhbWJpZW50Ii8+PGZlTWVyZ2VOb2RlIGluPSJjb250YWN0Ii8+PGZlTWVyZ2VOb2RlIGluPSJTb3VyY2VHcmFwaGljIi8+PC9mZU1lcmdlPgogICAgPC9maWx0ZXI+CiAgPC9kZWZzPgogIDxnIGZpbHRlcj0idXJsKCNzaGFkb3cpIj4KICAgIDxwYXRoIGQ9Ik0yOC43ODcgMTMuMjU4TDg2Ljc0MiAyOC43ODdMNzEuMjEzIDg2Ljc0MkwxMy4yNTggNzEuMjEzWk00My42MzYgMzguOTc3TDYxLjAyMyA0My42MzZMNTYuMzY0IDYxLjAyM0wzOC45NzcgNTYuMzY0WiIgZmlsbD0idXJsKCNiYXNlKSIgZmlsbC1ydWxlPSJldmVub2RkIi8+CiAgICA8cGF0aCBkPSJNMjMuNDQ5IDMzLjE4MEw1Ni43MjQgODIuODYwTDEzLjI1OCA3MS4yMTNaIiBmaWxsPSJ1cmwoI3BMKSIvPgogICAgPHBhdGggZD0iTTIzLjUxNCAzMi45MzZMNTIuNDQ1IDc2LjEzMEw1Mi4xMzAgNzYuMzQyTDIzLjM4MyAzMy40MjRaIiBmaWxsPSIjYzBhNWY2IiBmaWxsLW9wYWNpdHk9Ii41NSIvPgogICAgPHBhdGggZD0iTTgxLjQwNCA0OC43MDlMNzEuMjEzIDg2Ljc0MkwyNy43NDcgNzUuMDk1WiIgZmlsbD0idXJsKCNwUikiLz4KICAgIDxwYXRoIGQ9Ik04MS40NzYgNDguNDM5TDI3LjQzOSA3NS4wMTNMMjguMDU1IDc1LjE3OEw4MS4zMzIgNDguOTc5WiIgZmlsbD0iI2VjZTZmZiIgZmlsbC1vcGFjaXR5PSIuOCIvPgogICAgPHBhdGggZD0iTTIzLjUxNCAzMi45MzZMMjguNzg3IDEzLjI1OEw4Ni43NDIgMjguNzg3TDg1LjY0MCAyOS40MjNMMjkuNDIzIDE0LjM2MEwyNC4xNzkgMzMuOTMwWk0xMy4yNTggNzEuMjEzTDIzLjM4MyAzMy40MjNMMjQuMDQ5IDM0LjQxN0wxNC4zNjAgNzAuNTc3WiIgZmlsbD0iI2NlYzFmNCIgZmlsbC1vcGFjaXR5PSIuNDUiLz4KICA8L2c+Cjwvc3ZnPgo=">
+<style>
+:root{--page:#0a0a0a;--band:#171717;--card:#171717;--raise:#262626;--line:#262626;--line2:#404040;--text:#f5f5f5;--dim:#a3a3a3;--faint:#737373;--accent:#a78bfa;--violet:#7c3aed;--violet-hi:#8b5cf6;--r:12px}
+*{box-sizing:border-box}html{scroll-behavior:smooth;scroll-padding-top:72px}
+body{margin:0;background:var(--page);color:var(--text);font:16px/1.55 "Adwaita Sans","Inter","Noto Sans",system-ui,sans-serif;-webkit-font-smoothing:antialiased}
+a{color:inherit}img{display:block;max-width:100%;height:auto}
+.wrap{width:min(1280px,100% - 48px);margin-inline:auto}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+h1,h2,h3{margin:0;letter-spacing:-.02em}p{margin:0}
+/* bar */
+.bar{position:sticky;top:0;z-index:10;background:#0f0f11e6;backdrop-filter:blur(10px);border-bottom:1px solid var(--line)}
+.bar .wrap{display:flex;align-items:center;gap:28px;height:60px}
+.brand{display:flex;align-items:center;gap:10px;font-weight:700;font-size:17px;text-decoration:none}.brand img{width:26px;height:26px}
+.bar nav{display:flex;gap:2px;margin-right:auto}
+.bar nav a,.out>a:not(.stars){text-decoration:none;color:var(--dim);font-size:14.5px;padding:6px 11px;border-radius:8px}
+.bar nav a:hover,.out>a:not(.stars):hover,.bar nav a[aria-current=true]{color:var(--text);background:var(--raise)}
+.out{display:flex;align-items:center;gap:6px}
+.out svg{width:17px;height:17px;fill:currentColor;display:block}.out .ico{padding:8px 9px!important}
+.stars{display:inline-flex;align-items:stretch;border:1px solid var(--line2);border-radius:8px;overflow:hidden;text-decoration:none;font-size:13.5px}
+.stars span{display:flex;align-items:center;gap:7px;padding:5px 10px}.stars b{display:flex;align-items:center;padding:5px 10px;border-left:1px solid var(--line2);font-weight:600;font-variant-numeric:tabular-nums}
+.stars b[hidden]{display:none}.stars:hover{background:var(--raise)}
+.menu{display:none;margin-left:auto;width:40px;height:40px;border:0;border-radius:8px;background:none;color:var(--text);cursor:pointer}
+.menu span,.menu span::before,.menu span::after{content:"";display:block;width:18px;height:2px;background:currentColor;margin:auto;position:relative}
+.menu span::before{position:absolute;top:-6px}.menu span::after{position:absolute;top:6px}
+/* hero */
+.hero{padding-top:clamp(56px,8vw,112px);text-align:center;overflow:hidden;border-bottom:1px solid var(--line)}
+.pill{display:inline-flex;align-items:center;gap:8px;padding:5px 12px 5px 6px;border:1px solid var(--line2);border-radius:99px;font-size:13.5px;color:var(--dim);text-decoration:none}
+.pill b{background:var(--raise);color:var(--text);border-radius:99px;padding:2px 9px;font-weight:600}.pill:hover{color:var(--text)}
+.hero h1{font-size:clamp(60px,10vw,136px);font-weight:800;letter-spacing:-.055em;line-height:.95;margin:22px 0 10px}
+.hero .tag{font-size:clamp(22px,2.4vw,32px);font-weight:600;letter-spacing:-.02em}
+.hero .tag i{font-style:normal;display:inline-block;width:.26em;height:.26em;background:var(--accent);transform:rotate(15deg);margin-left:.06em;margin-right:-.32em}
+.hero .answer{color:var(--dim);font-size:clamp(16px,1.4vw,19px);margin:14px auto 0;max-width:56ch;text-wrap:balance}
+.hero .answer b{color:var(--text);font-weight:600}
+.acts{display:flex;justify-content:center;flex-wrap:wrap;gap:12px;margin:34px 0 clamp(48px,6vw,80px)}
+.btn{display:inline-flex;align-items:center;gap:10px;height:46px;padding:0 20px;border-radius:10px;font:600 15.5px/1 inherit;text-decoration:none;border:1px solid transparent;cursor:pointer}
+.btn svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.btn.main{background:var(--violet);color:#fff}.btn.main:hover{background:var(--violet-hi)}
+.btn.ghost{border-color:var(--line2);color:var(--text)}.btn.ghost:hover{background:var(--raise)}
+.stage{position:relative;aspect-ratio:100/40;margin-top:40px;width:min(1180px,100% - 32px);margin-inline:auto}
+.win{position:absolute;width:58%;margin:0;filter:drop-shadow(0 30px 40px #000c) drop-shadow(0 2px 4px #0008)}
+.win.a{left:0;top:0}.win.m{right:0;top:7%;z-index:1}
+.label{position:absolute;top:-38px;font-size:12.5px;font-weight:600;padding:4px 10px;border-radius:99px;background:var(--page);border:1px solid var(--line2);color:var(--dim);white-space:nowrap}
+.win.a .label{left:20px}.win.m .label{right:20px}
+/* sections */
+section.band{padding-block:clamp(64px,8vw,104px);border-bottom:1px solid var(--line)}
+.band.alt{background:var(--band)}
+.head{max-width:62ch;margin-bottom:36px}.head h2{font-size:clamp(28px,3vw,40px);font-weight:750}.head p{color:var(--dim);margin-top:10px;font-size:17px}
+/* editions */
+.eds{display:grid;grid-template-columns:1fr 1fr;gap:20px}
+.ed{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:26px;display:flex;flex-direction:column;gap:18px}
+.ed .who{display:flex;align-items:center;gap:14px}.ed .who img{width:46px;height:46px}
+.ed h3{font-size:22px}.ed .who p{color:var(--dim);font-size:15px}
+.spec{font-size:13.5px;color:var(--faint)}
+.box{border:1px solid var(--line);border-radius:var(--r);background:var(--page);overflow:hidden}
+.trow{display:flex;align-items:center;gap:8px;border-bottom:1px solid var(--line);padding-right:8px}
+.tabs{position:relative;display:flex;flex-wrap:nowrap;gap:2px;padding:6px;overflow-x:auto;scrollbar-width:none;flex:1;min-width:0;mask-image:linear-gradient(90deg,#000 calc(100% - 24px),transparent)}.tabs::-webkit-scrollbar{display:none}
+.ind{position:absolute;left:6px;top:6px;bottom:6px;border-radius:7px;background:var(--raise);box-shadow:inset 0 0 0 1px var(--line2);transition:transform .28s cubic-bezier(.3,.7,.2,1),width .28s cubic-bezier(.3,.7,.2,1);z-index:0}
+.tabs button{position:relative;z-index:1;flex:none;white-space:nowrap;border:0;background:none;color:var(--dim);font:inherit;font-size:13.5px;padding:6px 12px;border-radius:7px;cursor:pointer;transition:color .15s}
+.tabs button:hover{color:var(--text)}.tabs button[aria-pressed=true]{color:var(--text)}
+.cmd{padding:16px 18px;min-height:calc(3 * 1.7em + 32px);font-size:13px}
+.cmd pre{margin:0;font:13px/1.7 "Adwaita Mono","JetBrains Mono",ui-monospace,monospace;color:#e5e5e5;transition:opacity .11s,transform .11s}
+.cmd pre.swap{opacity:0;transform:translateY(3px)}
+.cmd pre span{display:block;white-space:pre-wrap;overflow-wrap:anywhere;padding-left:1.5em;text-indent:-1.5em}
+.cmd pre .l::before{content:"$ ";color:var(--faint);user-select:none}
+.cmd pre .c{color:var(--faint)}
+.copy{flex:none;display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line2);background:var(--raise);color:var(--text);font:600 13px/1 inherit;padding:7px 11px;border-radius:8px;cursor:pointer;transition:background .15s,border-color .15s,transform .12s}.copy:hover{background:#404040}.copy:active{transform:scale(.95)}
+.copy svg{width:14px;height:14px}.copy .ok{display:none}.copy.done{border-color:#065f46;color:#6ee7b7}.copy.done .ok{display:block;animation:pop .25s}.copy.done .cp{display:none}
+@keyframes pop{from{transform:scale(.4)}to{transform:scale(1)}}
+.more{font-size:14px;color:var(--dim)}.more a{color:var(--text)}.more code{font:13px "Adwaita Mono","JetBrains Mono",ui-monospace,monospace;color:var(--text)}
+.ed .off{justify-content:center;width:100%;height:auto;min-height:96px;flex-direction:column;gap:4px;background:none;border:1px dashed var(--line2);color:var(--faint);cursor:not-allowed;border-radius:var(--r)}
+.ed .off small{font-weight:400;font-size:13.5px}
+.ed .grow{flex:1;display:flex;flex-direction:column;gap:12px;justify-content:flex-end}
+/* features */
+.sub{font-size:13px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;color:var(--faint);margin:0 0 14px}
+.sub+.grid{margin-bottom:40px}
+.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:20px}
+.feat{background:var(--card);border:1px solid var(--line);border-radius:16px;overflow:hidden;display:flex;flex-direction:column}
+.crop{aspect-ratio:16/10;display:grid;place-items:center;padding:14px;border-bottom:1px solid var(--line)}
+.crop img{width:100%;height:100%;object-fit:contain}
+.fbody{padding:18px 20px 22px;display:grid;gap:8px;align-content:start}
+.fbody h3{font-size:18px;font-weight:650}.fbody p{color:var(--dim);font-size:15px}
+.chip{justify-self:start;font-size:12px;font-weight:600;padding:2px 9px;border-radius:99px;border:1px solid var(--line2);color:var(--dim)}
+.chip.mac,.chip.android{color:var(--text)}
+/* compare + docs (lifted markup) */
+.group{background:var(--card);border:1px solid var(--line);border-radius:16px;overflow:hidden}
+table.breakdown{width:100%;border-collapse:collapse;font-size:15px;table-layout:fixed}
+.breakdown thead td{width:34%}
+.breakdown th,.breakdown td{text-align:left;padding:12px 18px;border-top:1px solid var(--line);font-weight:400;vertical-align:top}
+.breakdown thead td,.breakdown thead th{border-top:0;font-weight:600;color:var(--text)}
+.breakdown tbody th{color:var(--dim);width:34%}
+.breakdown tr.grp th{color:var(--faint);font-size:12.5px;font-weight:600;text-transform:uppercase;letter-spacing:.04em;padding-top:20px;background:var(--band)}
+.list{display:grid;grid-template-columns:1fr 1fr}
+.list .row{display:flex;align-items:center;gap:16px;padding:18px 20px;text-decoration:none;border-top:1px solid var(--line)}
+.list .row:nth-child(-n+2){border-top:0}.list .row:nth-child(odd){border-right:1px solid var(--line)}
+.list .row div{flex:1}.list .row b{font-weight:600}.list .row p{color:var(--dim);font-size:14.5px}.list .row .go{color:var(--faint);font-size:20px}
+.list .row:hover{background:var(--raise)}
+.docs{display:grid;grid-template-columns:1fr 1fr;gap:20px}.docs>*{min-width:0}
+.list.one{grid-template-columns:1fr}.list.one .row{border-right:0}.list.one .row+.row{border-top:1px solid var(--line)}
+footer{padding-block:40px 56px;color:var(--faint);font-size:14px;display:grid;gap:10px}
+footer a{color:var(--dim);text-decoration:none}footer a:hover{color:var(--text)}
+a:focus-visible,button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+/* release edits */
+.pill{gap:0;padding:0;overflow:hidden;margin:0 auto;width:max-content}
+.pill a{display:inline-flex;align-items:center;gap:8px;padding:5px 12px 5px 6px;text-decoration:none;color:var(--dim)}.pill a:hover{color:var(--text)}
+.pill a+a{border-left:1px solid var(--line2)}.pill a[hidden]{display:none}
+.hero .also{margin:-18px 0 clamp(48px,6vw,80px);font-size:14.5px}.hero .also a{color:var(--dim)}.hero .also a:hover{color:var(--text)}
+.acts{margin-bottom:34px}
+.feat.wide{display:grid;grid-template-columns:1.25fr 1fr;margin-bottom:20px}
+.feat.wide .crop{aspect-ratio:auto;border-bottom:0;border-right:1px solid var(--line)}
+.lists{display:flex!important;gap:14px;align-items:flex-start;justify-content:center;padding:22px!important}
+.lists figure{margin:0;flex:1;min-width:0;max-width:214px;display:grid;gap:8px}
+.lists figcaption{font-size:12.5px;color:var(--dim);font-weight:600}
+.lists img{width:100%;height:auto}
+.feat.wide .fbody{align-content:center;padding:26px 28px}
+.grid.two{grid-template-columns:1fr 1fr}
+.grid.two .crop{aspect-ratio:2/1}
+/* polish */
+.eds>*,.ed,.grow,.box,.trow{min-width:0}
+.foot{background:#000;border-top:1px solid var(--line)}
+.support{display:inline-flex;align-items:center;gap:7px;height:32px;padding:0 11px;border-radius:8px;color:var(--dim);text-decoration:none;font-size:14px;transition:color .15s,background .15s}.support:hover{color:var(--text);background:var(--raise)}.support svg{width:16px;height:16px;transition:transform .2s}.support:hover svg{transform:scale(1.15) rotate(-6deg)}
+.btn{transition:transform .15s,background .15s,border-color .15s,box-shadow .15s}.btn:hover{transform:translateY(-1px)}.btn:active{transform:translateY(0) scale(.97)}
+.btn.main:hover{box-shadow:0 6px 20px -8px rgba(124,58,237,.55)}.btn svg{transition:transform .2s}.btn:hover svg{transform:translateY(2px)}
+.bar nav a{transition:color .15s,background .15s}
+.pill a{transition:color .15s,background .15s}.pill a:hover{background:#171717}
+.win{transition:transform .35s cubic-bezier(.3,.7,.2,1),box-shadow .35s}.win:hover{z-index:5;transform:translateY(-6px)}
+.win .label{transition:color .2s,border-color .2s}.win:hover .label{color:var(--text);border-color:#525252}
+.feat,.ed{transition:border-color .2s,transform .25s cubic-bezier(.3,.7,.2,1)}.feat:hover,.ed:hover{border-color:var(--line2)}.feat:hover{transform:translateY(-3px)}
+.crop img{transition:transform .5s cubic-bezier(.3,.7,.2,1)}.feat:hover .crop img{transform:scale(1.025)}
+.tbl tbody tr{transition:background .15s}.tbl tbody tr:hover{background:rgba(255,255,255,.025)}
+a{transition:color .15s}
+.rv .head,.rv .ed,.rv .feat,.rv .tbl,.rv .sub,.rv #docs .wrap>*{opacity:0;transform:translateY(14px);transition:opacity .6s var(--d,0ms),transform .6s cubic-bezier(.2,.7,.2,1) var(--d,0ms),border-color .2s}
+.rv .in{opacity:1!important;transform:none!important}.rv .feat.in:hover{transform:translateY(-3px)!important}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{transition:none!important;animation:none!important}.win:hover,.feat:hover,.btn:hover{transform:none}}
+/* no-drag + tour */
+.nd{display:contents}
+img{-webkit-user-drag:none;user-select:none;pointer-events:none}
+.win{cursor:zoom-in}.win:focus-visible{outline:2px solid var(--accent);outline-offset:6px;border-radius:12px}
+.win .hint{position:absolute;left:50%;bottom:16px;transform:translate(-50%,6px);opacity:0;padding:6px 12px;border-radius:99px;background:rgba(10,10,10,.85);border:1px solid var(--line2);color:var(--text);font-size:13px;font-weight:600;white-space:nowrap;pointer-events:none;transition:opacity .2s,transform .2s;z-index:3}
+.win:hover .hint,.win:focus-visible .hint{opacity:1;transform:translate(-50%,0)}
+html.tour-open{overflow:hidden}
+#tour{padding:0;border:0;background:transparent;color:var(--text);width:100vw;height:100dvh;max-width:none;max-height:none;margin:0;overflow:hidden}
+#tour[open]{display:grid;place-items:center}
+#tour::backdrop{background:rgba(10,10,10,.78);backdrop-filter:blur(6px);animation:tfade .3s both}
+#tour.closing::backdrop{animation:tfade .3s reverse both}
+@keyframes tfade{from{opacity:0}to{opacity:1}}
+.tbox{width:min(1100px,94vw,calc((100dvh - 120px) * var(--arn)));display:grid;gap:12px}
+.thead{animation:tfade .35s .12s both}#tour.closing .thead{opacity:0;transition:opacity .12s}
+.thead{display:flex;align-items:center;gap:14px}
+.thead h2{font-size:17px;font-weight:700;margin:0}
+.thint{color:var(--faint);font-size:13.5px;margin-left:auto}
+.tclose{flex:none;display:grid;place-items:center;width:34px;height:34px;border-radius:9px;border:1px solid var(--line2);background:var(--card);color:var(--text);cursor:pointer;transition:background .15s,transform .12s}.tclose:hover{background:var(--raise)}.tclose:active{transform:scale(.94)}
+.tframe{position:relative;touch-action:pan-y;user-select:none;-webkit-user-select:none;aspect-ratio:var(--ar);border-radius:14px;transform-origin:0 0;box-shadow:0 40px 100px -30px #000,0 0 0 1px var(--line2)}
+.tlayer{position:absolute;inset:0;opacity:0;transition:opacity .16s,transform .25s cubic-bezier(.2,.8,.2,1)}.tlayer.on{opacity:1}
+.tlayer img{width:100%;height:100%;border-radius:14px}
+.hots{position:absolute;inset:0}
+.hot{position:absolute;border:0;padding:0;background:transparent;border-radius:9px;cursor:pointer;transition:box-shadow .15s,background .15s}
+.hot:focus-visible{box-shadow:inset 0 0 0 2px var(--accent)}@media(hover:hover){.hot:hover{box-shadow:inset 0 0 0 1.5px var(--accent);background:rgba(167,139,250,.08)}}.hot[aria-current]{cursor:default;box-shadow:none;background:none}
+@media(max-width:760px){.thead{flex-wrap:wrap;row-gap:2px}.thint{order:3;width:100%;margin:0;font-size:12.5px}.thead h2{margin-right:auto}.tbox{width:min(94vw,calc((100dvh - 140px) * var(--arn)))}}
+/* responsive */
+@media(max-width:1000px){.grid{grid-template-columns:1fr 1fr}.eds{grid-template-columns:1fr}.feat.wide{grid-template-columns:1fr}.feat.wide .crop{border-right:0;border-bottom:1px solid var(--line)}}
+@media(max-width:760px){
+ .bar nav,.bar .out{display:none}.menu{display:block}
+ .bar.open .wrap{flex-wrap:wrap;height:auto;padding-block:10px}
+ .bar.open nav,.bar.open .out{display:flex;flex-direction:column;align-items:stretch;width:100%;gap:2px;margin:0;padding-top:8px;border-top:1px solid var(--line)}
+ .bar.open .out{flex-direction:row;flex-wrap:wrap;padding-bottom:6px}
+ .stage{aspect-ratio:100/74}.win{width:74%}.win.m{top:30%}
+ .label{font-size:11.5px;top:-30px}.stage{margin-top:30px}
+ .grid,.grid.two,.list,.docs{grid-template-columns:1fr}.lists{gap:8px;padding:14px!important}.list .row{border-right:0!important;border-top:1px solid var(--line)!important}.list .row:first-child{border-top:0!important}
+ .breakdown th,.breakdown td{padding:10px 12px;font-size:14px}
+ .breakdown thead td{width:28%}.breakdown th,.breakdown td{padding-inline:10px;overflow-wrap:break-word}
+}
+@media(max-width:420px){.ed{padding:18px}.hero h1{letter-spacing:-.045em}.btn{height:44px;padding:0 16px}}
+</style></head>
 <body>
-  <header class="hero">
-    <div class="wrap">
-      <p class="top">
-        <a href="https://github.com/CoderDayton/nightcap" aria-label="Nightcap on GitHub" title="GitHub"><svg viewBox="0 0 16 16" width="24" height="24" aria-hidden="true"><path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg></a>
-        <a href="https://discord.gg/DbAUG9hBFU" aria-label="Nightcap on Discord" title="Discord"><svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path fill="currentColor" d="M20.317 4.3698a19.7913 19.7913 0 00-4.8851-1.5152.0741.0741 0 00-.0785.0371c-.211.3753-.4447.8648-.6083 1.2495-1.8447-.2762-3.68-.2762-5.4868 0-.1636-.3933-.4058-.8742-.6177-1.2495a.077.077 0 00-.0785-.037 19.7363 19.7363 0 00-4.8852 1.515.0699.0699 0 00-.0321.0277C.5334 9.0458-.319 13.5799.0992 18.0578a.0824.0824 0 00.0312.0561c2.0528 1.5076 4.0413 2.4228 5.9929 3.0294a.0777.0777 0 00.0842-.0276c.4616-.6304.8731-1.2952 1.226-1.9942a.076.076 0 00-.0416-.1057c-.6528-.2476-1.2743-.5495-1.8722-.8923a.077.077 0 01-.0076-.1277c.1258-.0943.2517-.1923.3718-.2914a.0743.0743 0 01.0776-.0105c3.9278 1.7933 8.18 1.7933 12.0614 0a.0739.0739 0 01.0785.0095c.1202.099.246.1981.3728.2924a.077.077 0 01-.0066.1276 12.2986 12.2986 0 01-1.873.8914.0766.0766 0 00-.0407.1067c.3604.698.7719 1.3628 1.225 1.9932a.076.076 0 00.0842.0286c1.961-.6067 3.9495-1.5219 6.0023-3.0294a.077.077 0 00.0313-.0552c.5004-5.177-.8382-9.6739-3.5485-13.6604a.061.061 0 00-.0312-.0286zM8.02 15.3312c-1.1825 0-2.1569-1.0857-2.1569-2.419 0-1.3332.9555-2.4189 2.157-2.4189 1.2108 0 2.1757 1.0952 2.1568 2.419 0 1.3332-.9555 2.4189-2.1569 2.4189zm7.9748 0c-1.1825 0-2.1569-1.0857-2.1569-2.419 0-1.3332.9554-2.4189 2.1569-2.4189 1.2108 0 2.1757 1.0952 2.1568 2.419 0 1.3332-.946 2.4189-2.1568 2.4189z"/></svg></a>
-      </p>
-      <p class="eyebrow">Roblox on Linux, tuned for desktop play</p>
-      <h1><img src="nightcap.svg" alt=""><span>Nightcap</span></h1>
-      <p class="lede">A Mocktail fork that keeps up with Roblox updates, with extra bug fixes, custom assets and more.</p>
-      <p class="actions">
-        <a class="button" href="https://github.com/CoderDayton/nightcap/releases/latest/download/Nightcap-x86_64.AppImage">Download AppImage</a>
-        <a class="button secondary" href="nightcap.flatpakref">Install with Flatpak</a>
-      </p>
-    </div>
-  </header>
+<header class="bar"><div class="wrap"><a class="brand" href="#top"><div class="nd"><img draggable="false" src="data:image/svg+xml;base64,PD94bWwgdmVyc2lvbj0iMS4wIiBlbmNvZGluZz0iVVRGLTgiPz4KPCEtLSBDb3B5cmlnaHQgMjAyNiBDb2RlckRheXRvbiAtLT4KPCEtLSBTUERYLUxpY2Vuc2UtSWRlbnRpZmllcjogR1BMLTMuMC1vci1sYXRlciAtLT4KPHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIxMDI0IiBoZWlnaHQ9IjEwMjQiIHZpZXdCb3g9IjEwLjUgMTAuNSA3OSA3OSI+CiAgPHRpdGxlPk5pZ2h0Y2FwPC90aXRsZT4KICA8ZGVmcz4KICAgIDxsaW5lYXJHcmFkaWVudCBpZD0iYmFzZSIgZ3JhZGllbnRVbml0cz0idXNlclNwYWNlT25Vc2UiIHgxPSIyOC43OSIgeTE9IjEzLjI2IiB4Mj0iNzEuMjEiIHkyPSI4Ni43NCI+PHN0b3Agc3RvcC1jb2xvcj0iIzJjMWM3OCIvPjxzdG9wIG9mZnNldD0iMSIgc3RvcC1jb2xvcj0iIzM4MTc5NSIvPjwvbGluZWFyR3JhZGllbnQ+CiAgICA8bGluZWFyR3JhZGllbnQgaWQ9InBMIiBncmFkaWVudFVuaXRzPSJ1c2VyU3BhY2VPblVzZSIgeDE9IjEzLjI2IiB5MT0iNzEuMjEiIHgyPSI0Ny42NyIgeTI9IjU4LjY5Ij48c3RvcCBzdG9wLWNvbG9yPSIjN2E1ZGUyIi8+PHN0b3Agb2Zmc2V0PSIxIiBzdG9wLWNvbG9yPSIjNmE0ZmQ2Ii8+PC9saW5lYXJHcmFkaWVudD4KICAgIDxsaW5lYXJHcmFkaWVudCBpZD0icFIiIGdyYWRpZW50VW5pdHM9InVzZXJTcGFjZU9uVXNlIiB4MT0iNzEuMjEiIHkxPSI4Ni43NCIgeDI9IjQ4LjQ1IiB5Mj0iNTUuODAiPjxzdG9wIHN0b3AtY29sb3I9IiM5OTg3ZTMiLz48c3RvcCBvZmZzZXQ9IjEiIHN0b3AtY29sb3I9IiM4ZDcyZWYiLz48L2xpbmVhckdyYWRpZW50PgogICAgPGZpbHRlciBpZD0ic2hhZG93IiB4PSItMjUlIiB5PSItMjUlIiB3aWR0aD0iMTUwJSIgaGVpZ2h0PSIxNTAlIiBjb2xvci1pbnRlcnBvbGF0aW9uLWZpbHRlcnM9InNSR0IiPgogICAgICA8ZmVHYXVzc2lhbkJsdXIgaW49IlNvdXJjZUFscGhhIiBzdGREZXZpYXRpb249Ii43Ii8+PGZlT2Zmc2V0IGR4PSIuNSIgZHk9Ii44IiByZXN1bHQ9ImMiLz4KICAgICAgPGZlRmxvb2QgZmxvb2QtY29sb3I9IiMwZDAyMmUiIGZsb29kLW9wYWNpdHk9Ii4zNSIvPjxmZUNvbXBvc2l0ZSBpbjI9ImMiIG9wZXJhdG9yPSJpbiIgcmVzdWx0PSJjb250YWN0Ii8+CiAgICAgIDxmZUdhdXNzaWFuQmx1ciBpbj0iU291cmNlQWxwaGEiIHN0ZERldmlhdGlvbj0iMi4yIi8+PGZlT2Zmc2V0IGR4PSIxLjEiIGR5PSIxLjciIHJlc3VsdD0iYSIvPgogICAgICA8ZmVGbG9vZCBmbG9vZC1jb2xvcj0iIzBkMDIyZSIgZmxvb2Qtb3BhY2l0eT0iLjI1Ii8+PGZlQ29tcG9zaXRlIGluMj0iYSIgb3BlcmF0b3I9ImluIiByZXN1bHQ9ImFtYmllbnQiLz4KICAgICAgPGZlTWVyZ2U+PGZlTWVyZ2VOb2RlIGluPSJhbWJpZW50Ii8+PGZlTWVyZ2VOb2RlIGluPSJjb250YWN0Ii8+PGZlTWVyZ2VOb2RlIGluPSJTb3VyY2VHcmFwaGljIi8+PC9mZU1lcmdlPgogICAgPC9maWx0ZXI+CiAgPC9kZWZzPgogIDxnIGZpbHRlcj0idXJsKCNzaGFkb3cpIj4KICAgIDxwYXRoIGQ9Ik0yOC43ODcgMTMuMjU4TDg2Ljc0MiAyOC43ODdMNzEuMjEzIDg2Ljc0MkwxMy4yNTggNzEuMjEzWk00My42MzYgMzguOTc3TDYxLjAyMyA0My42MzZMNTYuMzY0IDYxLjAyM0wzOC45NzcgNTYuMzY0WiIgZmlsbD0idXJsKCNiYXNlKSIgZmlsbC1ydWxlPSJldmVub2RkIi8+CiAgICA8cGF0aCBkPSJNMjMuNDQ5IDMzLjE4MEw1Ni43MjQgODIuODYwTDEzLjI1OCA3MS4yMTNaIiBmaWxsPSJ1cmwoI3BMKSIvPgogICAgPHBhdGggZD0iTTIzLjUxNCAzMi45MzZMNTIuNDQ1IDc2LjEzMEw1Mi4xMzAgNzYuMzQyTDIzLjM4MyAzMy40MjRaIiBmaWxsPSIjYzBhNWY2IiBmaWxsLW9wYWNpdHk9Ii41NSIvPgogICAgPHBhdGggZD0iTTgxLjQwNCA0OC43MDlMNzEuMjEzIDg2Ljc0MkwyNy43NDcgNzUuMDk1WiIgZmlsbD0idXJsKCNwUikiLz4KICAgIDxwYXRoIGQ9Ik04MS40NzYgNDguNDM5TDI3LjQzOSA3NS4wMTNMMjguMDU1IDc1LjE3OEw4MS4zMzIgNDguOTc5WiIgZmlsbD0iI2VjZTZmZiIgZmlsbC1vcGFjaXR5PSIuOCIvPgogICAgPHBhdGggZD0iTTIzLjUxNCAzMi45MzZMMjguNzg3IDEzLjI1OEw4Ni43NDIgMjguNzg3TDg1LjY0MCAyOS40MjNMMjkuNDIzIDE0LjM2MEwyNC4xNzkgMzMuOTMwWk0xMy4yNTggNzEuMjEzTDIzLjM4MyAzMy40MjNMMjQuMDQ5IDM0LjQxN0wxNC4zNjAgNzAuNTc3WiIgZmlsbD0iI2NlYzFmNCIgZmlsbC1vcGFjaXR5PSIuNDUiLz4KICA8L2c+Cjwvc3ZnPgo=" alt=""></div>Nightcap</a>
+<button class="menu" aria-label="Menu" aria-expanded="false"><span></span></button>
+<nav><a href="#download">Download</a><a href="#features">Features</a><a href="#compare">Which one?</a><a href="#docs">Docs</a></nav>
+<div class="out"><a class="support" href="https://ko-fi.com/U7U01WTJF9"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 8h1a4 4 0 0 1 0 8h-1"/><path d="M3 8h14v9a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4Z"/><path d="M10 11.5c-.9-1-2.5-.6-2.5.7 0 1.2 2.5 2.8 2.5 2.8s2.5-1.6 2.5-2.8c0-1.3-1.6-1.7-2.5-.7Z" fill="currentColor" stroke="none"/></svg>Support</a><a class="ico" href="https://discord.gg/DbAUG9hBFU" aria-label="Discord"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m 5.7917715,2.289565 c -0.2120809,8.9e-4 -1.9665779,0.0508 -3.8174792,1.42598 0,0 -1.974292465,3.55102 -1.974292465,7.92459 0,0 1.151652065,1.97435 4.181645365,2.0703 0,0 0.5072819,-0.60324 0.9185929,-1.12427 -1.7412179,-0.52099 -2.3993123,-1.60405 -2.3993123,-1.60405 0,0 0.1371325,0.0959 0.3839198,0.23302 0.013719,0 0.027362,0.0161 0.054799,0.0282 0.041133,0.0282 0.082276,0.0411 0.1234053,0.0685 0.3427578,0.1919 0.685508,0.34267 1.0008468,0.46616 0.5621252,0.23342 1.2339543,0.43875 2.0154453,0.58952 1.0282778,0.1919 2.2347695,0.26044 3.5509655,0.0161 0.6443885,-0.12336 1.3025275,-0.30156 1.9880465,-0.58953 0.479863,-0.17819 1.014548,-0.4387 1.576673,-0.80887 0,0 -0.685507,1.11051 -2.481566,1.61783 0.411312,0.50729 0.904893,1.09677 0.904893,1.09677 C 14.848348,13.603815 16,11.629525 16,11.643235 16,7.269625 14.025707,3.718605 14.025707,3.718605 12.065123,2.251615 10.186775,2.292745 10.186775,2.292745 l -0.1919068,0.21931 c 2.3307638,0.69918 3.4138588,1.72754 3.4138588,1.72754 -1.42588,-0.76776 -2.824307,-1.15172 -4.1267924,-1.30254 -0.9871473,-0.10966 -1.9332004,-0.0822 -2.7695327,0.0282 -0.082263,0 -0.150794,0.0161 -0.2330607,0.0282 -0.479863,0.0548 -1.6452351,0.21931 -3.1122457,0.86375 -0.5072837,0.21931 -0.8089396,0.3838 -0.8089396,0.3838 0,0 1.1242513,-1.08319 3.5921188,-1.78237 L 5.8131676,2.294155 c 0,0 -0.00726,-1.2e-4 -0.021407,-8e-5 z m -0.3487688,5.05925 c 0.7814911,0 1.4121755,0.6718 1.398466,1.50814 0,0.83633 -0.6169749,1.50814 -1.398466,1.50814 -0.7677811,0 -1.3984659,-0.67181 -1.3984659,-1.50814 0,-0.83634 0.6169745,-1.50814 1.3984659,-1.50814 z m 5.0042843,0 c 0.767782,0 1.398467,0.6718 1.398467,1.50814 0,0.83633 -0.616975,1.50814 -1.398467,1.50814 -0.7677801,0 -1.3984657,-0.67181 -1.3984657,-1.50814 0,-0.83634 0.6169745,-1.50814 1.3984657,-1.50814 z"/></svg><span class="sr">Discord</span></a><a class="stars" href="https://github.com/CoderDayton/nightcap" aria-label="Star Nightcap on GitHub"><span><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 0c4.42 0 8 3.58 8 8a8.013 8.013 0 0 1-5.45 7.59c-.4.08-.55-.17-.55-.38 0-.27.01-1.13.01-2.2 0-.75-.25-1.23-.54-1.48 1.78-.2 3.65-.88 3.65-3.95 0-.88-.31-1.59-.82-2.15.08-.2.36-1.02-.08-2.12 0 0-.67-.22-2.2.82-.64-.18-1.32-.27-2-.27-.68 0-1.36.09-2 .27-1.53-1.03-2.2-.82-2.2-.82-.44 1.1-.16 1.92-.08 2.12-.51.56-.82 1.28-.82 2.15 0 3.06 1.86 3.75 3.64 3.95-.23.2-.44.55-.51 1.07-.46.21-1.61.55-2.33-.66-.15-.24-.6-.83-1.23-.82-.67.01-.27.38.01.53.34.19.73.9.82 1.13.16.45.68 1.31 2.69.94 0 .67.01 1.3.01 1.49 0 .21-.15.45-.55.38A7.995 7.995 0 0 1 0 8c0-4.42 3.58-8 8-8Z"/></svg>Star</span><b hidden></b></a></div></div></header>
+<main id="top">
+<div class="hero">
+ <p class="pill"><a href="https://github.com/CoderDayton/nightcap/releases/latest"><b data-tag="android">0.6.0</b>Android</a><a href="https://github.com/CoderDayton/nightcap-mac/releases/latest"><b data-tag="mac">0.1.0</b>Mac</a></p>
+ <h1>Nightcap</h1>
+ <p class="tag">Roblox on Linux<i aria-hidden="true"></i><span class="sr">.</span></p>
+ <p class="answer">Two editions: <b>Roblox's Android client</b> or <b>its macOS desktop client</b> with our own darwin compatibility layer.</p>
+ <div class="acts"><a class="btn main" href="https://github.com/CoderDayton/nightcap/releases/latest/download/Nightcap-x86_64.AppImage"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11m-5-5 5 5 5-5M5 20h14"/></svg>Android edition</a><a class="btn main" href="https://github.com/CoderDayton/nightcap-mac/releases/latest/download/Nightcap-Mac-x86_64.AppImage"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11m-5-5 5 5 5-5M5 20h14"/></svg>Mac edition</a></div>
+ <p class="also"><a href="#download">Flatpak, AUR, DEB, RPM and more</a></p>
+ <div class="stage">
+  <figure class="win a" data-app="android" tabindex="0" role="button" aria-haspopup="dialog" aria-label="Explore the Android edition"><span class="label">Android edition</span><span class="hint">Click to explore</span><div class="nd"><img draggable="false" src="shots/android-graphics.png" width="1024" height="768" alt="Android edition: the settings window on its Graphics page"></div></figure>
+  <figure class="win m" data-app="mac" tabindex="0" role="button" aria-haspopup="dialog" aria-label="Explore the Mac edition"><span class="label">Mac edition</span><span class="hint">Click to explore</span><div class="nd"><img draggable="false" src="shots/mac-home.png" width="1040" height="760" alt="Mac edition: the launcher home, ready to play"></div></figure>
+ </div>
+</div>
 
-  <main class="wrap">
-    <section class="row stacked">
-      <h2>Install</h2>
-      <dl class="body install">
-        <dt>AppImage</dt>
-        <dd><pre><code>chmod +x Nightcap-x86_64.AppImage
-./Nightcap-x86_64.AppImage</code></pre></dd>
-        <dt>Flatpak</dt>
-        <dd><pre><code>flatpak install --user https://coderdayton.github.io/nightcap/nightcap.flatpakref
-flatpak run io.github.CoderDayton.nightcap</code></pre></dd>
-        <dt>Arch Linux (AUR)</dt>
-        <dd><pre><code>paru -S nightcap-bin</code></pre></dd>
-        <dt>DEB, RPM, pacman</dt>
-        <dd><pre><code>sudo apt install ./nightcap_&lt;version&gt;_amd64.deb
-sudo dnf install ./nightcap-&lt;version&gt;-1.fc45.x86_64.rpm
-sudo pacman -U nightcap-&lt;version&gt;-1-x86_64.pkg.tar.zst</code></pre></dd>
-        <dt>Source</dt>
-        <dd><pre><code>git clone --recurse-submodules https://github.com/CoderDayton/nightcap.git
-cd nightcap &amp;&amp; make build
-./build/mocktail</code></pre></dd>
-      </dl>
-    </section>
+<section class="band alt" id="download"><div class="wrap">
+ <div class="head"><h2>Pick an edition</h2><p>Both run on x86-64 Linux. The Android edition also runs on aarch64, built from source.</p></div>
+ <div class="eds">
+  <article class="ed">
+   <div class="who"><div class="nd"><img draggable="false" class="oldmark" src="data:image/svg+xml;base64,PD94bWwgdmVyc2lvbj0iMS4wIiBlbmNvZGluZz0iVVRGLTgiPz4KPCEtLSBNb2RpZmllZCBieSB2aWkgZnJvbSBrb21hcnV3b3JsZC9tb2NrdGFpbC4gU2VlIFJFQURNRSAiQWJvdXQgdGhpcyBmb3JrIi4gLS0+CjwhLS0gQ29weXJpZ2h0IDIwMjYgTW9ja3RhaWwgUHJvamVjdCBBdXRob3JzIC0tPgo8IS0tIFNQRFgtTGljZW5zZS1JZGVudGlmaWVyOiBBcGFjaGUtMi4wIC0tPgo8c3ZnIHhtbG5zPSJodHRwOi8vd3d3LnczLm9yZy8yMDAwL3N2ZyIKICAgICB3aWR0aD0iNTEyIgogICAgIGhlaWdodD0iNTEyIgogICAgIHZpZXdCb3g9Ijk2IDk2IDMyMCAzMjAiCiAgICAgZmlsbD0ibm9uZSI+CiAgPHRpdGxlPk5pZ2h0Y2FwPC90aXRsZT4KICA8bWFzayBpZD0ibW9ja3RhaWwtbWFyayIKICAgICAgICBtYXNrLXR5cGU9ImFscGhhIgogICAgICAgIG1hc2tVbml0cz0idXNlclNwYWNlT25Vc2UiCiAgICAgICAgeD0iOTgiCiAgICAgICAgeT0iOTkiCiAgICAgICAgd2lkdGg9IjMxNSIKICAgICAgICBoZWlnaHQ9IjMxNCI+CiAgICA8cGF0aCBkPSJNMzQ2LjAxOSA0MTIuNTM1TDk4Ljc0MjMgMzQ2LjI3N0wxNjUgOTlMNDEyLjI3NyAxNjUuMjU4TDM0Ni4wMTkgNDEyLjUzNVpNMjI2LjU2MCAyMDUuMzg2TDIwNS4xMjkgMjg1LjM2NUwyODUuMTA3IDMwNi43OTZMMzA2LjUzOCAyMjYuODE3TDIyNi41NjAgMjA1LjM4NloiCiAgICAgICAgICBmaWxsPSJ3aGl0ZSIvPgogIDwvbWFzaz4KICA8ZyBtYXNrPSJ1cmwoI21vY2t0YWlsLW1hcmspIj4KICAgIDxwYXRoIGQ9Ik00NjEuMzQzIDI2Ny4yNDZMNDYxLjE2NSAyNjUuNjVMNDQ0LjcwOCAxMDguMTQ1QzQ0NC4zNDUgMTA1LjA0NyA0NDMuMDA5IDEwMi4xNDMgNDQwLjg5NCA5OS44NTE1QzQzOC43NjkgOTcuNTg2NSA0MzYuMDAxIDk2LjAyOCA0MzIuOTYyIDk1LjM4NjRDNDI5LjkyNCA5NC43NDQ4IDQyNi43NjEgOTUuMDUxIDQyMy45MDMgOTYuMjYzN0M0MjEuMDU2IDk3LjUzNjQgNDE4LjY3IDk5LjY1NTQgNDE3LjA3IDEwMi4zMzJMMzU2LjUgMTQ2TDIwNiAxMDguMTQ1TDE5My41MjEgNDIuNDMyNUMxOTMuNSAzOS4zMDQ1IDE5Mi40OTMgMzYuMjYyNiAxOTAuNjQ0IDMzLjczOThDMTg4Ljc3NCAzMS4yNjAxIDE4Ni4xODkgMjkuNDEzOCAxODMuMjM3IDI4LjQ1MDJDMTgwLjI4NSAyNy40ODY2IDE3Ny4xMDggMjcuNDUyMSAxNzQuMTM1IDI4LjM1MTNDMTcxLjE2MSAyOS4yODY0IDE2OC41NTUgMzEuMTMxNCAxNjYuNjg1IDMzLjYyNjJMNzMuNTkzMSAxNjEuNzFMNzIuNjYxNiAxNjMuMDA5QzU5LjI2NjcgMTgxLjQ4NSA1Mi4yNDEzIDIwMy44MTQgNTIuNjQ0NCAyMjYuNjMxQzUzLjA0NzYgMjQ5LjQ0OCA2MC44NTc2IDI3MS41MTUgNzQuODk2NyAyODkuNTA1TDc1LjA0NTkgMjg5LjcwMkw3NS40NTMgMjkwLjE5MkwxNDIuMDk2IDM3NC45N0wxNzQuOTc4IDQxNy4yNDFMMTk1LjAyIDQ0Mi45NDNDMTk3LjM2MSA0NDUuOTYyIDIwMC42MjUgNDQ4LjEzMSAyMDQuMzE1IDQ0OS4xMkMyMDguMDA1IDQ1MC4xMDkgMjExLjkxOCA0NDkuODYyIDIxNS40NTUgNDQ4LjQxOEwyNDUuNjYyIDQzNi4xODFMMjk1LjI3NCA0MTYuMDE0TDM5NS45ODEgMzc1LjY3NEwzOTYuMjM1IDM3NS41NjJDNDE3LjM1IDM2Ni45ODkgNDM1LjExMiAzNTEuNzk0IDQ0Ni44NTIgMzMyLjI2MkM0NTguNTkzIDMxMi43MyA0NjMuNjc4IDI4OS45MTUgNDYxLjM0MyAyNjcuMjQ2WiIKICAgICAgICAgIGZpbGw9IiMyRjJBNkIiLz4KICAgIDxwYXRoIGQ9Ik00NjEuNDAzIDI2Ny40ODRMNDYxLjIyNSAyNjUuODg3QzQzMy4wOSAyNjQuMjE2IDQwNC45MzMgMjY4Ljc3OSAzNzguNzY2IDI3OS4yNUwyMzQuMjA5IDMzNy45MzVDMjY2Ljg0NCAzNzkuODcgMjk1LjI3IDQxNi4zMjQgMjk1LjI3IDQxNi4zMjRMNDAzLjUgNDE4TDM5Ni4yMzEgMzc1Ljg3M0M0MTcuMzcxIDM2Ny4zMDYgNDM1LjE1NiAzNTIuMTA1IDQ0Ni45MSAzMzIuNTU3QzQ1OC42NjQgMzEzLjAwOSA0NjMuNzUgMjkwLjE3MiA0NjEuNDAzIDI2Ny40ODRaIgogICAgICAgICAgZmlsbD0iIzZDNEZEMSIvPgogICAgPHBhdGggZD0iTTE0Mi4xMzUgMzc1LjI3OUwxNzUuMDE2IDQxNy41NDlMMTk1LjA1OCA0NDMuMjUyQzE5Ny4zOTkgNDQ2LjI3MSAyMDAuNjY0IDQ0OC40NCAyMDQuMzU0IDQ0OS40MjlDMjA4LjA0NCA0NTAuNDE4IDIxMS45NTYgNDUwLjE3MSAyMTUuNDkzIDQ0OC43MjdMMjQ1LjcwMSA0MzYuNDg5TDI5NS4zMTMgNDE2LjMyM0MyOTUuMzEzIDQxNi4zMjMgMjY2Ljg2NyAzNzkuNzc0IDIzNC4yMSAzMzcuOTIyQzE4NS4wMDIgMzU3LjgzOCAxNDIuMTM1IDM3NS4yNzkgMTQyLjEzNSAzNzUuMjc5WiIKICAgICAgICAgIGZpbGw9IiNBNzhCRkEiLz4KICAgIDxwYXRoIGQ9Ik0xMzguMzQxIDIxNC44MjlDMTIwLjk0MSAxOTIuNjQ3IDk4Ljg1MTQgMTc0LjU4OSA3My42NTM1IDE2MS45NDhMNzIuNzIyIDE2My4yNDdDNTkuMzI3MiAxODEuNzIzIDUyLjMwMTcgMjA0LjA1MiA1Mi43MDQ5IDIyNi44NjlDNTMuMTA4MSAyNDkuNjg1IDYwLjkxOCAyNzEuNzUyIDc0Ljk1NzIgMjg5Ljc0M0w3NS4xMDY0IDI4OS45NEw0MS41IDMzNy44NTFMMTQyLjE1NiAzNzUuMjA4QzE0Mi4xNTYgMzc1LjIwOCAxODQuOTU5IDM1Ny44MzkgMjM0LjIzMiAzMzcuODUxTDEzOC4zNDEgMjE0LjgyOVoiCiAgICAgICAgICBmaWxsPSIjNkM0RkQxIi8+CiAgPC9nPgo8L3N2Zz4K" alt=""></div><div><h3>Android edition</h3><p>Roblox's Android client, with a PC layout. Free and open source.</p></div></div>
+   <p class="spec">x86-64 or aarch64 Linux · Vulkan or OpenGL · Apache-2.0</p>
+   <div class="grow"><div class="box" data-ed="android"><div class="trow"><div class="tabs" role="group" aria-label="Your system"><button data-os="flatpak" aria-pressed="true">Flatpak</button><button data-os="arch" aria-pressed="false">Arch</button><button data-os="deb" aria-pressed="false">Ubuntu (DEB)</button><button data-os="rpm" aria-pressed="false">Fedora</button><button data-os="appimage" aria-pressed="false">AppImage</button><button data-os="nightly" aria-pressed="false">Nightly</button><i class="ind" aria-hidden="true"></i></div><button class="copy" type="button"><svg class="cp" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></svg><svg class="ok" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 5 5 9-10"/></svg><span>Copy</span></button></div>
+   <div class="cmd"><pre></pre></div></div>
+   <p class="more">Every package and checksum is on the <a href="https://github.com/CoderDayton/nightcap/releases/latest">latest release</a>. Nightly builds of <code>main</code> are on the <a href="https://github.com/CoderDayton/nightcap/releases/tag/continuous">continuous release</a>.</p></div>
+  </article>
+  <article class="ed">
+   <div class="who"><div class="nd"><img draggable="false" src="data:image/svg+xml;base64,PD94bWwgdmVyc2lvbj0iMS4wIiBlbmNvZGluZz0iVVRGLTgiPz4KPCEtLSBDb3B5cmlnaHQgMjAyNiBDb2RlckRheXRvbiAtLT4KPCEtLSBTUERYLUxpY2Vuc2UtSWRlbnRpZmllcjogR1BMLTMuMC1vci1sYXRlciAtLT4KPHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIxMDI0IiBoZWlnaHQ9IjEwMjQiIHZpZXdCb3g9IjEwLjUgMTAuNSA3OSA3OSI+CiAgPHRpdGxlPk5pZ2h0Y2FwPC90aXRsZT4KICA8ZGVmcz4KICAgIDxsaW5lYXJHcmFkaWVudCBpZD0iYmFzZSIgZ3JhZGllbnRVbml0cz0idXNlclNwYWNlT25Vc2UiIHgxPSIyOC43OSIgeTE9IjEzLjI2IiB4Mj0iNzEuMjEiIHkyPSI4Ni43NCI+PHN0b3Agc3RvcC1jb2xvcj0iIzJjMWM3OCIvPjxzdG9wIG9mZnNldD0iMSIgc3RvcC1jb2xvcj0iIzM4MTc5NSIvPjwvbGluZWFyR3JhZGllbnQ+CiAgICA8bGluZWFyR3JhZGllbnQgaWQ9InBMIiBncmFkaWVudFVuaXRzPSJ1c2VyU3BhY2VPblVzZSIgeDE9IjEzLjI2IiB5MT0iNzEuMjEiIHgyPSI0Ny42NyIgeTI9IjU4LjY5Ij48c3RvcCBzdG9wLWNvbG9yPSIjN2E1ZGUyIi8+PHN0b3Agb2Zmc2V0PSIxIiBzdG9wLWNvbG9yPSIjNmE0ZmQ2Ii8+PC9saW5lYXJHcmFkaWVudD4KICAgIDxsaW5lYXJHcmFkaWVudCBpZD0icFIiIGdyYWRpZW50VW5pdHM9InVzZXJTcGFjZU9uVXNlIiB4MT0iNzEuMjEiIHkxPSI4Ni43NCIgeDI9IjQ4LjQ1IiB5Mj0iNTUuODAiPjxzdG9wIHN0b3AtY29sb3I9IiM5OTg3ZTMiLz48c3RvcCBvZmZzZXQ9IjEiIHN0b3AtY29sb3I9IiM4ZDcyZWYiLz48L2xpbmVhckdyYWRpZW50PgogICAgPGZpbHRlciBpZD0ic2hhZG93IiB4PSItMjUlIiB5PSItMjUlIiB3aWR0aD0iMTUwJSIgaGVpZ2h0PSIxNTAlIiBjb2xvci1pbnRlcnBvbGF0aW9uLWZpbHRlcnM9InNSR0IiPgogICAgICA8ZmVHYXVzc2lhbkJsdXIgaW49IlNvdXJjZUFscGhhIiBzdGREZXZpYXRpb249Ii43Ii8+PGZlT2Zmc2V0IGR4PSIuNSIgZHk9Ii44IiByZXN1bHQ9ImMiLz4KICAgICAgPGZlRmxvb2QgZmxvb2QtY29sb3I9IiMwZDAyMmUiIGZsb29kLW9wYWNpdHk9Ii4zNSIvPjxmZUNvbXBvc2l0ZSBpbjI9ImMiIG9wZXJhdG9yPSJpbiIgcmVzdWx0PSJjb250YWN0Ii8+CiAgICAgIDxmZUdhdXNzaWFuQmx1ciBpbj0iU291cmNlQWxwaGEiIHN0ZERldmlhdGlvbj0iMi4yIi8+PGZlT2Zmc2V0IGR4PSIxLjEiIGR5PSIxLjciIHJlc3VsdD0iYSIvPgogICAgICA8ZmVGbG9vZCBmbG9vZC1jb2xvcj0iIzBkMDIyZSIgZmxvb2Qtb3BhY2l0eT0iLjI1Ii8+PGZlQ29tcG9zaXRlIGluMj0iYSIgb3BlcmF0b3I9ImluIiByZXN1bHQ9ImFtYmllbnQiLz4KICAgICAgPGZlTWVyZ2U+PGZlTWVyZ2VOb2RlIGluPSJhbWJpZW50Ii8+PGZlTWVyZ2VOb2RlIGluPSJjb250YWN0Ii8+PGZlTWVyZ2VOb2RlIGluPSJTb3VyY2VHcmFwaGljIi8+PC9mZU1lcmdlPgogICAgPC9maWx0ZXI+CiAgPC9kZWZzPgogIDxnIGZpbHRlcj0idXJsKCNzaGFkb3cpIj4KICAgIDxwYXRoIGQ9Ik0yOC43ODcgMTMuMjU4TDg2Ljc0MiAyOC43ODdMNzEuMjEzIDg2Ljc0MkwxMy4yNTggNzEuMjEzWk00My42MzYgMzguOTc3TDYxLjAyMyA0My42MzZMNTYuMzY0IDYxLjAyM0wzOC45NzcgNTYuMzY0WiIgZmlsbD0idXJsKCNiYXNlKSIgZmlsbC1ydWxlPSJldmVub2RkIi8+CiAgICA8cGF0aCBkPSJNMjMuNDQ5IDMzLjE4MEw1Ni43MjQgODIuODYwTDEzLjI1OCA3MS4yMTNaIiBmaWxsPSJ1cmwoI3BMKSIvPgogICAgPHBhdGggZD0iTTIzLjUxNCAzMi45MzZMNTIuNDQ1IDc2LjEzMEw1Mi4xMzAgNzYuMzQyTDIzLjM4MyAzMy40MjRaIiBmaWxsPSIjYzBhNWY2IiBmaWxsLW9wYWNpdHk9Ii41NSIvPgogICAgPHBhdGggZD0iTTgxLjQwNCA0OC43MDlMNzEuMjEzIDg2Ljc0MkwyNy43NDcgNzUuMDk1WiIgZmlsbD0idXJsKCNwUikiLz4KICAgIDxwYXRoIGQ9Ik04MS40NzYgNDguNDM5TDI3LjQzOSA3NS4wMTNMMjguMDU1IDc1LjE3OEw4MS4zMzIgNDguOTc5WiIgZmlsbD0iI2VjZTZmZiIgZmlsbC1vcGFjaXR5PSIuOCIvPgogICAgPHBhdGggZD0iTTIzLjUxNCAzMi45MzZMMjguNzg3IDEzLjI1OEw4Ni43NDIgMjguNzg3TDg1LjY0MCAyOS40MjNMMjkuNDIzIDE0LjM2MEwyNC4xNzkgMzMuOTMwWk0xMy4yNTggNzEuMjEzTDIzLjM4MyAzMy40MjNMMjQuMDQ5IDM0LjQxN0wxNC4zNjAgNzAuNTc3WiIgZmlsbD0iI2NlYzFmNCIgZmlsbC1vcGFjaXR5PSIuNDUiLz4KICA8L2c+Cjwvc3ZnPgo=" alt=""></div><div><h3>Mac edition</h3><p>Roblox's macOS desktop client, with our own darwin compatibility layer.</p></div></div>
+   <p class="spec">x86-64 Linux · a Vulkan 1.3 GPU · GPL-3.0-or-later</p>
+   <div class="grow"><div class="box" data-ed="mac"><div class="trow"><div class="tabs" role="group" aria-label="Your system"><button data-os="quick" aria-pressed="true">Quick install</button><button data-os="flatpak" aria-pressed="false">Flatpak</button><button data-os="arch" aria-pressed="false">Arch</button><button data-os="deb" aria-pressed="false">Ubuntu 26.04</button><button data-os="rpm" aria-pressed="false">Fedora</button><button data-os="appimage" aria-pressed="false">AppImage</button><button data-os="nix" aria-pressed="false">Nix</button><i class="ind" aria-hidden="true"></i></div><button class="copy" type="button"><svg class="cp" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></svg><svg class="ok" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 5 5 9-10"/></svg><span>Copy</span></button></div>
+   <div class="cmd"><pre></pre></div></div>
+   <p class="more">Every package and checksum is on the <a href="https://github.com/CoderDayton/nightcap-mac/releases/latest">latest release</a>.</p></div>
+  </article>
+ </div>
+</div></section>
 
-    <section class="row stacked">
-      <h2>Nightly</h2>
-      <div class="body">
-        <p>Builds of <code>main</code>, for trying fixes before a release. They share settings and sign-in with the regular build. The files are on the <a href="https://github.com/CoderDayton/nightcap/releases/tag/continuous">continuous release</a>. The nightly Flatpak installs beside the regular one and updates with <code>flatpak update</code>.</p>
-        <dl class="install">
-          <dt>AppImage</dt>
-          <dd><pre><code>chmod +x Nightcap-nightly-x86_64.AppImage
-./Nightcap-nightly-x86_64.AppImage</code></pre></dd>
-          <dt>Flatpak</dt>
-          <dd><pre><code>flatpak install --user https://coderdayton.github.io/nightcap/nightcap-nightly.flatpakref
-flatpak run --branch=nightly io.github.CoderDayton.nightcap</code></pre></dd>
-          <dt>Flatpak: open the regular build from the app menu again</dt>
-          <dd><pre><code>flatpak make-current --user io.github.CoderDayton.nightcap stable</code></pre></dd>
-          <dt>Arch Linux (AUR)</dt>
-          <dd><pre><code>paru -S nightcap-git</code></pre></dd>
-          <dt>DEB, RPM, pacman</dt>
-          <dd><pre><code>sudo apt install ./nightcap-nightly_amd64.deb
-sudo dnf install ./nightcap-nightly-fc45-x86_64.rpm
-sudo pacman -U nightcap-nightly-x86_64.pkg.tar.zst</code></pre></dd>
-        </dl>
-      </div>
-    </section>
+<section class="band" id="features"><div class="wrap">
+ <div class="head"><h2>What you get</h2></div>
+ <p class="sub">In both editions</p><div class="grid"><article class="feat"><div class="crop" style="background:#1F1F23"><div class="nd"><img draggable="false" src="shots/crops/fflags.png" width="576" height="335" alt="The FFlag editor listing graphics flags, each with a one-line description" loading="lazy"></div></div><div class="fbody"><span class="chip both">Both editions</span><h3>FFlag editor</h3><p>Each known flag says what it does, and sets of flags save as presets.</p></div></article><article class="feat"><div class="crop" style="background:#1F1F23"><div class="nd"><img draggable="false" src="shots/crops/look.png" width="712" height="440" alt="The sky picker with Roblox’s own sky and an Import button" loading="lazy"></div></div><div class="fbody"><span class="chip both">Both editions</span><h3>Your own look</h3><p>Import sky packs, swap Roblox’s fonts, cursors and character sounds for your own, and replace textures.</p></div></article><article class="feat"><div class="crop" style="background:#2B2E31"><div class="nd"><img draggable="false" src="shots/crops/discord.png" width="718" height="396" alt="A Discord Rich Presence preview: Playing Natural Disaster Survival, with a Join Server button" loading="lazy"></div></div><div class="fbody"><span class="chip both">Both editions</span><h3>Discord</h3><p>Shows the game you’re playing.</p></div></article></div>
+ <p class="sub">In one edition</p><article class="feat wide"><div class="crop lists" style="background:#29292D"><figure><figcaption>Upscaler</figcaption><div class="nd"><img draggable="false" src="shots/crops/upscale.png" width="214" height="140" alt="" loading="lazy"></div></figure><figure><figcaption>Anti-aliasing</figcaption><div class="nd"><img draggable="false" src="shots/crops/aa.png" width="214" height="140" alt="" loading="lazy"></div></figure><figure><figcaption>Sharpening</figcaption><div class="nd"><img draggable="false" src="shots/crops/sharpen.png" width="210" height="164" alt="" loading="lazy"></div></figure></div><div class="fbody"><span class="chip mac">Mac edition</span><h3>Image quality</h3><p>SGSR 2 or FSR 3.1 draw the 3D world smaller and rebuild it at full size; menus and text stay sharp. Without an upscaler, TAA smooths edges, and SA-RCAS sharpening works either way.</p><p class="opts sr">Upscaler: Off, SGSR 2, FSR 3.1. Anti-aliasing: Off, SMAA, TAA. Sharpening: Soft (50%), Standard (80%), Strong (100%), Custom.</p></div></article><div class="grid two"><article class="feat"><div class="crop" style="background:#1F1F23"><div class="nd"><img draggable="false" src="shots/crops/servers.png" width="770" height="360" alt="Three past servers, one open with a Rejoin button" loading="lazy"></div></div><div class="fbody"><span class="chip mac">Mac edition</span><h3>Server history</h3><p>Keeps the servers you played on, checks which still run and rejoins them the way you first joined, private servers included.</p></div></article><article class="feat"><div class="crop" style="background:#1F1F23"><div class="nd"><img draggable="false" src="shots/crops/plugins.png" width="712" height="290" alt="The Add plugins section: New plugin and Import a plugin" loading="lazy"></div></div><div class="fbody"><span class="chip android">Android edition</span><h3>Plugins</h3><p>Small JavaScript add-ons, each in its own sandbox with only the permissions you accept at install.</p></div></article></div>
+</div></section>
 
-    <section class="row">
-      <h2>What's different</h2>
-      <dl class="body facts">
-        <dt>Roblox updates</dt>
-        <dd>New Roblox versions work soon after they come out. The last working one is kept if an update fails.</dd>
-        <dt>More games</dt>
-        <dd>Answers a server check some experiences use, so you can join and stay.</dd>
-        <dt>Login and voice chat</dt>
-        <dd>Captchas finish, and your microphone survives Roblox updates.</dd>
-        <dt>Mouse and keyboard</dt>
-        <dd>The PC home screen and side menu, raw mouse input, and your own cursor theme.</dd>
-        <dt>Performance</dt>
-        <dd>Less CPU use while idle, and faster texture loading.</dd>
-        <dt>Your own look</dt>
-        <dd>Pick a font and import sky packs in Settings, or drop in cursors and other assets. The folder layout matches Sober's, and Fleasion works too.</dd>
-        <dt>Overlays</dt>
-        <dd>FPS, ping, and the server's location when you join.</dd>
-        <dt>Discord</dt>
-        <dd>Shows the game you're playing.</dd>
-        <dt>Settings window</dt>
-        <dd>Every option in one place. Run <code>flatpak run io.github.CoderDayton.nightcap --settings</code>, or right-click Nightcap in your app menu.</dd>
-      </dl>
-    </section>
+<section class="band alt" id="compare"><div class="wrap">
+ <div class="head"><h2>Which one should you pick?</h2><p>Android for frame rate and plugins. Mac for full desktop graphics, upscaling, VR and server history.</p></div>
+ <div class="group"><table class="breakdown">
+  <thead><tr><td></td><th scope="col">Android edition</th><th scope="col">Mac edition</th></tr></thead>
+  <tbody><tr class="grp"><th colspan="3" scope="colgroup">Where they differ</th></tr><tr><th scope="row">Roblox client it runs</th><td class="android">Android, with a PC layout</td><td class="mac">macOS desktop</td></tr><tr><th scope="row">Graphics</th><td class="android">Roblox's mobile graphics: lighter detail, higher frame rates</td><td class="mac">Roblox's full desktop graphics</td></tr><tr><th scope="row">Render upscaling</th><td class="android">No</td><td class="mac">SGSR 2 and FSR 3.1</td></tr><tr><th scope="row">VR</th><td class="android">Not in releases</td><td class="mac">OpenXR headsets</td></tr><tr><th scope="row">Server history and rejoin</th><td class="android">No</td><td class="mac">Yes, private servers too</td></tr><tr><th scope="row">Plugins</th><td class="android">Sandboxed JavaScript</td><td class="mac">No</td></tr><tr><th scope="row">Needs</th><td class="android">x86-64 Linux; Vulkan or OpenGL</td><td class="mac">x86-64 Linux; a Vulkan 1.3 GPU</td></tr><tr class="grp"><th colspan="3" scope="colgroup">In both</th></tr><tr><th scope="row">FFlag editor with presets</th><td class="android">Yes</td><td class="mac">Yes</td></tr><tr><th scope="row">Custom skies, fonts, cursors, sounds, textures</th><td class="android">Yes</td><td class="mac">Yes</td></tr><tr><th scope="row">Overlays: FPS, ping, server location</th><td class="android">Yes</td><td class="mac">Yes</td></tr><tr><th scope="row">Discord presence</th><td class="android">Yes</td><td class="mac">Yes</td></tr><tr><th scope="row">Automatic Roblox updates</th><td class="android">Yes</td><td class="mac">Yes</td></tr></tbody>
+</table></div>
+</div></section>
 
-    <section class="row">
-      <h2>Downloads</h2>
-      <div class="body">
-        <p>Prebuilt builds for Linux x86_64.</p>
-        <ul class="links">
-          <li><a href="https://github.com/CoderDayton/nightcap/releases/latest"><span class="name">Latest release</span><span class="file">Every file and the release notes</span><span class="go" aria-hidden="true">↗</span></a></li>
-          <li><a href="https://github.com/CoderDayton/nightcap/releases/tag/continuous"><span class="name">Nightly</span><span class="file">Builds of main</span><span class="go" aria-hidden="true">↗</span></a></li>
-          <li><a href="Nightcap-x86_64.flatpak"><span class="name">Flatpak bundle</span><span class="file">Nightcap-x86_64.flatpak</span><span class="go" aria-hidden="true">↓</span></a></li>
-          <li><a href="nightcap-flatpak.gpg"><span class="name">Signing key</span><span class="file">nightcap-flatpak.gpg</span><span class="go" aria-hidden="true">↓</span></a></li>
-        </ul>
-      </div>
-    </section>
-  </main>
-
-  <footer class="wrap foot">
-    <p>
-      <a href="https://github.com/CoderDayton/nightcap">Source code</a> ·
-      <a href="https://github.com/komaruworld/mocktail">Upstream Mocktail</a> ·
-      <a href="terms.html">Terms</a> ·
-      <a href="privacy.html">Privacy</a>
-    </p>
-    <p>Nightcap is an independent community project and is not affiliated with Roblox Corporation.</p>
-  </footer>
-
-  <script>
-    // Adds a copy button to each command block. The page works without it.
-    document.querySelectorAll('.install dd').forEach(function (block) {
-      var button = document.createElement('button');
-      button.type = 'button';
-      button.textContent = 'copy';
-      button.addEventListener('click', function () {
-        if (!navigator.clipboard) return;
-        navigator.clipboard.writeText(block.querySelector('code').textContent).then(function () {
-          button.textContent = 'copied';
-          setTimeout(function () { button.textContent = 'copy'; }, 1600);
-        });
-      });
-      block.appendChild(button);
-    });
-  </script>
-</body>
-</html>
+<section class="band" id="docs"><div class="wrap">
+ <div class="head"><h2>Docs</h2></div>
+ <div class="docs">
+  <div><p class="sub">Android edition</p><div class="group list one"><a class="row" href="https://github.com/CoderDayton/nightcap#readme"><div><b>Install</b><p>Every package, and building from source.</p></div><span class="go">›</span></a><a class="row" href="https://github.com/CoderDayton/nightcap/blob/main/FAQ.md"><div><b>FAQ</b><p>Logs, Discord and common problems.</p></div><span class="go">›</span></a><a class="row" href="https://github.com/CoderDayton/nightcap/blob/main/docs/plugins/README.md"><div><b>Plugins</b><p>Installing and writing your own.</p></div><span class="go">›</span></a><a class="row" href="https://github.com/CoderDayton/nightcap/blob/main/CHANGELOG.md"><div><b>Changelog</b><p>What each release changed.</p></div><span class="go">›</span></a></div></div>
+  <div><p class="sub">Mac edition</p><div class="group list one"><a class="row" href="https://github.com/CoderDayton/nightcap-mac#install"><div><b>Install</b><p>Every package, and building from source.</p></div><span class="go">›</span></a><a class="row" href="https://github.com/CoderDayton/nightcap-mac/blob/main/docs/CONFIGURATION.md"><div><b>Configuration</b><p>Every setting, and where files are kept.</p></div><span class="go">›</span></a><a class="row" href="https://github.com/CoderDayton/nightcap-mac/blob/main/docs/VR.md"><div><b>VR</b><p>Playing with an OpenXR headset.</p></div><span class="go">›</span></a><a class="row" href="https://github.com/CoderDayton/nightcap-mac/blob/main/CHANGELOG.md"><div><b>Changelog</b><p>What each release changed.</p></div><span class="go">›</span></a></div></div>
+ </div>
+</div></section>
+</main>
+<div class="foot"><div class="wrap"><footer><p><a href="https://ko-fi.com/U7U01WTJF9">Ko-fi</a> · <a href="https://github.com/komaruworld/mocktail">Android edition upstream: Mocktail</a> · <a href="terms.html">Terms</a> · <a href="privacy.html">Privacy</a></p>
+<p>Android edition Flatpak: <a href="nightcap-nightly.flatpakref">Nightly</a> · <a href="Nightcap-x86_64.flatpak">Bundle</a> · <a href="nightcap-flatpak.gpg">Signing key</a></p>
+<p>Nightcap is an independent community project, not affiliated with Roblox Corporation or VinegarHQ. It does not distribute the Roblox client.</p></footer></div></div>
+<dialog id="tour" aria-labelledby="tour-title"><div class="tbox">
+ <div class="thead"><h2 id="tour-title"></h2><span class="thint">Click the sidebar or use the arrow keys</span><button class="tclose" type="button" aria-label="Close"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button></div>
+ <div class="tframe"><div class="tlayer on"><img alt="" draggable="false"></div><div class="tlayer"><img alt="" draggable="false"></div><div class="hots"></div></div>
+</div></dialog>
+<script>
+const RA='https://github.com/CoderDayton/nightcap/releases/latest',RM='https://github.com/CoderDayton/nightcap-mac/releases/latest';
+const cmds={android:{flatpak:'flatpak install --user https://coderdayton.github.io/nightcap/nightcap.flatpakref\nflatpak run io.github.CoderDayton.nightcap',arch:'paru -S nightcap-bin',
+ nightly:'# installs beside the regular build and shares its settings\nflatpak install --user https://coderdayton.github.io/nightcap/nightcap-nightly.flatpakref\nflatpak run --branch=nightly io.github.CoderDayton.nightcap\n# Arch\nparu -S nightcap-git',
+ deb:'# download the .deb from\n# '+RA+'\nsudo apt install ./nightcap_<version>_amd64.deb',
+ rpm:'# download the RPM matching your fc number from\n# '+RA+'\nsudo dnf install ./nightcap-<version>-1.fc45.x86_64.rpm',
+ appimage:'curl -LO '+RA+'/download/Nightcap-x86_64.AppImage\nchmod +x Nightcap-x86_64.AppImage\n./Nightcap-x86_64.AppImage'},
+ mac:{quick:'curl -fsSL '+RM+'/download/install.sh | bash',flatpak:'flatpak install --user https://coderdayton.github.io/nightcap-mac/nightcap-mac.flatpakref',arch:'paru -S nightcap-mac-bin',
+ deb:'# download the .deb from\n# '+RM+'\nsudo apt install ./nightcap-mac_<version>-1_amd64.deb',
+ rpm:'# download the RPM matching your fc number from\n# '+RM+'\nsudo dnf install ./nightcap-mac-<version>-1.fc45.x86_64.rpm',
+ appimage:'curl -LO '+RM+'/download/Nightcap-Mac-x86_64.AppImage\nchmod +x Nightcap-Mac-x86_64.AppImage\n./Nightcap-Mac-x86_64.AppImage',
+ nix:'cachix use nightcap-mac\nnix profile install github:CoderDayton/nightcap-mac/v<version>\nnightcap'}};
+const $=s=>[...document.querySelectorAll(s)];
+$('.box[data-ed]').forEach(box=>{const set=cmds[box.dataset.ed],pre=box.querySelector('pre'),tabs=[...box.querySelectorAll('[data-os]')],copy=box.querySelector('.copy'),lab=copy.querySelector('span'),ind=box.querySelector('.ind'),row=box.querySelector('.tabs');let cur='';
+ const draw=s=>{pre.replaceChildren(...s.split('\n').map(l=>{const e=document.createElement('span');e.className=l.startsWith('#')?'c':'l';e.textContent=l;return e}))};
+ const slide=b=>{ind.style.width=b.offsetWidth+'px';ind.style.transform='translateX('+(b.offsetLeft-6)+'px)'};
+ const pick=(b,first)=>{cur=set[b.dataset.os];tabs.forEach(x=>x.setAttribute('aria-pressed',x===b));slide(b);if(first){draw(cur);return}pre.classList.add('swap');setTimeout(()=>{draw(cur);pre.classList.remove('swap')},110);if(b.scrollIntoView)row.scrollTo({left:b.offsetLeft-row.clientWidth/2+b.offsetWidth/2,behavior:'smooth'})};
+ tabs.forEach(b=>b.onclick=()=>pick(b));pick(tabs[0],true);addEventListener('resize',()=>slide(box.querySelector('[aria-pressed=true]')));
+ if(document.fonts)document.fonts.ready.then(()=>slide(box.querySelector('[aria-pressed=true]')));
+ copy.onclick=()=>navigator.clipboard.writeText(cur).then(()=>{copy.classList.add('done');lab.textContent='Copied';setTimeout(()=>{copy.classList.remove('done');lab.textContent='Copy'},1400)})});
+if(!matchMedia('(prefers-reduced-motion: reduce)').matches&&'IntersectionObserver' in window){document.documentElement.classList.add('rv');const io=new IntersectionObserver(es=>es.forEach(e=>{if(e.isIntersecting){e.target.classList.add('in');io.unobserve(e.target)}}),{rootMargin:'0px 0px -8% 0px'});$('.head,.ed,.feat,.tbl,.sub,#docs .wrap>*').forEach((el,i)=>{el.style.setProperty('--d',(i%3)*70+'ms');io.observe(el)})}
+const bar=document.querySelector('.bar'),menu=document.querySelector('.menu');
+const setMenu=o=>{bar.classList.toggle('open',o);menu.setAttribute('aria-expanded',o)};
+menu.onclick=()=>setMenu(!bar.classList.contains('open'));
+bar.querySelectorAll('a').forEach(a=>a.addEventListener('click',()=>setMenu(false)));
+addEventListener('keydown',e=>{if(e.key==='Escape')setMenu(false)});
+const links=$('.bar nav a');
+function spy(){let on=null;links.forEach(a=>{const t=document.querySelector(a.hash);if(t&&t.getBoundingClientRect().top<innerHeight*.4)on=a});
+ if(innerHeight+scrollY>=document.body.scrollHeight-2)on=links[links.length-1];links.forEach(a=>a.setAttribute('aria-current',a===on))}
+addEventListener('scroll',spy,{passive:true});spy();
+// Stars of both editions' repos; a repo that can't be read is left out.
+const starsOf=repo=>fetch('https://api.github.com/repos/CoderDayton/'+repo).then(r=>r.ok?r.json():null).then(j=>j&&typeof j.stargazers_count==='number'?j.stargazers_count:null).catch(()=>null);
+Promise.all([starsOf('nightcap'),starsOf('nightcap-mac')]).then(([a,m])=>{if(a===null&&m===null)return;const n=(a||0)+(m||0),s=document.querySelector('.stars'),b=s.querySelector('b');b.textContent=n<1000?n:(n/1000).toFixed(n<10000?1:0).replace(/\.0$/,'')+'k';b.hidden=false;s.title=[a!==null&&'Android edition: '+a,m!==null&&'Mac edition: '+m].filter(Boolean).join(' · ')});
+const tag=(repo,ed)=>fetch('https://api.github.com/repos/CoderDayton/'+repo+'/releases/latest').then(r=>r.ok?r.json():null).then(j=>{const t=j&&j.tag_name;if(typeof t!=='string'||!/^v?\d+(\.\d+)*$/.test(t))return;document.querySelector('[data-tag="'+ed+'"]').textContent=t.replace(/^v/,'')}).catch(()=>{});
+tag('nightcap','android');tag('nightcap-mac','mac');
+</script>
+<script>(()=>{
+const T={android:{name:'Android edition',w:1024,h:768,rowH:44,x0:6,x1:250,pre:'shots/android-',scroll:{advanced:-27},
+ pages:[['graphics','Graphics',105],['input','Input',151],['appearance','Appearance',236],['sounds','Sounds',282],['files','Files',328],['performance','Performance',413],['audio','Audio',459],['network','Network',505],['discord','Discord',590],['fleasion','Fleasion',636],['plugins','Plugins',682],['advanced','Advanced',763]]},
+ mac:{name:'Mac edition',w:1040,h:760,rowH:34,x0:12,x1:236,pre:'shots/mac-',scroll:{},
+ pages:[['home','Home',156],['servers','Servers',196],['game','Game',265],['graphics','Graphics',305],['vr','VR',345],['visuals','Visuals',414],['sounds','Sounds',454],['network','Network',523],['discord','Discord',563],['fflags','FFlags',632],['system','System',672]]}};
+const dlg=document.getElementById('tour'),box=dlg.querySelector('.tbox'),frame=dlg.querySelector('.tframe'),layers=[...dlg.querySelectorAll('.tlayer')],hots=dlg.querySelector('.hots'),title=dlg.querySelector('#tour-title');
+const still=matchMedia('(prefers-reduced-motion: reduce)');let app,cur=0,front=0,from=null,busy=false;
+const src=i=>app.pre+app.pages[i][0]+'.png';
+function place(){const off=app.scroll[app.pages[cur][0]]||0;[...hots.children].forEach((b,i)=>{const top=app.pages[i][2]-app.rowH/2+off,bot=top+app.rowH,vt=Math.max(top,0),vb=Math.min(bot,app.h);b.hidden=vb-vt<12;b.style.top=vt/app.h*100+'%';b.style.height=(vb-vt)/app.h*100+'%'})}
+function show(i,instant){i=(i+app.pages.length)%app.pages.length;cur=i;const [,label]=app.pages[i];title.textContent=app.name+' \u00b7 '+label;
+ [...hots.children].forEach((b,k)=>b.toggleAttribute('aria-current',k===i));place();
+ const want=src(i),back=layers[1-front],img=back.firstChild;
+ if(instant){layers[front].firstChild.src=want;return}
+ img.onload=()=>{if(cur!==i)return;back.classList.add('on');layers[front].classList.remove('on');front=1-front};img.src=want}
+function fly(a,b,rev){if(still.matches||!a)return Promise.resolve();const e=frame.getBoundingClientRect(),s=a.getBoundingClientRect();
+ const k=[{transform:'translate('+(s.left-e.left)+'px,'+(s.top-e.top)+'px) scale('+s.width/e.width+')'},{transform:'none'}];
+ return frame.animate(rev?k.reverse():k,{duration:rev?300:440,easing:'cubic-bezier(.2,.8,.2,1)',fill:'both'}).finished}
+function open(key,fig){if(busy)return;app=T[key];from=fig;front=0;layers.forEach((l,k)=>l.classList.toggle('on',k===0));
+ box.style.setProperty('--ar',app.w+'/'+app.h);box.style.setProperty('--arn',app.w/app.h);
+ hots.replaceChildren(...app.pages.map(([id,label],i)=>{const b=document.createElement('button');b.type='button';b.className='hot';b.setAttribute('aria-label',label);b.style.left=app.x0/app.w*100+'%';b.style.width=(app.x1-app.x0)/app.w*100+'%';b.onclick=()=>show(i);return b}));
+ app.pages.forEach((_,i)=>{const im=new Image();im.src=src(i)});
+ show(0,true);document.documentElement.classList.add('tour-open');dlg.showModal();hots.children[0].focus({preventScroll:true});
+ busy=true;fly(fig.querySelector('img'),frame).then(()=>{busy=false;frame.getAnimations().forEach(a=>a.cancel())})}
+function close(){if(busy||!dlg.open)return;busy=true;dlg.classList.add('closing');
+ fly(from&&from.querySelector('img'),frame,true).then(()=>{frame.getAnimations().forEach(a=>a.cancel());dlg.classList.remove('closing');dlg.close();document.documentElement.classList.remove('tour-open');busy=false;from&&from.focus({preventScroll:true})})}
+document.querySelectorAll('.win[data-app]').forEach(f=>{f.onclick=()=>open(f.dataset.app,f);f.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();open(f.dataset.app,f)}}});
+dlg.addEventListener('cancel',e=>{e.preventDefault();close()});
+dlg.addEventListener('click',e=>{if(e.target===dlg)close()});
+dlg.querySelector('.tclose').onclick=close;
+dlg.addEventListener('keydown',e=>{if(e.key==='ArrowRight'||e.key==='ArrowLeft'){e.preventDefault();show(cur+(e.key==='ArrowRight'?1:-1));hots.children[cur].focus({preventScroll:true})}});
+addEventListener('resize',()=>{if(dlg.open)place()});
+const hint=dlg.querySelector('.thint'),coarse=matchMedia('(pointer: coarse)');
+const sethint=()=>{hint.textContent=coarse.matches?'Swipe, or tap the sidebar':'Click the sidebar or use the arrow keys'};sethint();coarse.addEventListener('change',sethint);
+let sx=null,sy=0,dx=0,drag=false,swiped=false;
+frame.addEventListener('pointerdown',e=>{if(e.pointerType==='mouse'||busy)return;sx=e.clientX;sy=e.clientY;dx=0;drag=false;swiped=false});
+frame.addEventListener('pointermove',e=>{if(sx===null)return;dx=e.clientX-sx;const dy=e.clientY-sy;
+ if(!drag&&Math.abs(dx)>10&&Math.abs(dx)>Math.abs(dy)*1.2){drag=true;try{frame.setPointerCapture(e.pointerId)}catch{}}
+ if(drag){layers[front].style.transition='none';layers[front].style.transform='translateX('+dx*0.35+'px)'}});
+const end=()=>{if(sx===null)return;sx=null;const l=layers[front];l.style.transition='';l.style.transform='';
+ if(drag&&Math.abs(dx)>50){swiped=true;show(cur+(dx<0?1:-1))}drag=false};
+frame.addEventListener('pointerup',end);frame.addEventListener('pointercancel',end);
+frame.addEventListener('click',e=>{if(swiped){e.stopPropagation();e.preventDefault();swiped=false}},true);
+})();</script>
+</body></html>

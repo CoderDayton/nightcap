@@ -1,11 +1,28 @@
 #include "mocktail/platform/sdl_event_converter.h"
 
 #include <SDL3/SDL_mouse.h>
+#include <SDL3/SDL_touch.h>
 
 #include <cstdint>
 
 namespace mocktail {
 namespace platform {
+namespace {
+
+TouchEvent::DeviceKind TouchDeviceKind(SDL_TouchID touch_id) {
+  switch (SDL_GetTouchDeviceType(touch_id)) {
+    case SDL_TOUCH_DEVICE_DIRECT:
+      return TouchEvent::DeviceKind::kDirect;
+    case SDL_TOUCH_DEVICE_INDIRECT_ABSOLUTE:
+      return TouchEvent::DeviceKind::kIndirectAbsolute;
+    case SDL_TOUCH_DEVICE_INDIRECT_RELATIVE:
+      return TouchEvent::DeviceKind::kIndirectRelative;
+    default:
+      return TouchEvent::DeviceKind::kUnknown;
+  }
+}
+
+}  // namespace
 
 bool ConvertSdlEvent(SDL_Window* window, const SDL_Event& source,
                      PlatformEvent* destination) {
@@ -64,14 +81,16 @@ bool ConvertSdlEvent(SDL_Window* window, const SDL_Event& source,
           source.motion.x,   source.motion.y,
           source.motion.xrel, source.motion.yrel,
           static_cast<std::uint32_t>(source.motion.state),
-          SDL_GetWindowRelativeMouseMode(window)};
+          SDL_GetWindowRelativeMouseMode(window),
+          static_cast<std::uint32_t>(source.motion.which)};
       return true;
     case SDL_EVENT_MOUSE_BUTTON_DOWN:
     case SDL_EVENT_MOUSE_BUTTON_UP:
       destination->payload = MouseButtonEvent{
           source.button.down,  source.button.button, source.button.clicks,
           source.button.x,     source.button.y,
-          SDL_GetWindowRelativeMouseMode(window)};
+          SDL_GetWindowRelativeMouseMode(window),
+          static_cast<std::uint32_t>(source.button.which)};
       return true;
     case SDL_EVENT_MOUSE_WHEEL: {
       // SDL already applies the host's natural-scrolling preference to x/y.
@@ -101,7 +120,8 @@ bool ConvertSdlEvent(SDL_Window* window, const SDL_Event& source,
                      source.tfinger.y,
                      source.tfinger.dx,
                      source.tfinger.dy,
-                     source.tfinger.pressure};
+                     source.tfinger.pressure,
+                     TouchDeviceKind(source.tfinger.touchID)};
       return true;
     }
     case SDL_EVENT_GAMEPAD_ADDED:

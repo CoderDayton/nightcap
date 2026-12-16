@@ -60,6 +60,8 @@ class NativeInputCapture {
   static void Latency(void* self, std::uint32_t* playback,
                       std::uint32_t* recording) {
     // Preserve the native playback latency and report the host capture queue.
+    if (playback) *playback = 0;
+    if (recording) *recording = 0;
     auto capture =
         std::atomic_load_explicit(&g_native_capture, std::memory_order_acquire);
     if (!capture) return;

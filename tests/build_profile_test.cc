@@ -87,8 +87,8 @@ TEST(BuildProfileTest, RejectsInvalidBuildId) {
   EXPECT_FALSE(result.error.empty());
 }
 
-TEST(BuildProfileTest, Payload3222PublishesInputRoutesInItsManifest) {
-  constexpr const char* build_id = "a67a91ef96c700c0730acd36a250c2f93cfafbc1";
+TEST(BuildProfileTest, PinnedPayloadPublishesInputRoutesInItsManifest) {
+  constexpr const char* build_id = "00ce2627eafafafe6257fdf5a544879fa2da7424";
   nlohmann::json document;
   std::ifstream(kManifestPath) >> document;
   const auto& profiles = document.at("profiles");
@@ -107,25 +107,31 @@ TEST(BuildProfileTest, Payload3222PublishesInputRoutesInItsManifest) {
   const auto& parsed = *result.profile->fmod_output_device_bridge;
   EXPECT_TRUE(parsed.has_input_devices());
   EXPECT_EQ(parsed.input_method_rvas,
-            (std::array<std::uintptr_t, 4>{0x2ee4f10, 0x2ee4f1e,
-                                          0x2ee536c, 0x2ee3f32}));
+            (std::array<std::uintptr_t, 4>{0x2ce5084, 0x2ce5092,
+                                          0x2ce54ec, 0x2ce42c8}));
 }
 
 TEST(BuildProfileTest, RestoresCached3222InputOnlyForTheExactVtableLayout) {
-  constexpr const char* build_id = "a67a91ef96c700c0730acd36a250c2f93cfafbc1";
-  nlohmann::json document;
-  std::ifstream(kManifestPath) >> document;
-  const auto& profiles = document.at("profiles");
-  const auto found = std::find_if(profiles.begin(), profiles.end(),
-      [&](const auto& profile) { return profile.at("elf_build_id") == build_id; });
-  ASSERT_NE(found, profiles.end());
-  auto cached = *found;
-  for (const auto* field : {"input_count_method_rva", "input_info_method_rva",
-                            "input_current_method_rva", "input_select_method_rva"}) {
-    cached["fmod_output_device_bridge"].erase(field);
-  }
-  cached["status"] = "experimental";
-  cached["default_allowed"] = false;
+  // A 2.742.1059 manifest cached before input-device support.
+  nlohmann::json cached = {
+      {"version_name", "2.742.1059"},
+      {"version_code", 3222},
+      {"elf_build_id", "a67a91ef96c700c0730acd36a250c2f93cfafbc1"},
+      {"status", "experimental"},
+      {"default_allowed", false},
+      {"allow_legacy_binary_patches", false},
+      {"allow_host_abi_bridges", true},
+      {"allow_host_constructor_replay", true},
+      {"fmod_output_device_bridge",
+       {{"vtable_rva", "0x6e3d1d0"},
+        {"string_constructor_rva", "0x1e1c0b4"},
+        {"count_method_rva", "0x2ee4890"},
+        {"info_method_rva", "0x2ee4930"},
+        {"current_method_rva", "0x2ee48e0"},
+        {"select_method_rva", "0x2ee4192"},
+        {"vtable_layout_version", 2}}},
+      {"reason", "cached"},
+  };
   char path[] = "/tmp/mocktail-input-3222-XXXXXX";
   const int descriptor = mkstemp(path);
   ASSERT_GE(descriptor, 0);

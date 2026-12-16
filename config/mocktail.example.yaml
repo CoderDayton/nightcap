@@ -32,6 +32,20 @@ runtime:
   # active verified payload.
   # roblox_library: /absolute/path/to/libroblox.so
 
+launcher:
+  # Integer 0-100 (default: 20): servers kept in servers.json in the state
+  # folder. 0 keeps none and empties the list.
+  server_history: 20
+  # Boolean (default: false): start the game without showing the launcher.
+  open_game_directly: false
+  # Up to 4 setting keys, comma-separated: the quick settings on the launcher's Home.
+  # quick_settings: graphics.frame_rate_limit,overlay.fps
+  # String (default: nightcap): Home's banner. nightcap, off, or custom.
+  home_background: nightcap
+  # home_background_image: /home/you/Pictures/dusk.jpg
+  # Integer 50-100 (default: 100): the launcher window's opacity in percent.
+  window_opacity: 100
+
 auth:
   use_libsecret: false
 
@@ -65,7 +79,7 @@ graphics:
   # smooth_texture_loading: true
 
 assets:
-  # Boolean (default: true): use asset_overlay's cursors, fonts and sky.
+  # Boolean (default: true): use asset_overlay's cursors, fonts and sounds.
   overlay: true
   # Boolean (default: true): use the PNGs in the textures folder.
   texture_overrides: true
@@ -156,19 +170,6 @@ overlay:
   position: bottom_left
 
 integrations:
-  fleasion:
-    # Boolean (default: false): trust Fleasion's CA without editing Roblox files.
-    enabled: false
-    # String: match Fleasion's routing mode: env or hosts.
-    proxy_mode: env
-    # Integer: Fleasion's local HTTP proxy port in env mode.
-    proxy_port: 58443
-    # Boolean (default: false): clear Roblox's downloaded game assets at each
-    # launch so Fleasion's replacements load. Settings and sign-in are kept.
-    clear_cache_on_launch: false
-    # Optional absolute public CA path. Default: $XDG_CONFIG_HOME/Fleasion/proxy_ca/ca.crt
-    # or ~/.config/Fleasion/proxy_ca/ca.crt. Never select ca.key.
-    # ca_certificate: /home/user/.config/Fleasion/proxy_ca/ca.crt
   discord_rpc:
     # Boolean (default: true): publish Nightcap activity to Discord Desktop.
     # This never signs in to Discord and never reads an account token.
@@ -203,7 +204,10 @@ integrations:
     #   large_text: "{place_name}"
     #   small: roblox_small
     #   small_text: Roblox
-    # Advanced: overrides the application bundled by the package maintainer.
+    # nightcap (default) or roblox: which Discord app shows your activity.
+    # Roblox's app has no asset keys, so only image URLs show with it.
+    # app: nightcap
+    # Advanced: your own Discord application. It replaces app.
     # application_id: 123456789012345678
 
 window:
@@ -244,6 +248,8 @@ updates:
   # accepted values resolve the provider chain, which currently starts with
   # APKPure. Supported values: auto, apk-pure.
   source: apk-pure
-  # Reserved for desktop update integrations. `mocktail_updater` itself never
-  # launches another process after changing the active payload.
-  launch_after_update: false
+  # String (default: auto): Nightcap's own updates. auto checks GitHub at
+  # most every 6 hours and an AppImage installs a new release by itself;
+  # notify only checks; off never asks GitHub. A Roblox build that needs
+  # a newer Nightcap still shows the update dialog.
+  nightcap: auto

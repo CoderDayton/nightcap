@@ -107,8 +107,12 @@ grep -Fq 'git describe' "${AUR_PKGBUILD}" ||
   Fail 'AUR VCS package does not version from the release tag'
 grep -Fq 'git describe' "${AUR_WORKFLOW}" ||
   Fail 'AUR workflow does not version from the release tag'
+GATE_SCRIPT="$(realpath -- "${ROOT}/scripts/check_release_tag.sh")"
+readonly GATE_SCRIPT
+cmake_version="$(cd "${ROOT}" && bash "${GATE_SCRIPT}" --version)" ||
+  Fail 'release gate cannot read the CMake project VERSION'
 for pkgbuild in "${PKGBUILD}" "${AUR_STABLE_PKGBUILD}" "${AUR_BIN_PKGBUILD}"; do
-  grep -Fqx 'pkgver=0.5.5' "${pkgbuild}" ||
+  grep -Fqx "pkgver=${cmake_version}" "${pkgbuild}" ||
     Fail "package version does not match the release being prepared: ${pkgbuild}"
 done
 
@@ -126,7 +130,7 @@ for expected in \
     'workflow_call:' \
     'workflow_dispatch:' \
     'for package in nightcap nightcap-bin' \
-    '${archive}.sha256' \
+    '/releases/download/${TAG}/SHA256SUMS' \
     'makepkg --printsrcinfo' \
     'secrets.AUR_SSH_PRIVATE_KEY' \
     'ssh://aur@aur.archlinux.org/' \
@@ -221,6 +225,9 @@ for expected in \
     'needs: [build, flatpak]' \
     'Nightcap-x86_64.flatpak' \
     'gh release upload' \
+    'release/SHA256SUMS' \
+    'release/SHA256SUMS.sig' \
+    'openssl pkeyutl -sign' \
     'uses: ./.github/workflows/aur-publish.yml'; do
   grep -Fq -- "${expected}" "${RELEASE_WORKFLOW}" ||
     Fail "release workflow is missing: ${expected}"
@@ -265,11 +272,50 @@ VersionGit tag continuous
 [[ "$(VersionIn main)" == 0.0.0 ]] ||
   Fail 'a branch does not give the placeholder version'
 
+GateIn() {
+  (cd "${version_repo}" && bash "${GATE_SCRIPT}" "$@") >/dev/null 2>&1
+}
+printf 'project(Nightcap\n  VERSION 0.4.0\n  LANGUAGES CXX\n)\n' \
+  >"${version_repo}/CMakeLists.txt"
+VersionGit add CMakeLists.txt
+VersionGit commit --quiet -m bump
+VersionGit update-ref refs/heads/released HEAD
+GateIn v0.4.0 released ||
+  Fail 'release gate refuses a tag that matches the CMake VERSION on main'
+! GateIn v0.4.1 released ||
+  Fail 'release gate accepts a tag that does not match the CMake VERSION'
+VersionGit commit --quiet --allow-empty -m unmerged
+! GateIn v0.4.0 released ||
+  Fail 'release gate accepts a commit that is not on main'
+grep -Fq -- 'scripts/check_release_tag.sh "$GITHUB_REF_NAME" origin/main' \
+    "${RELEASE_WORKFLOW}" ||
+  Fail 'release workflow does not run the release gate'
+[[ "$(grep -Fcx -- '    needs: [gate]' "${RELEASE_WORKFLOW}")" == 2 ]] ||
+  Fail 'release build and Flatpak jobs do not both wait for the release gate'
+
 grep -Fq 'Ubuntu 26.04+' "${README}" ||
   Fail 'README has no Ubuntu source dependency guide'
 grep -Fq 'Arch Linux' "${README}" ||
   Fail 'README has no Arch source dependency guide'
 grep -Fq 'Fedora 44+' "${README}" ||
   Fail 'README has no Fedora source dependency guide'
+
+# QuickJS-ng is vendored as its release amalgamation: every package builds
+# the same checked-in copy and none fetches or depends on it.
+readonly QUICKJS_DIR="${ROOT}/third_party/quickjs-ng"
+[[ -f "${QUICKJS_DIR}/SHA256SUMS" ]] ||
+  Fail 'third_party/quickjs-ng has no SHA256SUMS'
+(cd "${QUICKJS_DIR}" && sha256sum --quiet --strict -c SHA256SUMS) ||
+  Fail 'third_party/quickjs-ng does not match its SHA256SUMS'
+for vendored in quickjs-amalgam.c quickjs.h LICENSE; do
+  grep -Eq "^[0-9a-f]{64}  ${vendored}\$" "${QUICKJS_DIR}/SHA256SUMS" ||
+    Fail "third_party/quickjs-ng/SHA256SUMS does not cover ${vendored}"
+done
+for aur_file in "${AUR_STABLE_PKGBUILD}" "${AUR_PKGBUILD}" \
+    "${AUR_STABLE_SRCINFO}" "${AUR_SRCINFO}"; do
+  if grep -iq 'quickjs' "${aur_file}"; then
+    Fail "${aur_file} should build the vendored QuickJS-ng"
+  fi
+done
 
 printf 'Native packaging contract test passed\n'

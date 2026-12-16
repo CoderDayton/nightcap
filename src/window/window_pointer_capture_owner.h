@@ -148,6 +148,9 @@ class WindowPointerCaptureOwner final {
   static constexpr std::uint64_t kNativeUnlockMs = 250;
   static constexpr std::uint64_t kPositionLockFrames = 10;
   static constexpr std::uint64_t kPositionLockMs = 150;
+  // A camera drag stays captured this long after the release, so a flick that
+  // ends mid-motion does not throw the cursor across the window.
+  static constexpr std::uint64_t kRightDragReleaseHoldMs = 50;
 
   std::uint64_t PresentedFrames() const;
   std::uint64_t NowMs() const;
@@ -166,6 +169,9 @@ class WindowPointerCaptureOwner final {
   bool focused_ = true;
   bool right_button_held_ = false;
   bool right_drag_panning_ = false;
+  bool right_drag_capturing_ = false;
+  bool right_release_hold_ = false;
+  std::uint64_t right_release_ms_ = 0;
   // Written by the experience composition, read on the SDL thread.
   std::atomic<bool> game_session_active_{false};
   std::atomic<bool> vr_active_{false};

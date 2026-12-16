@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstdint>
 #include <mutex>
+#include <string>
 #include <vector>
 
 #include "mocktail/platform/platform_runtime.h"
@@ -135,6 +136,11 @@ struct RobloxInputDispatchResult {
   }
 };
 
+// One line for NIGHTCAP_INPUT_TRACE: the event's fields and what the router
+// did with it.
+std::string FormatRobloxInputTrace(const platform::PlatformEvent& event,
+                                   const RobloxInputDispatchResult& result);
+
 struct RobloxInputSnapshot {
   bool active = false;
   bool focused = false;
@@ -181,6 +187,7 @@ class RobloxInputRouter final {
   // The reported pointer position stays in guest units either way.
   void SetRawMouseEnabled(bool enabled);
   void SetGamepadStickDeadzone(float fraction);
+  void SetTraceEnabled(bool enabled);
 
  private:
   struct ActiveTouch {
@@ -206,6 +213,8 @@ class RobloxInputRouter final {
     std::array<float, 6> sent_axes{};
   };
 
+  RobloxInputDispatchResult HandleEventLocked(
+      const platform::PlatformEvent& event);
   RobloxInputDispatchResult HandleMouseMotionLocked(
       const platform::MouseMotionEvent& event);
   RobloxInputDispatchResult HandleMouseButtonLocked(
@@ -260,6 +269,7 @@ class RobloxInputRouter final {
   bool pointer_anchored_ = false;
   bool raw_mouse_ = false;
   float stick_deadzone_ = 0.05F;
+  bool trace_ = false;
 };
 
 }  // namespace runtime

@@ -1,6 +1,7 @@
 #include "compat/bionic_pthread_create_runtime.h"
 
 #include "compat/bionic_abi_exports.h"
+#include "compat/crash_reporter.h"
 
 #include <errno.h>
 #include <limits.h>
@@ -176,6 +177,7 @@ void* RunGuestThread(void* raw_context) noexcept {
   const ThreadStartContext values = *context;
   delete context;
 
+  InstallThreadCrashStack();  // Bionic gives every thread one, too.
   if (values.initializer != nullptr) {
     values.initializer();
   }

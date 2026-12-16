@@ -84,7 +84,7 @@ TEST(RuntimeConfigEditorTest, ReplacesAnActiveValueAndNothingElse) {
 TEST(RuntimeConfigEditorTest, TellsSameNamedKeysInDifferentSectionsApart) {
   const std::string before =
       "integrations:\n"
-      "  fleasion:\n"
+      "  other:\n"
       "    enabled: false\n"
       "  discord_rpc:\n"
       "    enabled: true\n";
@@ -94,7 +94,7 @@ TEST(RuntimeConfigEditorTest, TellsSameNamedKeysInDifferentSectionsApart) {
   ASSERT_TRUE(edit) << edit.error;
   EXPECT_EQ(edit.text,
             "integrations:\n"
-            "  fleasion:\n"
+            "  other:\n"
             "    enabled: false\n"
             "  discord_rpc:\n"
             "    enabled: false\n");
@@ -194,12 +194,12 @@ TEST(RuntimeConfigEditorTest, AddsAMissingSectionAtTheEndOfTheFile) {
 
 TEST(RuntimeConfigEditorTest, AddsMissingNestedSections) {
   const RuntimeConfigEdit edit = SetRuntimeConfigBool(
-      "integrations:\n  fleasion:\n    enabled: false\n",
+      "integrations:\n  other:\n    enabled: false\n",
       "integrations.discord_rpc.join.enabled", false);
   ASSERT_TRUE(edit) << edit.error;
   EXPECT_EQ(edit.text,
             "integrations:\n"
-            "  fleasion:\n"
+            "  other:\n"
             "    enabled: false\n"
             "  discord_rpc:\n"
             "    join:\n"
@@ -551,7 +551,6 @@ TEST(RuntimeConfigEditorTest, EditsToTheFirstRunFileLoadWithTheNewValues) {
   EXPECT_EQ(config.graphics_backend_name(), "opengl");
   EXPECT_EQ(config.vsync_mode(), "on");
   EXPECT_TRUE(config.input_capabilities().raw_mouse);
-  EXPECT_FALSE(config.fleasion_enabled());
   EXPECT_FALSE(config.discord_rpc().enabled);
   EXPECT_EQ(config.discord_rpc().text.playing, "In {place_name}");
   EXPECT_EQ(config.discord_rpc().text.browsing, "Browsing experiences");

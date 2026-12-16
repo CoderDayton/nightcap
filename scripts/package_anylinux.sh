@@ -78,16 +78,15 @@ AnyLinuxVerifyInstalled() {
       /usr/lib/mocktail/mocktail_failure_dialog \
       /usr/lib/mocktail/mocktail_settings \
       /usr/lib/mocktail/mocktail_webview_helper \
-      /usr/lib/mocktail/mocktail_cookie_helper; do
+      /usr/lib/mocktail/mocktail_cookie_helper \
+      /usr/lib/mocktail/nightcap_plugins; do
     [[ -x "${entry}" ]] || AnyLinuxDie "missing installed executable: ${entry}"
   done
   for entry in libEGL.so libvulkan.so libmediandk.so; do
     [[ -r "/usr/lib/mocktail/${entry}" ]] ||
       AnyLinuxDie "missing installed Android adapter: ${entry}"
   done
-  for entry in roblox_compatibility.json \
-      roblox_host_abi_reference.json roblox_signing_certificates.json \
-      roblox_download_sources.json; do
+  for entry in roblox_compatibility.json roblox_signing_certificates.json; do
     [[ -r "/usr/share/mocktail/metadata/${entry}" ]] ||
       AnyLinuxDie "missing installed metadata: ${entry}"
   done
@@ -104,7 +103,8 @@ AnyLinuxVerifyAppDir() {
   [[ ! -e "${app_dir}/share/mocktail-bundle" ]] ||
     AnyLinuxDie "a portable bundle was embedded in AppDir"
   for entry in mocktail mocktail_updater mocktail_failure_dialog \
-      mocktail_settings mocktail_webview_helper mocktail_cookie_helper; do
+      mocktail_settings mocktail_webview_helper mocktail_cookie_helper \
+      nightcap_plugins; do
     [[ -x "${app_dir}/bin/${entry}" ]] ||
       AnyLinuxDie "quick-sharun did not deploy ${entry}"
   done
@@ -124,9 +124,7 @@ AnyLinuxVerifyAppDir() {
     compgen -G "${app_dir}/lib/${entry}.so.*" >/dev/null ||
       AnyLinuxDie "quick-sharun did not deploy ${entry} for in-game video"
   done
-  for entry in roblox_compatibility.json \
-      roblox_host_abi_reference.json roblox_signing_certificates.json \
-      roblox_download_sources.json; do
+  for entry in roblox_compatibility.json roblox_signing_certificates.json; do
     [[ -r "${app_dir}/share/mocktail/metadata/${entry}" ]] ||
       AnyLinuxDie "quick-sharun did not deploy metadata: ${entry}"
   done
@@ -223,6 +221,7 @@ EOF
     /usr/lib/mocktail/mocktail_updater \
     /usr/lib/mocktail /usr/share/mocktail /usr/bin/bash \
     /usr/lib/mocktail/mocktail_cookie_helper \
+    /usr/lib/mocktail/nightcap_plugins \
     "${video_libraries[@]}"
   AnyLinuxVerifyAppDir "${app_dir}"
 

@@ -284,6 +284,29 @@ TEST(RobloxDesktopAppPolicyTest, DisablesDynamicResolutionUnlessOverridden) {
   EXPECT_EQ(nlohmann::json::parse(merged)["FFlagDebugDisableDRS"], "False");
 }
 
+TEST(RobloxDesktopAppPolicyTest, PacesThumbnailBatchesUnlessOverridden) {
+  const std::string policy =
+      nlohmann::json({{"PlatformGroup", "Desktop"}}).dump();
+  std::string merged;
+  std::string error;
+  ASSERT_TRUE(MergeDesktopAppPolicyClientSettingsOverride(policy, "{}", &merged,
+                                                          &error))
+      << error;
+  nlohmann::json flags = nlohmann::json::parse(merged);
+  EXPECT_EQ(flags["DFIntBatchThumbnailMaxReqests"], "1");
+  EXPECT_EQ(flags["DFIntBatchThumbnailJobRunsPerSecond"], "4");
+
+  ASSERT_TRUE(MergeDesktopAppPolicyClientSettingsOverride(
+      policy,
+      R"({"DFIntBatchThumbnailMaxReqests":"2",)"
+      R"("DFIntBatchThumbnailJobRunsPerSecond":"60"})",
+      &merged, &error))
+      << error;
+  flags = nlohmann::json::parse(merged);
+  EXPECT_EQ(flags["DFIntBatchThumbnailMaxReqests"], "2");
+  EXPECT_EQ(flags["DFIntBatchThumbnailJobRunsPerSecond"], "60");
+}
+
 TEST(RobloxDesktopAppPolicyTest, DefaultsLuauCodegenAllUnlessOverridden) {
   const std::string policy =
       nlohmann::json({{"PlatformGroup", "Desktop"}}).dump();

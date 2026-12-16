@@ -114,6 +114,7 @@ constexpr curl_off_t kMebibyte = 1024 * 1024;
 
 struct TransferProgress {
   int descriptor = -1;
+  std::string label;
   curl_off_t resumed_bytes = 0;
   std::chrono::steady_clock::time_point reported_at{};
   curl_off_t reported_bytes = 0;
@@ -145,7 +146,8 @@ int ReportTransferProgress(void* opaque, curl_off_t expected, curl_off_t now,
   const curl_off_t total =
       expected > 0 ? progress->resumed_bytes + expected : 0;
   std::string message =
-      "Downloading Roblox... " + std::to_string(received / kMebibyte) + " MiB";
+      "Downloading " + progress->label + "... " +
+      std::to_string(received / kMebibyte) + " MiB";
   if (total > 0) {
     message += " / " + std::to_string(total / kMebibyte) + " MiB (" +
                std::to_string(received * 100 / total) + "%)";
@@ -507,6 +509,7 @@ HttpDownloadResult DownloadFileAttempt(const HttpTransferRequest& request,
   }
   TransferProgress progress;
   progress.descriptor = progress_fd;
+  progress.label = request.progress_label;
   progress.resumed_bytes = static_cast<curl_off_t>(existing);
   std::string current = request.url;
   for (int redirect = 0; redirect <= request.maximum_redirects; ++redirect) {
@@ -805,7 +808,8 @@ HttpDownloadResult DownloadFile(const HttpTransferRequest& request,
       }
       return result;
     }
-    PublishMessage(progress_fd, "Retrying Roblox download...");
+    PublishMessage(progress_fd,
+                   "Retrying " + request.progress_label + " download...");
     Sleep(request.retry_delay_ms * attempt);
   }
   std::filesystem::rename(temporary, destination, filesystem_error);

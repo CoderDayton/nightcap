@@ -1112,6 +1112,79 @@ TEST(RobloxExperienceCompositionTest,
   g_probe = nullptr;
 }
 
+// Roblox is in the UGCGame stage during StartGame; a LuaApp surface update
+// then restarts the LuaApp and abandons the join.
+TEST(RobloxExperienceCompositionTest,
+     ResizeDuringLaunchGoesToTheGameNotTheLuaApp) {
+  jnivm::VM vm;
+  Probe probe{&vm};
+  probe.publish_during_subscribe = true;
+  probe.block_start.store(true);
+  g_probe = &probe;
+  for (const char* class_name : {
+           "com/roblox/engine/jni/NativeGLInterface",
+           "android/view/Surface",
+           "com/roblox/engine/jni/model/PlatformParams",
+           "android/app/Activity",
+           "com/roblox/engine/jni/autovalue/AutoValue_StartGameParams",
+           "com/roblox/engine/jni/autovalue/StartAppParams",
+           "com/roblox/universalapp/messagebus/MessageBus",
+           "com/roblox/universalapp/messagebus/Connection",
+           "com/roblox/engine/jni/memstorage/MemStorage",
+           "com/roblox/engine/jni/memstorage/Connection",
+           "com/roblox/engine/jni/memstorage/Callback",
+       }) {
+    vm.RegisterClass(class_name);
+  }
+  RobloxExperienceComposition composition(
+      {vm.GetJavaVM(), &vm, Prepare}, {GetLaunchId, Subscribe, Disconnect},
+      {GetWebViewOpenId, GetWebViewHandleWindowCloseId, GetWebViewProtocolName,
+       GetWebViewAvailabilityId, GetWebViewMessageId, InitializeWebViewProtocol,
+       Subscribe, Disconnect, SetRequestHandler, ClearNativeRequestHandler,
+       PublishRaw, BroadcastDataModelFocus, GetWebViewMutateId,
+       GetWebViewCloseId, SignalWebViewJavascriptCallback,
+       UpdateCookieSetHandler},
+      BrowserServiceSymbols(), PermissionsSymbols(),
+      {Foreground, Start, Update, PauseGame, ResumeGame, Leave, PauseApp,
+       DestroyApp, UpdateApp, StartApp, CallMessagesFromMainThread},
+      JniFactory(&probe), {&probe, RegisterObserver, ClearObserver}, {},
+      nullptr, {}, {&probe, ObservePresence});
+  RobloxLuaAppExperienceReadiness readiness;
+  readiness.principal = {GameSessionPrincipalKind::kAuthenticated, 4, "42",
+                         "https://www.roblox.com"};
+  readiness.surface = {7, 0x1234, 1280, 720};
+  readiness.username = "typed-user";
+
+  ASSERT_TRUE(composition.InitializePlatformProtocols().ok());
+  ASSERT_TRUE(composition.OnLuaAppReady(readiness).ok());
+  ASSERT_TRUE(composition.DrainLaunchRequests().ok());
+  for (int attempt = 0; attempt < 1000 && !probe.start_entered.load();
+       ++attempt) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+  }
+  ASSERT_TRUE(probe.start_entered.load());
+  const int app_updates = probe.app_updates;
+  const int app_starts = probe.app_starts;
+  const int game_updates = probe.updates;
+
+  EXPECT_TRUE(composition.SurfaceChanged({7, 0x1234, 1400, 872}).ok());
+  EXPECT_EQ(probe.app_updates, app_updates);
+  EXPECT_EQ(probe.app_starts, app_starts);
+
+  probe.release_start.store(true);
+  DrainUntilPresented(&composition);
+  for (int attempt = 0; attempt < 1000 && probe.updates == game_updates;
+       ++attempt) {
+    ASSERT_TRUE(composition.DrainLaunchRequests().ok());
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+  }
+  EXPECT_EQ(probe.app_updates, app_updates);
+  EXPECT_EQ(probe.app_starts, app_starts);
+  EXPECT_GT(probe.updates, game_updates);
+  EXPECT_TRUE(composition.Shutdown().ok());
+  g_probe = nullptr;
+}
+
 TEST(RobloxExperienceCompositionTest,
      RejectsIncompleteReadinessBeforeSubscribe) {
   jnivm::VM vm;

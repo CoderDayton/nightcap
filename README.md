@@ -18,8 +18,19 @@ userspace hosted by FreeBSD's Linuxulator. It provides the Android ABI and JNI
 pieces the client expects, then connects them to SDL3 and Vulkan or OpenGL on
 the Linux side.
 
+This is the Android edition of Nightcap. The
+[Mac edition](https://github.com/CoderDayton/nightcap-mac) runs Roblox's macOS
+desktop client instead.
+
 Nightcap is an independent community project. It is not affiliated with Roblox
 Corporation or VinegarHQ and does not distribute the Roblox client.
+
+## Two editions
+
+| Edition | Runs | Repo |
+|---|---|---|
+| Nightcap Android | Roblox's Android app | this repo |
+| Nightcap Mac | Roblox's macOS desktop client | [CoderDayton/nightcap-mac](https://github.com/CoderDayton/nightcap-mac) |
 
 ## About this fork
 
@@ -37,19 +48,22 @@ side by side.
 - **Mouse and keyboard.** The PC home screen and side menu, raw mouse input,
   and your own cursor theme.
 - **Performance.** Less idle CPU use and faster texture loading.
-- **Custom assets.** Cursors, fonts, sounds and skies go in
+- **Custom assets.** Cursors, fonts and sounds go in
   `~/.local/share/mocktail/asset_overlay`, same layout as Sober's. Settings >
-  Appearance imports sky packs, zips included, switches between them, swaps
-  Roblox's fonts for one of yours, and sets the arrow, pointer and text
-  cursors from any PNG. Settings > Sounds swaps the death, jump and other
-  character sounds. Fleasion works too.
+  Appearance swaps Roblox's fonts for one of yours and sets the arrow, pointer
+  and text cursors from any PNG. Settings > Sounds swaps the death, jump and
+  other character sounds.
 - **Overlays.** FPS, ping, and the server's location when you join.
 - **Discord.** Shows the game you're playing.
+- **Plugins.** Small JavaScript add-ons, such as a Now Playing panel, each in
+  its own sandbox with only the permissions you accept at install. Settings >
+  Plugins imports a plugin folder or `.zip`, checks it first, and starts a new
+  one from a TypeScript starter.
 - **Settings window.** Every option in one place.
 
 More: [custom textures](textures/README.md) ·
-[performance](docs/PERFORMANCE.md) · [FFlags](docs/FFLAGS.md) · [FAQ](FAQ.md) ·
-[changelog](CHANGELOG.md) · [roadmap](docs/ROADMAP.md)
+[performance](docs/PERFORMANCE.md) · [FFlags](docs/FFLAGS.md) · [plugins](docs/plugins/README.md) ·
+[FAQ](FAQ.md) · [changelog](CHANGELOG.md)
 
 ## Install with AppImage
 
@@ -102,8 +116,9 @@ the app menu back at the regular build.
 ## Distribution packages
 
 Each release also carries a DEB, an RPM for each supported Fedora release
-(`fc44`, `fc45`), and a pacman package, with a `.sha256` beside every file on
-the [releases page](https://github.com/CoderDayton/nightcap/releases/latest).
+(`fc44`, `fc45`), and a pacman package, with a signed `SHA256SUMS` covering
+every file, on the
+[releases page](https://github.com/CoderDayton/nightcap/releases/latest).
 Pick the RPM whose `fc` number matches your Fedora:
 
 ```bash
@@ -145,6 +160,28 @@ removing the marker.
 
 </details>
 
+## Plugins
+
+Plugins are small JavaScript add-ons that run beside the game, each in its
+own sandbox. They can show panels over the game, set your Discord status, or
+read Roblox's public APIs, but only what you agreed to when you installed
+them.
+
+- **Install one:** Settings > Plugins > Import a plugin, then pick its folder
+  or `.zip`.
+- **Make your own:** Settings > Plugins > New plugin. That starts one from the
+  TypeScript starter and opens its folder.
+
+Docs:
+
+- [Plugin guide](docs/plugins/README.md): installing, permissions, and
+  writing your first plugin.
+- [API reference](docs/plugins/reference.md): every call, event and
+  `plugin.json` field.
+- [HUD panels](docs/plugins/panels.md): drawing over the game.
+- [TypeScript starter](docs/plugins/examples/typescript-starter/README.md)
+  and the [Now Playing example](docs/plugins/examples/now-playing/README.md).
+
 ## FFlag overrides
 
 Put a JSON object in `$XDG_CONFIG_HOME/mocktail/fflags.json` (usually
@@ -181,6 +218,7 @@ it yourself turns the switching off and your value applies everywhere. See
   "DFIntExample": "120"
 }
 ```
+
 ## Settings
 
 Open the settings window from the app menu: right-click Nightcap and pick
@@ -237,6 +275,7 @@ sudo apt install build-essential cmake git ninja-build pkg-config lld \
   libutf8proc-dev libfontconfig1-dev libegl-dev libvulkan-dev \
   libplacebo-dev libavcodec-dev zlib1g-dev
 ```
+
 </details>
 
 <details>
@@ -248,6 +287,7 @@ sudo pacman -S --needed base-devel cmake git ninja pkgconf lld sdl3 sdl3_ttf \
   libadwaita libsecret webkitgtk-6.0 libutf8proc fontconfig libglvnd \
   libplacebo ffmpeg vulkan-headers vulkan-icd-loader zlib
 ```
+
 </details>
 
 <details>
@@ -262,6 +302,7 @@ sudo dnf install gcc-c++ cmake git ninja-build pkgconf-pkg-config lld \
   utf8proc-devel fontconfig-devel libglvnd-devel vulkan-headers \
   vulkan-loader-devel libplacebo-devel ffmpeg-free-devel zlib-ng-compat-devel
 ```
+
 </details>
 
 ```bash
@@ -346,10 +387,6 @@ Use `--no-vr` for desktop mode.
 A keyboard opens in the headset when a text box takes focus. The rest is in
 [docs/VR.md](docs/VR.md): menus and typing, every VR environment variable,
 adding a Roblox build, and testing without a headset.
-
-## Known limitations
-
-Nightcap is incompatible with hardened_malloc. With it enabled, Nightcap will fail, either during startup or at runtime. Disable hardened_malloc before running Nightcap.
 
 ## License
 

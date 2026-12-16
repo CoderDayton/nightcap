@@ -9,8 +9,10 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
+#include <cstdio>
 #include <cstring>
 #include <filesystem>
+#include <functional>
 #include <iostream>
 #include <memory>
 #include <mutex>
@@ -44,12 +46,15 @@
 #include "runtime/environment.h"
 #include "runtime/external_launch_broker.h"
 #include "runtime/failure_dialog.h"
-#include "runtime/fleasion.h"
+#include "runtime/ca_bundle_client_settings.h"
 #include "runtime/game_mode.h"
 #include "runtime/graphics_launch_policy.h"
+#include "runtime/launcher.h"
 #include "runtime/luau_codegen_switch.h"
 #include "runtime/memory_limit.h"
+#include "runtime/owned_pthread.h"
 #include "runtime/payload_update_preflight.h"
+#include "update/roblox_update_offer.h"
 #include "runtime/performance_policy.h"
 #include "runtime/platform_cache_migration.h"
 #include "runtime/process_diagnostics.h"
@@ -59,6 +64,7 @@
 #include "runtime/roblox_desktop_app_policy.h"
 #include "runtime/roblox_experience_launch_bridge.h"
 #include "runtime/roblox_fullscreen_runtime_bridge.h"
+#include "runtime/roblox_launch_uri.h"
 #include "runtime/roblox_text_display_state.h"
 #include "runtime/roblox_text_editor.h"
 #include "runtime/runtime_config_bootstrap.h"
@@ -82,6 +88,7 @@
 #include "services/client_settings_service.h"
 #include "services/http_client.h"
 #include "window/window.h"
+#include "plugins/launch_layers.h"
 
 namespace {
 
@@ -144,10 +151,14 @@ class OtaPatchRestartWatch final {
  public:
   ~OtaPatchRestartWatch() { Stop(); }
 
+  // `no_restart` runs on the watch's thread when it ends without asking for
+  // the restart.
   void Start(std::filesystem::path app_storage_file,
-             std::vector<mocktail::runtime::OtaPatchSeed> patches) {
+             std::vector<mocktail::runtime::OtaPatchSeed> patches,
+             std::function<void()> no_restart) {
     thread_ = std::thread([this, app_storage_file = std::move(app_storage_file),
-                           patches = std::move(patches)] {
+                           patches = std::move(patches),
+                           no_restart = std::move(no_restart)] {
       const std::filesystem::path backups =
           OtaPatchBackupDirectory(app_storage_file);
       const auto deadline =
@@ -164,7 +175,7 @@ class OtaPatchRestartWatch final {
           std::this_thread::sleep_for(std::chrono::milliseconds(100));
         }
         if (stop_) {
-          return;
+          break;
         }
         restart_requested_ = true;
         std::cout << "  [runtime] restarting once to load the Roblox UI "
@@ -173,6 +184,7 @@ class OtaPatchRestartWatch final {
         kill(getpid(), SIGTERM);
         return;
       }
+      no_restart();
     });
   }
 
@@ -205,7 +217,8 @@ void RequestAccountSwitchRestart(void* vm, bool signed_in) {
   if (signed_in) {
     const auto since =
         std::filesystem::file_time_type::clock::now() - std::chrono::seconds(2);
-    std::thread([app_storage = g_app_storage_file, since] {
+    const bool started = mocktail::runtime::StartDetachedThread(
+        [app_storage = g_app_storage_file, since] {
       const mocktail::runtime::SavedAccountBlob result =
           mocktail::runtime::WaitForSavedRobloxAccountBlob(
               app_storage, since, std::chrono::seconds(5));
@@ -216,7 +229,14 @@ void RequestAccountSwitchRestart(void* vm, bool signed_in) {
                 << std::flush;
       g_account_switch_restart = true;
       kill(getpid(), SIGTERM);
-    }).detach();
+    });
+    if (!started) {
+      std::cout << "  [auth] account switched; restarting without waiting "
+                   "for the account blob\n"
+                << std::flush;
+      g_account_switch_restart = true;
+      kill(getpid(), SIGTERM);
+    }
     return;
   }
   g_account_switch_restart = true;
@@ -248,6 +268,21 @@ void RequestAccountSwitchRestart(void* vm, bool signed_in) {
   kill(getpid(), SIGTERM);
 }
 
+// A link the launcher started this run with. The argv copy is zeroed after
+// parsing, so restarts before the join add it back from here.
+std::string g_launcher_link;
+
+void AddLauncherLink(mocktail::runtime::LaunchCommand* command) {
+  if (!g_launcher_link.empty()) command->arguments.push_back(g_launcher_link);
+}
+
+// A private server's link holds its code, so it is kept only while a restart
+// could still need it.
+void ForgetLauncherLink() {
+  SecureErase(g_launcher_link.data(), g_launcher_link.size());
+  g_launcher_link.clear();
+}
+
 void RestartNightcap(bool after_ota_patches) {
   std::optional<mocktail::runtime::LaunchCommand> command =
       mocktail::runtime::ReadLaunchCommand(getpid());
@@ -258,6 +293,7 @@ void RestartNightcap(bool after_ota_patches) {
   if (after_ota_patches) {
     command->environment.push_back(std::string(kOtaRestartedVariable) +
                                    "=1");
+    AddLauncherLink(&*command);
   }
   std::vector<std::string>& environment = command->environment;
   const std::string signed_out_prefix =
@@ -276,6 +312,7 @@ void RestartNightcap(bool after_ota_patches) {
   if (g_signed_out_restart) {
     environment.push_back(signed_out_prefix + "1");
   }
+  nightcap::launcher::AddSkipLauncher(&environment, nullptr);
   std::cout.flush();
   std::cerr.flush();
   std::string error;
@@ -497,6 +534,227 @@ void UpdateAppImageMenu(const mocktail::runtime::Environment& environment,
   }
 }
 
+enum class NightcapGate { kPlay, kExit, kFailed };
+
+mocktail::compat::BuildIdResult RuntimeBuildId(
+    const mocktail::runtime::Environment& environment) {
+  // The updater records rejections against this binary; under the AppImage's
+  // sharun loader /proc/self/exe is the ELF interpreter instead.
+  const auto runtime_binary = environment.Get("MOCKTAIL_UPDATE_RUNTIME_BINARY");
+  return mocktail::compat::ReadElfBuildId(
+      runtime_binary && !runtime_binary->empty() ? *runtime_binary
+                                                 : "/proc/self/exe");
+}
+
+// Only a newer build waiting costs a question to Roblox (3.5 s at most).
+bool InstalledRobloxIsRefused(const mocktail::runtime::Environment& environment,
+                              const mocktail::runtime::RuntimePaths& paths) {
+  // The preflight runs nothing then, so the answer is never used.
+  const auto skip = environment.Get("MOCKTAIL_SKIP_UPDATE_CHECK");
+  if ((skip && !skip->empty() && *skip != "0") ||
+      environment.HasNonEmpty("ROBLOX_LIB_PATH")) {
+    return false;
+  }
+  const mocktail::compat::BuildIdResult self = RuntimeBuildId(environment);
+  std::error_code error;
+  const std::filesystem::path catalog = mocktail::update::RobloxCatalogPath(
+      std::filesystem::read_symlink("/proc/self/exe", error),
+      MOCKTAIL_DEFAULT_COMPATIBILITY_MANIFEST);
+  const mocktail::update::RobloxUpdateOffer offer =
+      mocktail::update::ReadRobloxUpdateOffer(paths.data_root(), catalog,
+                                              self ? self.build_id : "");
+  if (offer.installed_name.empty() || offer.newer_name.empty()) return false;
+  const bool refused = mocktail::runtime::QueryRobloxUpgradeAction(
+                           offer.installed_name, nullptr) == "Required";
+  if (refused) {
+    std::cerr << "  [update] Roblox refuses " << offer.installed_name
+              << "; installing " << offer.newer_name << " before starting\n";
+  }
+  return refused;
+}
+
+// Roblox stops old builds from joining. When the newest one also failed its
+// test launch with this Nightcap, only a Nightcap update lets the user play.
+NightcapGate RequireNightcapThatCanJoin(
+    const mocktail::runtime::Environment& environment,
+    const mocktail::runtime::RuntimePaths& paths) {
+  const mocktail::compat::BuildIdResult self = RuntimeBuildId(environment);
+  if (!self) return NightcapGate::kPlay;
+  const mocktail::runtime::NightcapUpdateNeed need =
+      mocktail::runtime::AssessNightcapUpdateNeed(
+          paths, self.build_id, mocktail::runtime::QueryRobloxUpgradeAction);
+  if (!need.required) return NightcapGate::kPlay;
+  std::cerr << "  [update] Roblox stopped letting " << need.installed_roblox
+            << " join, and " << need.newest_roblox
+            << " failed its test launch with this Nightcap\n";
+  if (!mocktail::runtime::FailureDialogsEnabled(environment)) {
+    return NightcapGate::kPlay;
+  }
+  mocktail::runtime::NightcapUpdaterStatus status =
+      mocktail::runtime::ReadNightcapUpdaterStatus(
+          environment, paths, mocktail::runtime::NightcapCheck::kCached);
+  // The last check can be 6 hours old, older than the release that fixes this.
+  if (status.error.empty() && !status.newer &&
+      status.installed_pending.empty()) {
+    status = mocktail::runtime::ReadNightcapUpdaterStatus(
+        environment, paths, mocktail::runtime::NightcapCheck::kForce);
+  }
+  const std::string heading = "Update Nightcap";
+  std::string body = "Roblox no longer lets version " + need.installed_roblox +
+                     " join games, and Roblox " + need.newest_roblox +
+                     " needs a newer Nightcap.";
+  if (!status.error.empty() || !status.newer) {
+    std::cerr << "  [update] no newer Nightcap to install"
+              << (status.error.empty() ? "" : ": " + status.error) << '\n';
+    (void)mocktail::runtime::ShowWarningDialog(
+        environment,
+        body + (status.error.empty()
+                    ? "\n\nThat Nightcap isn't out yet. You can still open "
+                      "Roblox, but joining games may fail until it is."
+                    : "\n\nNightcap could not check for that update: " +
+                          status.error +
+                          "\n\nYou can still open Roblox, but joining games "
+                          "may fail."),
+        heading);
+    return NightcapGate::kPlay;
+  }
+  if (!status.can_install) {
+    body += "\n\nNightcap " + status.latest + " is out. ";
+    body += status.command.empty() ? status.note : "Update it with:";
+    (void)mocktail::runtime::ShowWarningDialog(environment, body, heading,
+                                               status.command, /*quits=*/true);
+    return NightcapGate::kExit;
+  }
+  const std::optional<bool> update = mocktail::runtime::AskYesNo(
+      environment, heading,
+      body + "\n\nNightcap " + status.latest + " is ready to install.", "Quit",
+      "Update");
+  if (!update.value_or(false)) return NightcapGate::kExit;
+  const mocktail::runtime::PayloadUpdatePreflightResult installed =
+      mocktail::runtime::RunNightcapInstall(environment, paths);
+  if (!installed) {
+    std::cerr << "  [update] Nightcap update failed: "
+              << (installed.details.empty() ? installed.error
+                                            : installed.details)
+              << '\n';
+    (void)mocktail::runtime::ShowFailureDialog(
+        environment, "Nightcap could not update itself.\n\n" +
+                         (installed.details.empty() ? installed.error
+                                                    : installed.details));
+    return NightcapGate::kFailed;
+  }
+  // Same path, new file. The launch as it was started, read from /proc, so
+  // this session's own setenv choices do not carry over.
+  const auto appimage = environment.Get("APPIMAGE");
+  const std::optional<mocktail::runtime::LaunchCommand> launch =
+      mocktail::runtime::ReadLaunchCommand(getpid());
+  if (status.kind == "appimage" && appimage && !appimage->empty() && launch &&
+      !launch->environment.empty()) {
+    std::cerr << "  [update] starting Nightcap " << status.latest << '\n';
+    // exec drops whatever stdio still buffers.
+    std::cout.flush();
+    std::fflush(nullptr);
+    std::string error;
+    mocktail::runtime::LaunchCommand updated = *launch;
+    nightcap::launcher::AddSkipLauncher(&updated.environment, nullptr);
+    AddLauncherLink(&updated);
+    if (!mocktail::runtime::ReplaceProcess(*appimage, updated, &error)) {
+      std::cerr << "  [update] cannot start the new AppImage: " << error
+                << '\n';
+    }
+  }
+  (void)mocktail::runtime::ShowWarningDialog(
+      environment,
+      "Nightcap " + status.latest + " is installed. Start Nightcap again to play.",
+      "Nightcap updated", {}, /*quits=*/true);
+  return NightcapGate::kExit;
+}
+
+// One line per plugin with how many flags it sets, then each conflict.
+void PrintPluginFlags(const nightcap::plugins::MergedFlags& merged) {
+  std::map<std::string, std::size_t> per_plugin;
+  for (const auto& item : merged.sources.items()) {
+    const std::string source = item.value().get<std::string>();
+    if (source.rfind("plugin:", 0) == 0) ++per_plugin[source.substr(7)];
+  }
+  for (const auto& [plugin, count] : per_plugin) {
+    std::cout << "  [plugins] " << plugin << " sets " << count
+              << " FFlag(s) for this launch\n";
+  }
+  for (const std::string& note : merged.notes) {
+    std::cout << "  [plugins] " << note << '\n';
+  }
+}
+
+// Replaces this process with the launcher window, on Home or on its
+// settings. Its Play and joins start Nightcap again. Returns only on failure.
+std::string OpenLauncher(const mocktail::runtime::ProcessEnvironment& environment,
+                         bool settings_page,
+                         const std::vector<std::string>& game_arguments) {
+  // The window finds and restarts a running Nightcap through these.
+  if (mocktail::runtime::CanRestartFromSettings(environment)) {
+    setenv(mocktail::runtime::kInstanceLockVariable,
+           mocktail::runtime::CurrentUserInstanceLockPath().c_str(), 1);
+    setenv(mocktail::runtime::kRestartProgramVariable,
+           mocktail::runtime::CurrentExecutableIdentityPath().c_str(), 1);
+  }
+  setenv(nightcap::launcher::kPlayProgramVariable,
+         mocktail::runtime::CurrentExecutableIdentityPath().c_str(), 1);
+  std::cout.flush();
+  std::cerr.flush();
+  std::string error;
+  mocktail::runtime::ExecSettingsWindow(environment, settings_page,
+                                        game_arguments, &error);
+  return error;
+}
+
+// Opens the launcher instead of the game when nothing asked for the game.
+void RunLauncher(const mocktail::runtime::CommandLineOptions& options, int argc,
+                 char* argv[]) {
+  const mocktail::runtime::ProcessEnvironment environment;
+  nightcap::launcher::LauncherGate gate;
+  gate.run_mode = options.mode == mocktail::runtime::CommandMode::kRun;
+  gate.play = options.play;
+  gate.has_link = !options.launch_request_json.empty();
+  gate.headless =
+      options.window_mode == mocktail::runtime::WindowMode::kHeadless;
+  gate.force_run_latest = options.force_run_latest;
+  gate.isolated_canary =
+      environment.GetOr("MOCKTAIL_ISOLATED_CANARY", "0") == "1";
+  gate.skip_requested =
+      environment.GetOr(nightcap::launcher::kSkipLauncherVariable, "0") == "1";
+  if (!nightcap::launcher::ShouldShowLauncher(gate)) return;
+  const mocktail::runtime::RuntimeConfigLoadResult saved =
+      mocktail::runtime::LoadRuntimeConfig(
+          environment,
+          mocktail::runtime::RuntimePaths::FromEnvironment(environment)
+              .config_file());
+  // A broken file is reported by the normal start below. --windowed
+  // overrides the file's headless.
+  if (!saved || (saved.config.headless() &&
+                 options.window_mode !=
+                     mocktail::runtime::WindowMode::kWindowed)) {
+    return;
+  }
+  gate.open_game_directly = saved.config.open_game_directly();
+  if (!nightcap::launcher::ShouldShowLauncher(gate)) return;
+  // A second start only reaches the "already running" message below.
+  if (mocktail::runtime::FindRunningInstance(
+          mocktail::runtime::CurrentUserInstanceLockPath())
+          .running) {
+    return;
+  }
+  // Without a link these are all options, such as --windowed, that the game
+  // started from the window must keep.
+  const std::string error = OpenLauncher(
+      environment, false, std::vector<std::string>(argv + 1, argv + argc));
+  // The game must not inherit what only the window uses.
+  unsetenv(nightcap::launcher::kPlayProgramVariable);
+  unsetenv(mocktail::runtime::kInstanceLockVariable);
+  unsetenv(mocktail::runtime::kRestartProgramVariable);
+  std::cerr << "  [launcher] " << error << "; starting the game\n";
+}
+
 }  // namespace
 
 int main(int argc, char* argv[]) {
@@ -513,6 +771,12 @@ int main(int argc, char* argv[]) {
     std::cerr << command_line.error << "\n\n"
               << mocktail::runtime::CommandLineUsage(
                      command_line.options.program_name);
+    // A browser or chat app starts Nightcap with no terminal to show this.
+    if (command_line.launch_link_rejected) {
+      (void)mocktail::runtime::ShowFailureDialog(
+          mocktail::runtime::ProcessEnvironment(),
+          "Nightcap could not open that Roblox link.\n\n" + command_line.error);
+    }
     return EXIT_FAILURE;
   }
   if (command_line.options.mode == mocktail::runtime::CommandMode::kHelp) {
@@ -531,21 +795,23 @@ int main(int argc, char* argv[]) {
     // The window reports a broken config itself, so it starts before the
     // config is loaded.
     const mocktail::runtime::ProcessEnvironment settings_environment;
-    // The window finds and restarts a running Nightcap through these.
-    if (mocktail::runtime::CanRestartFromSettings(settings_environment)) {
-      setenv(mocktail::runtime::kInstanceLockVariable,
-             mocktail::runtime::CurrentUserInstanceLockPath().c_str(), 1);
-      setenv(mocktail::runtime::kRestartProgramVariable,
-             mocktail::runtime::CurrentExecutableIdentityPath().c_str(), 1);
-    }
-    std::string settings_error;
-    mocktail::runtime::ExecSettingsWindow(settings_environment,
-                                          &settings_error);
+    const std::string settings_error =
+        OpenLauncher(settings_environment, true, {});
     std::cerr << settings_error << '\n';
     // Started from the app menu there is no terminal to read that on.
     mocktail::runtime::ShowFailureDialog(settings_environment, settings_error);
     return EXIT_FAILURE;
   }
+  // A --launch-request-json document is not a link a restart can pass back.
+  if (std::getenv(nightcap::launcher::kFromLauncherVariable) != nullptr) {
+    mocktail::runtime::RobloxExperienceLaunchRequest link_request;
+    if (mocktail::runtime::ParseRobloxLaunchUri(
+            command_line.options.raw_launch_argument, &link_request)
+            .ok()) {
+      g_launcher_link = command_line.options.raw_launch_argument;
+    }
+  }
+  RunLauncher(command_line.options, argc, argv);
   // Normalize inherited process state before bootstrap or helpers can create
   // threads. Keep research/canary resource limits under their caller's control.
   const std::string process_launch_diagnostics =
@@ -637,31 +903,6 @@ int main(int argc, char* argv[]) {
     instance_lock.emplace(
         mocktail::runtime::SingleInstanceLock::AcquireForLaunch(environment,
                                                                 paths));
-    if (!isolated_canary && !instance_lock->acquired() &&
-        instance_lock->already_running() &&
-        external_launch_request.has_value()) {
-      const mocktail::runtime::RuntimeConfigLoadResult saved =
-          mocktail::runtime::LoadRuntimeConfig(environment,
-                                               paths.config_file());
-      if (saved && mocktail::runtime::WebsiteJoinNeedsFreshLaunch(saved.config)) {
-        std::cout << "  [launch] closing the running Nightcap so the Roblox "
-                     "cache clears before this join\n"
-                  << std::flush;
-        std::string stop_error;
-        if (mocktail::runtime::StopRunningInstance(
-                mocktail::runtime::CurrentUserInstanceLockPath(),
-                std::chrono::minutes(2), &stop_error)) {
-          instance_lock.reset();
-          instance_lock.emplace(
-              mocktail::runtime::SingleInstanceLock::AcquireForLaunch(
-                  environment, paths));
-        } else {
-          std::cerr << "  [launch] cannot close the running Nightcap, so the "
-                       "join goes to it: "
-                    << stop_error << '\n';
-        }
-      }
-    }
     if (!instance_lock->acquired()) {
       if (!isolated_canary && instance_lock->already_running() &&
           external_launch_request.has_value()) {
@@ -744,6 +985,12 @@ int main(int argc, char* argv[]) {
     }
     return EXIT_FAILURE;
   }
+  const std::shared_ptr<const mocktail::runtime::Environment> unexported =
+      mocktail::runtime::CopyProcessEnvironment();
+  // Taken before the settings are read, so a save made during the update or
+  // while Roblox loads still reaches the running game.
+  const mocktail::runtime::OverlayConfigReloader::Baseline overlay_baseline =
+      mocktail::runtime::OverlayConfigReloader::Snapshot(paths.config_file());
   mocktail::runtime::RuntimeConfigLoadResult runtime_config =
       mocktail::runtime::LoadRuntimeConfig(environment, paths.config_file());
   if (!runtime_config) {
@@ -845,7 +1092,7 @@ int main(int argc, char* argv[]) {
     return EXIT_FAILURE;
   }
   if (command_line.options.mode == mocktail::runtime::CommandMode::kRun &&
-      !mocktail::runtime::ApplyGraphicsLaunchPolicy(runtime_config.config,
+      !mocktail::runtime::ApplyGraphicsLaunchPolicy(&runtime_config.config,
                                                      &command_line_error)) {
     std::cerr << "[FATAL] " << command_line_error << '\n';
     return EXIT_FAILURE;
@@ -875,6 +1122,10 @@ int main(int argc, char* argv[]) {
     if (!mocktail::compat::InstallCrashReporter()) {
       std::cerr << "  [crash] reporter unavailable\n";
     }
+    if (!mocktail::compat::IgnoreBrokenPipes()) {
+      std::cerr << "  [crash] cannot ignore SIGPIPE; a closed pipe will "
+                   "kill the process\n";
+    }
     mocktail::runtime::InstallCpuLimitDiagnostics();
     mocktail::runtime::LogProcessDiagnostics(
         mocktail::runtime::ProcessDiagnosticStage::kStartup);
@@ -884,86 +1135,10 @@ int main(int argc, char* argv[]) {
       (void)mocktail::runtime::StartLaunchProgram(environment);
     }
   }
-  if (command_line.options.mode == mocktail::runtime::CommandMode::kRun &&
-      runtime_config.config.fleasion_enabled() &&
-      runtime_config.config.fleasion_proxy_mode() == "env" &&
-      !mocktail::runtime::FleasionProxyReachable(
-          runtime_config.config.fleasion_proxy_port(), 250)) {
-    std::cerr << "  [fleasion] nothing is listening on 127.0.0.1:"
-              << runtime_config.config.fleasion_proxy_port()
-              << "; running without Fleasion this session. Start Fleasion, or"
-                 " set its routing mode (env or hosts) to match Nightcap's\n";
-    if (mocktail::runtime::SoberInstalled(environment, paths.home()) ==
-        std::optional<bool>(false)) {
-      std::cerr << "  [fleasion] Sober (org.vinegarhq.Sober) is not installed."
-                   " On Linux, Fleasion's Env Proxy mode only starts when"
-                   " Sober is installed\n";
-    }
-    // The env override also reaches the updater and canary children, and the
-    // reload drops the proxy that Fleasion's env mode would have forced on.
-    setenv("MOCKTAIL_FLEASION_ENABLED", "0", 1);
-    runtime_config = mocktail::runtime::LoadRuntimeConfig(environment, paths.config_file());
-    if (!runtime_config) {
-      std::cerr << "[FATAL] Cannot apply Fleasion: " << runtime_config.error << '\n';
-      return EXIT_FAILURE;
-    }
-  }
-  if (runtime_config.config.fleasion_enabled()) {
-    const auto fleasion = mocktail::runtime::PrepareFleasion(
-        runtime_config.config, environment, paths);
-    if (!fleasion ||
-        setenv("MOCKTAIL_CA_BUNDLE", fleasion.bundle.c_str(), 1) != 0 ||
-        setenv("MOCKTAIL_FLEASION_BASE_CA_BUNDLE", fleasion.base_bundle.c_str(), 1) != 0 ||
-        setenv("MOCKTAIL_FLEASION_GENERATED_BUNDLE", fleasion.bundle.c_str(), 1) != 0 ||
-        setenv("MOCKTAIL_FLEASION_CA_CERTIFICATE", fleasion.certificate.c_str(), 1) != 0) {
-      std::cerr << "[FATAL] Cannot prepare Fleasion: "
-                << (!fleasion ? fleasion.error : "cannot export certificate paths") << '\n';
-      return EXIT_FAILURE;
-    }
-    if (const auto& proxy = runtime_config.config.network_proxy(); proxy &&
-        (setenv("MOCKTAIL_HTTP_PROXY_HOST", proxy->host.c_str(), 1) != 0 ||
-         setenv("MOCKTAIL_HTTP_PROXY_PORT", std::to_string(proxy->port).c_str(), 1) != 0 ||
-         setenv("MOCKTAIL_HTTP_PROXY_SCHEME", proxy->scheme.c_str(), 1) != 0)) {
-      std::cerr << "[FATAL] Cannot export Fleasion proxy\n";
-      return EXIT_FAILURE;
-    }
-    runtime_config = mocktail::runtime::LoadRuntimeConfig(environment, paths.config_file());
-    if (!runtime_config) {
-      std::cerr << "[FATAL] Cannot apply Fleasion: " << runtime_config.error << '\n';
-      return EXIT_FAILURE;
-    }
-    std::cout << "  [fleasion] mode=" << runtime_config.config.fleasion_proxy_mode()
-              << " certificate=" << fleasion.certificate
-              << " trust_bundle=" << fleasion.bundle
-              << " base=" << fleasion.base_bundle << " ("
-              << fleasion.base_certificates << " certificates)\n";
-    if (runtime_config.config.network_proxy()) {
-      std::cout << "  [fleasion] proxy=" << mocktail::runtime::BuildNetworkProxyUrl(
-          *runtime_config.config.network_proxy()) << "; start Fleasion before Roblox\n";
-    }
-    if (command_line.options.mode == mocktail::runtime::CommandMode::kRun &&
-        runtime_config.config.fleasion_clear_cache_on_launch()) {
-      const mocktail::runtime::RobloxCacheClear cleared =
-          mocktail::runtime::ClearRobloxCache(paths.android_data_root());
-      if (cleared) {
-        std::cout << "  [fleasion] cleared Roblox cache: " << cleared.bytes
-                  << " bytes\n";
-      } else {
-        std::cerr << "  [fleasion] cannot clear Roblox cache: " << cleared.error
-                  << '\n';
-      }
-    }
-    std::string fleasion_overrides;
-    if (!mocktail::runtime::MergeFleasionClientSettingsOverrides(
-            environment.GetOr("MOCKTAIL_CLIENT_SETTINGS_OVERRIDES_JSON", "{}"),
-            &fleasion_overrides, &command_line_error) ||
-        setenv("MOCKTAIL_CLIENT_SETTINGS_OVERRIDES_JSON",
-               fleasion_overrides.c_str(), 1) != 0) {
-      std::cerr << "[FATAL] Cannot apply Fleasion client settings: "
-                << command_line_error << '\n';
-      return EXIT_FAILURE;
-    }
-  } else if (runtime_config.config.ca_bundle()) {
+  // Before the CA bundle adds its own: what is here is the user's.
+  const std::string user_env_fflags =
+      environment.GetOr("MOCKTAIL_CLIENT_SETTINGS_OVERRIDES_JSON", "{}");
+  if (runtime_config.config.ca_bundle()) {
     std::string ca_bundle_overrides;
     if (!mocktail::runtime::MergeCaBundleClientSettingsOverrides(
             environment.GetOr("MOCKTAIL_CLIENT_SETTINGS_OVERRIDES_JSON", "{}"),
@@ -1152,7 +1327,9 @@ int main(int argc, char* argv[]) {
     failure_dialog.SetMessage(
         "Nightcap could not update or verify the Roblox installation.");
     const mocktail::runtime::PayloadUpdatePreflightResult update_preflight =
-        mocktail::runtime::RunPayloadUpdatePreflight(environment, paths);
+        mocktail::runtime::RunPayloadUpdatePreflight(
+            environment, paths, false,
+            InstalledRobloxIsRefused(environment, paths));
     if (!update_preflight) {
       std::cerr << "[FATAL] " << update_preflight.error;
       if (!update_preflight.details.empty()) {
@@ -1164,6 +1341,16 @@ int main(int argc, char* argv[]) {
       }
       std::cerr << '\n';
       return EXIT_FAILURE;
+    }
+    if (!environment.HasNonEmpty("MOCKTAIL_ISOLATED_CANARY")) {
+      const NightcapGate gate =
+          RequireNightcapThatCanJoin(environment, paths);
+      if (gate != NightcapGate::kPlay) {
+        // The gate showed its own dialog.
+        failure_dialog.MarkSuccessful();
+        if (gate == NightcapGate::kExit) support_bundle_guard.Disarm();
+        return gate == NightcapGate::kFailed ? EXIT_FAILURE : EXIT_SUCCESS;
+      }
     }
     failure_dialog.SetMessage("Nightcap could not finish starting Roblox.");
     background_update.Start(environment, paths, std::chrono::minutes(30),
@@ -1385,9 +1572,10 @@ int main(int argc, char* argv[]) {
     }
     const std::filesystem::path fflags_path =
         paths.config_root() / "fflags.json";
-    const auto fflags = mocktail::services::LoadAndMergeFflagsFile(
-        fflags_path,
-        environment.GetOr("MOCKTAIL_CLIENT_SETTINGS_OVERRIDES_JSON", "{}"));
+    const std::string env_fflags =
+        environment.GetOr("MOCKTAIL_CLIENT_SETTINGS_OVERRIDES_JSON", "{}");
+    const auto fflags =
+        mocktail::services::LoadAndMergeFflagsFile(fflags_path, env_fflags);
     if (!fflags.error.empty()) {
       std::cerr << "[FATAL] Cannot load FFlag overrides from " << fflags_path
                 << ": " << fflags.error << '\n';
@@ -1397,12 +1585,27 @@ int main(int argc, char* argv[]) {
       std::cout << "  [runtime] loaded " << fflags.count
                 << " FFlag overrides from " << fflags_path << '\n';
     }
+    // Plugin flags go under the user's and over Nightcap's defaults, which
+    // the merges below fill in only where nothing is set.
+    // Only what the CA bundle added: nothing may change that.
+    const nlohmann::json fixed = nightcap::plugins::AddedFlags(
+        nlohmann::json::parse(user_env_fflags, nullptr, false, true),
+        nlohmann::json::parse(env_fflags, nullptr, false, true));
+    nlohmann::json user = nlohmann::json::parse(fflags.json, nullptr, false, true);
+    for (const auto& item : fixed.items()) user.erase(item.key());
+    const nightcap::plugins::MergedFlags with_plugins =
+        nightcap::plugins::MergePluginFlags(
+            fixed, user,
+            nightcap::plugins::ResolvePluginFlags(paths.config_root() / "plugins"));
+    PrintPluginFlags(with_plugins);
+    setenv("NIGHTCAP_FFLAG_SOURCES", with_plugins.sources.dump().c_str(), 1);
+    const std::string user_and_plugin_flags = with_plugins.values.dump();
     std::string client_settings_overrides;
     std::vector<std::string> kept_fflag_overrides;
     if (!mocktail::runtime::MergeRuntimeClientSettingsOverrides(
             vr_active ? runtime_config.config.vr_frame_rate()
                       : runtime_config.config.frame_rate(),
-            runtime_config.config.performance(), fflags.json,
+            runtime_config.config.performance(), user_and_plugin_flags,
             &client_settings_overrides, &command_line_error,
             &kept_fflag_overrides)) {
       std::cerr << "[FATAL] Cannot apply runtime client-settings policy: "
@@ -1410,7 +1613,11 @@ int main(int argc, char* argv[]) {
       return EXIT_FAILURE;
     }
     for (const std::string& name : kept_fflag_overrides) {
-      std::cout << "  [runtime] keeping " << name << " from " << fflags_path
+      const std::string source = with_plugins.sources.value(name, "user");
+      std::cout << "  [runtime] keeping " << name << " from "
+                << (source.rfind("plugin:", 0) == 0
+                        ? "plugin " + source.substr(7)
+                        : fflags_path.string())
                 << " over the performance preset\n";
     }
     std::string audio_capture_overrides;
@@ -1858,7 +2065,17 @@ int main(int argc, char* argv[]) {
       mocktail::runtime::CountUnrecordedOtaPatches(
           app_storage_file, OtaPatchBackupDirectory(app_storage_file),
           ota_patches) == 0) {
-    ota_restart_watch.Start(app_storage_file, ota_patches);
+    ota_restart_watch.Start(app_storage_file, ota_patches, ForgetLauncherLink);
+  } else {
+    ForgetLauncherLink();
+  }
+  dependencies.set_overlay_baseline(overlay_baseline);
+  if (command_line.options.mode == mocktail::runtime::CommandMode::kRun) {
+    dependencies.set_live_config(
+        std::make_unique<mocktail::runtime::LiveConfigReloader>(
+            paths.config_file(), unexported, runtime_config.config,
+            overlay_baseline.written),
+        &memory_limit_watchdog);
   }
   int runtime_status =
       mocktail::legacy::Run(command_line.options, std::move(dependencies));

@@ -1,6 +1,10 @@
 # Local git hooks. Install once with: lefthook install
 # Mirrors the "Repository contracts" job in .github/workflows/ci.yml.
 
+# The default matcher's "**/" needs at least one directory, so it skipped
+# scripts/*.sh and config/*.json.
+glob_matcher: doublestar
+
 pre-commit:
   parallel: true
   commands:
@@ -11,7 +15,7 @@ pre-commit:
       glob: "{config,packaging}/**/*.json"
       run: for f in {staged_files}; do jq empty "$f" || exit 1; done
     desktop-entry:
-      glob: "*.desktop"
+      glob: "**/*.desktop"
       run: desktop-file-validate {staged_files}
     changelog-width:
       glob: "CHANGELOG.md"

@@ -516,7 +516,7 @@ IsApprovedProfile() {
       .canary_runtime_sha256 == $runtime_sha256 and
       .runtime_sha256 == $runtime_sha256 and
       .runtime_build_id == $runtime_build_id and
-      .canary_tier == "C" and .successful_runs == 2 and
+      .canary_tier == "C" and (.successful_runs | IN(0, 1, 2)) and
       .canary_attestation_sha256 ==
         [$canary_one_sha256, $canary_two_sha256]
     ' "${receipt}" >/dev/null || return 1
@@ -529,7 +529,11 @@ IsApprovedProfile() {
     "${compatibility_sha256}" "${receipt_runtime_sha256}" \
     "${receipt_runtime_build_id}" || return 1
   [[ "$(jq -er '.run_id' "${canary_one}")" != \
-     "$(jq -er '.run_id' "${canary_two}")" ]]
+     "$(jq -er '.run_id' "${canary_two}")" ]] || return 1
+  # The receipt counts exactly the runs that passed.
+  [[ "$(jq -s '[.[] | select(.status == "passed")] | length' \
+        "${canary_one}" "${canary_two}")" == \
+     "$(jq -er '.successful_runs' "${receipt}")" ]]
 }
 
 ValidateManifestPayload() {
@@ -676,7 +680,10 @@ VerifyCanaryAttestation() {
     --arg compatibility_sha256 "${compatibility_sha256}" \
     --arg runtime_sha256 "${runtime_sha256}" \
     --arg runtime_build_id "${runtime_build_id}" '
-      .schema_version == 1 and .status == "passed" and
+      .schema_version == 1 and
+      ((.status == "passed" and
+        (.readiness_log_sha256 | test("^[0-9a-f]{64}$"))) or
+       (.status == "not-passed" and .readiness_log_sha256 == "")) and
       .canary_tier == "C" and .run == $run and
       .payload_id == $payload_id and
       .payload_fingerprint == $payload_fingerprint and
@@ -685,8 +692,7 @@ VerifyCanaryAttestation() {
       .runtime_sha256 == $runtime_sha256 and
       .runtime_build_id == $runtime_build_id and
       (.run_id | type == "string" and
-       test("^[0-9]+-[0-9a-f]{40}-[12]-[0-9]+-[0-9]+$")) and
-      (.readiness_log_sha256 | test("^[0-9a-f]{64}$"))
+       test("^[0-9]+-[0-9a-f]{40}-[12]-[0-9]+-[0-9]+$"))
     ' "${attestation_path}" >/dev/null
 }
 

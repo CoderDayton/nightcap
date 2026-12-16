@@ -2,9 +2,13 @@
 
 #include <SDL3/SDL_keycode.h>
 #include <SDL3/SDL_mouse.h>
+#include <SDL3/SDL_pen.h>
 #include <SDL3/SDL_scancode.h>
+#include <SDL3/SDL_touch.h>
 
 #include <algorithm>
+#include <cinttypes>
+#include <cstdio>
 #include <utility>
 
 namespace mocktail {
@@ -31,6 +35,130 @@ RobloxInputDispatchResult Result(RobloxInputDispatchState state,
                                  RobloxInputEventKind kind,
                                  Status status = Status::Ok()) {
   return {state, kind, std::move(status)};
+}
+
+const char* StateName(RobloxInputDispatchState state) {
+  switch (state) {
+    case RobloxInputDispatchState::kDispatched:
+      return "dispatched";
+    case RobloxInputDispatchState::kStateUpdated:
+      return "state-updated";
+    case RobloxInputDispatchState::kIgnoredInactive:
+      return "ignored-inactive";
+    case RobloxInputDispatchState::kIgnoredUnfocused:
+      return "ignored-unfocused";
+    case RobloxInputDispatchState::kIgnoredUnsupported:
+      return "ignored-unsupported";
+    case RobloxInputDispatchState::kRejectedInvalid:
+      return "rejected-invalid";
+    case RobloxInputDispatchState::kNativeError:
+      return "native-error";
+  }
+  return "unknown";
+}
+
+const char* MouseSourceName(uint32_t source_id) {
+  if (source_id == SDL_TOUCH_MOUSEID) {
+    return "touch";
+  }
+  if (source_id == SDL_PEN_MOUSEID) {
+    return "pen";
+  }
+  return "mouse";
+}
+
+const char* TouchActionName(platform::TouchEvent::Action action) {
+  switch (action) {
+    case platform::TouchEvent::Action::kDown:
+      return "down";
+    case platform::TouchEvent::Action::kMove:
+      return "move";
+    case platform::TouchEvent::Action::kUp:
+      return "up";
+    case platform::TouchEvent::Action::kCancelled:
+      return "cancelled";
+  }
+  return "unknown";
+}
+
+const char* TouchDeviceName(platform::TouchEvent::DeviceKind kind) {
+  switch (kind) {
+    case platform::TouchEvent::DeviceKind::kDirect:
+      return "touchscreen";
+    case platform::TouchEvent::DeviceKind::kIndirectAbsolute:
+      return "touchpad-absolute";
+    case platform::TouchEvent::DeviceKind::kIndirectRelative:
+      return "touchpad-relative";
+    case platform::TouchEvent::DeviceKind::kUnknown:
+      return "unknown";
+  }
+  return "unknown";
+}
+
+std::string TraceEventFields(const platform::PlatformEventPayload& payload) {
+  char buffer[192];
+  if (const auto* e = std::get_if<platform::WindowFocusEvent>(&payload)) {
+    std::snprintf(buffer, sizeof(buffer), "focus %s",
+                  e->focused ? "gained" : "lost");
+  } else if (const auto* e =
+                 std::get_if<platform::WindowResizedEvent>(&payload)) {
+    std::snprintf(buffer, sizeof(buffer), "resize %dx%d px=%dx%d",
+                  e->logical_width, e->logical_height, e->pixel_width,
+                  e->pixel_height);
+  } else if (const auto* e = std::get_if<platform::KeyEvent>(&payload)) {
+    std::snprintf(buffer, sizeof(buffer),
+                  "key %s scancode=%" PRIu32 " mod=0x%" PRIx32 "%s",
+                  e->pressed ? "down" : "up", e->scancode, e->modifiers,
+                  e->repeat ? " repeat" : "");
+  } else if (std::holds_alternative<platform::TextInputEvent>(payload) ||
+             std::holds_alternative<platform::TextEditingEvent>(payload)) {
+    // Typed text stays out of logs.
+    std::snprintf(buffer, sizeof(buffer), "text");
+  } else if (const auto* e =
+                 std::get_if<platform::MouseMotionEvent>(&payload)) {
+    std::snprintf(buffer, sizeof(buffer),
+                  "mouse-motion dx=%.1f dy=%.1f buttons=0x%" PRIx32
+                  " relative=%d source=%s",
+                  e->delta_x, e->delta_y, e->buttons, e->relative ? 1 : 0,
+                  MouseSourceName(e->source_id));
+  } else if (const auto* e =
+                 std::get_if<platform::MouseButtonEvent>(&payload)) {
+    std::snprintf(buffer, sizeof(buffer),
+                  "mouse-button %s button=%u relative=%d source=%s",
+                  e->pressed ? "down" : "up", static_cast<unsigned>(e->button),
+                  e->relative ? 1 : 0, MouseSourceName(e->source_id));
+  } else if (const auto* e = std::get_if<platform::MouseWheelEvent>(&payload)) {
+    std::snprintf(buffer, sizeof(buffer), "mouse-wheel dx=%.2f dy=%.2f",
+                  e->delta_x, e->delta_y);
+  } else if (const auto* e = std::get_if<platform::TouchEvent>(&payload)) {
+    std::snprintf(buffer, sizeof(buffer),
+                  "touch %s device=%s touch=%" PRId64 " finger=%" PRId64
+                  " x=%.3f y=%.3f",
+                  TouchActionName(e->action), TouchDeviceName(e->device_kind),
+                  e->touch_id, e->finger_id, e->x, e->y);
+  } else if (const auto* e =
+                 std::get_if<platform::GamepadConnectionEvent>(&payload)) {
+    std::snprintf(buffer, sizeof(buffer), "gamepad-%s id=%" PRId64,
+                  e->remapped    ? "remapped"
+                  : e->connected ? "added"
+                                 : "removed",
+                  e->instance_id);
+  } else if (const auto* e =
+                 std::get_if<platform::GamepadButtonEvent>(&payload)) {
+    std::snprintf(buffer, sizeof(buffer),
+                  "gamepad-button %s id=%" PRId64 " button=%u",
+                  e->pressed ? "down" : "up", e->instance_id,
+                  static_cast<unsigned>(e->button));
+  } else if (const auto* e =
+                 std::get_if<platform::GamepadAxisEvent>(&payload)) {
+    std::snprintf(buffer, sizeof(buffer),
+                  "gamepad-axis id=%" PRId64 " axis=%u value=%d",
+                  e->instance_id, static_cast<unsigned>(e->axis),
+                  static_cast<int>(e->value));
+  } else {
+    std::snprintf(buffer, sizeof(buffer), "other");
+  }
+  return buffer;
 }
 
 platform::SurfaceCoordinateTransform CoordinateTransform(
@@ -379,9 +507,41 @@ Status RobloxInputRouter::UpdateTextFocusProperties(
   return text_editor_.UpdateFocusProperties(generation, properties);
 }
 
+std::string FormatRobloxInputTrace(const platform::PlatformEvent& event,
+                                   const RobloxInputDispatchResult& result) {
+  char prefix[48];
+  std::snprintf(prefix, sizeof(prefix), "[input-trace] t=%.3f ",
+                static_cast<double>(event.timestamp_ns) / 1e9);
+  std::string line = prefix;
+  line += TraceEventFields(event.payload);
+  line += " -> ";
+  line += StateName(result.state);
+  if (!result.status.ok() && !result.status.message().empty()) {
+    line += " (";
+    line += result.status.message();
+    line += ')';
+  }
+  return line;
+}
+
+void RobloxInputRouter::SetTraceEnabled(bool enabled) {
+  std::lock_guard<std::mutex> lock(mutex_);
+  trace_ = enabled;
+}
+
 RobloxInputDispatchResult RobloxInputRouter::HandleEvent(
     const platform::PlatformEvent& event) {
   std::lock_guard<std::mutex> lock(mutex_);
+  RobloxInputDispatchResult result = HandleEventLocked(event);
+  if (trace_) {
+    std::fprintf(stderr, "  %s\n",
+                 FormatRobloxInputTrace(event, result).c_str());
+  }
+  return result;
+}
+
+RobloxInputDispatchResult RobloxInputRouter::HandleEventLocked(
+    const platform::PlatformEvent& event) {
   if (!snapshot_.active) {
     return Result(RobloxInputDispatchState::kIgnoredInactive,
                   RobloxInputEventKind::kNone);

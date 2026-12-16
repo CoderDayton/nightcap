@@ -38,6 +38,7 @@ constexpr std::size_t kMaximumMenuDevices = 128;
 constexpr std::size_t kMaximumDeviceNameBytes = 512;
 
 std::atomic<RobloxOutputDeviceBridge*> g_active_bridge{nullptr};
+std::atomic<void (*)(const std::string&)> g_input_pick_observer{nullptr};
 
 Status InvalidArgument(std::string message) {
   return Status::Error(StatusCode::kInvalidArgument, std::move(message));
@@ -678,14 +679,34 @@ int RobloxOutputDeviceBridge::CurrentDevice(bool input) {
   return active_ ? (input ? selected_input_index_ : selected_index_) : 0;
 }
 
+void RobloxOutputDeviceBridge::NoteHostDevice(std::uint32_t device_id,
+                                              bool input) {
+  RobloxOutputDeviceBridge* bridge =
+      g_active_bridge.load(std::memory_order_acquire);
+  if (bridge == nullptr) {
+    return;
+  }
+  std::lock_guard<std::mutex> lock(bridge->mutex_);
+  const auto& devices = input ? bridge->input_devices_ : bridge->devices_;
+  for (std::size_t index = 0; index < devices.size(); ++index) {
+    if (devices[index].playback_device_id == device_id) {
+      (input ? bridge->selected_input_index_ : bridge->selected_index_) =
+          static_cast<int>(index);
+      return;
+    }
+  }
+}
+
 void RobloxOutputDeviceBridge::SelectDevice(int index, bool input) {
   const auto &devices = input ? input_devices_ : devices_;
-  std::lock_guard<std::mutex> lock(mutex_);
+  std::unique_lock<std::mutex> lock(mutex_);
   if (!active_ || index < 0 ||
       static_cast<std::size_t>(index) >= devices.size()) {
     return;
   }
   const MenuDevice &device = devices[static_cast<std::size_t>(index)];
+  const std::string picked =
+      device.playback_device_id == 0 ? "default" : device.name;
   std::string resolved_name;
   const Status status =
       input
@@ -700,6 +721,15 @@ void RobloxOutputDeviceBridge::SelectDevice(int index, bool input) {
   (input ? selected_input_index_ : selected_index_) = index;
   std::fprintf(stderr, "  [audio-menu] selected host %s=%s\n",
                input ? "input" : "output", resolved_name.c_str());
+  lock.unlock();
+  if (auto *observer = g_input_pick_observer.load(); input && observer) {
+    observer(picked);
+  }
+}
+
+void RobloxOutputDeviceBridge::SetInputPickObserver(
+    void (*observer)(const std::string &)) {
+  g_input_pick_observer.store(observer);
 }
 
 void RobloxOutputDeviceBridge::ConstructGuestString(

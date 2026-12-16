@@ -64,6 +64,16 @@ class RuntimeConfigStoreTest : public testing::Test {
 constexpr std::string_view kBefore = "graphics:\n  backend: direct-vulkan\n";
 constexpr std::string_view kAfter = "graphics:\n  backend: opengl\n";
 
+TEST_F(RuntimeConfigStoreTest, SavesOneValueAndKeepsTheRest) {
+  Write(file_, "# mine\naudio:\n  input_device: default\n");
+
+  const RuntimeConfigSaveResult saved =
+      SaveRuntimeConfigString(file_, "audio.input_device", "USB Mic");
+
+  EXPECT_TRUE(saved) << saved.error;
+  EXPECT_EQ(Read(file_), "# mine\naudio:\n  input_device: USB Mic\n");
+}
+
 TEST_F(RuntimeConfigStoreTest, ReadsTheFile) {
   Write(file_, kBefore);
   const RuntimeConfigText read = ReadRuntimeConfigText(file_);

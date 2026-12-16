@@ -53,6 +53,49 @@
     <binary>mocktail</binary>
   </provides>
   <releases>
+    <release version="0.6.1" date="2026-12-08">
+      <description>
+        <ul>
+          <li>Runs Roblox 2.749.1427, and new installs start on it.</li>
+          <li>Vulkan no longer crashes at startup on older Intel graphics such as Haswell.</li>
+          <li>The AppImage loads system Vulkan drivers that need libraries outside /usr/lib.</li>
+          <li>Failed installs and unreadable Roblox links say what went wrong.</li>
+        </ul>
+      </description>
+    </release>
+    <release version="0.6.0" date="2026-12-04">
+      <description>
+        <ul>
+          <li>Early plugin support: sandboxed JavaScript plugins that run only with the permissions you give them.</li>
+          <li>Discord can show your activity as Roblox's own app, and more settings apply while Roblox runs.</li>
+          <li>Voice chat connects again, and the audio device menu is back, on Roblox 2.749.</li>
+          <li>Icons no longer stay blank after moving quickly through the app.</li>
+          <li>Crash reports are complete more often.</li>
+        </ul>
+      </description>
+    </release>
+    <release version="0.5.7" date="2026-12-02">
+      <description>
+        <ul>
+          <li>Nightcap updates itself. The AppImage installs new releases on its own, and other installs show the command that updates them.</li>
+          <li>Settings has an About page and a dark theme.</li>
+          <li>When Roblox needs a newer Nightcap to join games, Nightcap asks to update before starting.</li>
+          <li>Joining a game with Vulkan on NVIDIA under Wayland no longer crashes when the window resizes.</li>
+          <li>Resizing the window while a game loads no longer sends you back to the home screen.</li>
+        </ul>
+      </description>
+    </release>
+    <release version="0.5.6" date="2026-12-01">
+      <description>
+        <ul>
+          <li>Joining a game or resizing the window no longer freezes on NVIDIA laptops where the driver is slow to replace a swapchain.</li>
+          <li>On AMD and Intel, Nightcap picks a working GPU driver, and starts with OpenGL when there is no Vulkan GPU.</li>
+          <li>ARM64 runs the same Roblox version as x86-64.</li>
+          <li>Text in Roblox's search bar is visible again, blocking players works, and games sized by screen size get the right layout.</li>
+          <li>Fixes for FreeBSD downloads, sound and compositing.</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.5.5" date="2026-11-27">
       <description>
         <ul>

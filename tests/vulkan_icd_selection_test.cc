@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -202,6 +203,79 @@ TEST(HostVulkanIcdTest, PrefersTheIntelChipWhenTheDiscreteCardIsNotWanted) {
                                 {temporary.root()}, false)
                 .manifest,
             (temporary.root() / "intel_icd.json").string());
+}
+
+TEST(HostVulkanIcdTest, IntelPinsAnvAndHasvkTogether) {
+  TemporaryDirectory temporary;
+  WriteManifest(temporary.root() / "intel_icd.json");
+  WriteManifest(temporary.root() / "intel_hasvk_icd.json");
+
+  const VulkanIcdSelection selection =
+      SelectHostVulkanIcd({{kIntel, "i915"}}, {temporary.root()}, true);
+  EXPECT_EQ(selection.manifest,
+            (temporary.root() / "intel_icd.json").string() + ":" +
+                (temporary.root() / "intel_hasvk_icd.json").string());
+  EXPECT_EQ(selection.vendor, kIntel);
+}
+
+TEST(HostVulkanIcdTest, IntelWithOnlyHasvkSelectsHasvk) {
+  TemporaryDirectory temporary;
+  WriteManifest(temporary.root() / "intel_hasvk_icd.json");
+
+  EXPECT_EQ(
+      SelectHostVulkanIcd({{kIntel, "i915"}}, {temporary.root()}, true).manifest,
+      (temporary.root() / "intel_hasvk_icd.json").string());
+}
+
+TEST(HostVulkanIcdTest, PassthroughCardFallsBackToTheHostGpu) {
+  TemporaryDirectory temporary;
+  WriteManifest(temporary.root() / "nvidia_icd.json");
+  WriteManifest(temporary.root() / "radeon_icd.json");
+
+  const VulkanIcdSelection selection = SelectHostVulkanIcd(
+      {{kNvidia, "vfio-pci"}, {kAmd, "amdgpu"}}, {temporary.root()}, true);
+  EXPECT_EQ(selection.manifest,
+            (temporary.root() / "radeon_icd.json").string());
+  EXPECT_EQ(selection.vendor, kAmd);
+  ASSERT_EQ(selection.skipped.size(), 1u);
+  EXPECT_NE(selection.skipped[0].find("vfio-pci"), std::string::npos);
+}
+
+TEST(HostVulkanIcdTest, AmdPrefersRadvThenAcceptsAmdvlk) {
+  TemporaryDirectory temporary;
+  WriteManifest(temporary.root() / "amd_icd64.json");
+  WriteManifest(temporary.root() / "amd_icd32.json");
+
+  EXPECT_EQ(
+      SelectHostVulkanIcd({{kAmd, "amdgpu"}}, {temporary.root()}, true).manifest,
+      (temporary.root() / "amd_icd64.json").string());
+
+  WriteManifest(temporary.root() / "radeon_icd.json");
+  EXPECT_EQ(
+      SelectHostVulkanIcd({{kAmd, "amdgpu"}}, {temporary.root()}, true).manifest,
+      (temporary.root() / "radeon_icd.json").string());
+}
+
+TEST(VulkanIcdDirectoriesTest, AddsXdgAndNixDirectoriesAfterTheSystemOnes) {
+  const std::vector<std::filesystem::path> directories =
+      VulkanIcdDirectories("/data/home", "/flatpak/GL:/usr/share", "/h");
+  const std::vector<std::filesystem::path> expected = {
+      "/usr/share/vulkan/icd.d",
+      "/etc/vulkan/icd.d",
+      "/usr/local/share/vulkan/icd.d",
+      "/data/home/vulkan/icd.d",
+      "/flatpak/GL/vulkan/icd.d",
+      "/run/opengl-driver/share/vulkan/icd.d",
+  };
+  EXPECT_EQ(directories, expected);
+}
+
+TEST(VulkanIcdDirectoriesTest, DefaultsXdgDataHomeToHome) {
+  const std::vector<std::filesystem::path> directories =
+      VulkanIcdDirectories(nullptr, nullptr, "/h");
+  EXPECT_NE(std::find(directories.begin(), directories.end(),
+                      std::filesystem::path("/h/.local/share/vulkan/icd.d")),
+            directories.end());
 }
 
 TEST(HostVulkanIcdTest, NoKnownCardSelectsNothingAndSkipsNothing) {

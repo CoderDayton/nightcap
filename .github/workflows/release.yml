@@ -13,8 +13,28 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # Catches a mistagged release before anything is built or signed. It runs from
+  # the tagged commit, so it is no defense against a malicious tag; the "Release
+  # tags" ruleset, which lets only admins create v* tags, is.
+  gate:
+    name: Check release tag
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Check out source
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Check tag against VERSION and main
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        run: scripts/check_release_tag.sh "$GITHUB_REF_NAME" origin/main
+
   build:
     name: Build
+    needs: [gate]
     uses: ./.github/workflows/build-packages.yml
     with:
       channel: release
@@ -23,6 +43,7 @@ jobs:
   flatpak:
     name: Flatpak
     if: startsWith(github.ref, 'refs/tags/v')
+    needs: [gate]
     uses: ./.github/workflows/flatpak.yml
     permissions:
       contents: read
@@ -35,6 +56,7 @@ jobs:
     name: Publish GitHub release
     if: startsWith(github.ref, 'refs/tags/v')
     needs: [build, flatpak]
+    environment: release
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -54,6 +76,7 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          RELEASE_SIGNING_KEY: ${{ secrets.NIGHTCAP_RELEASE_SIGNING_KEY }}
         run: |
           set -Eeuo pipefail
           tag="${GITHUB_REF_NAME}"
@@ -73,17 +96,37 @@ jobs:
           done
           uploads=()
           for asset in "${assets[@]}"; do
-            uploads+=("release/$asset" "release/$asset.sha256")
+            uploads+=("release/$asset")
           done
           (
             cd release
-            for asset in "${assets[@]}"; do
-              sha256sum "$asset" > "$asset.sha256"
-            done
+            sha256sum "${assets[@]}" > SHA256SUMS
           )
+          uploads+=(release/SHA256SUMS)
+          # Nightcap installs a release only when this signature checks out
+          # against the key built into it. The tag is signed with the sums so
+          # an old release's files cannot be republished under a newer tag.
+          public_key=packaging/release/nightcap-release.pub
+          if [[ -n "${RELEASE_SIGNING_KEY}" ]]; then
+            key_file="$(mktemp -p "${RUNNER_TEMP}")"
+            signed="$(mktemp -p "${RUNNER_TEMP}")"
+            trap 'rm -f -- "${key_file}" "${signed}"' EXIT
+            printf '%s\n' "${RELEASE_SIGNING_KEY}" > "${key_file}"
+            { printf 'nightcap %s\n' "$tag"; cat release/SHA256SUMS; } > "${signed}"
+            openssl pkeyutl -sign -inkey "${key_file}" -rawin \
+              -in "${signed}" -out release/SHA256SUMS.sig
+            openssl pkeyutl -verify -pubin -inkey "${public_key}" -rawin \
+              -in "${signed}" -sigfile release/SHA256SUMS.sig
+            uploads+=(release/SHA256SUMS.sig)
+          elif [[ -f "${public_key}" ]]; then
+            echo "::error::NIGHTCAP_RELEASE_SIGNING_KEY is not set; Nightcap only installs signed releases"
+            exit 1
+          fi
           ./scripts/release_notes.sh "$tag" > release/notes.md
+          # A new release stays a draft until every file is up: Nightcap caches
+          # the latest release's file list for 6 hours.
           if ! gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release create "$tag" --repo "$GITHUB_REPOSITORY" \
+            gh release create "$tag" --repo "$GITHUB_REPOSITORY" --draft \
               --title "Nightcap $tag" --notes-file release/notes.md ||
               gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null
           fi
@@ -91,6 +134,7 @@ jobs:
             --title "Nightcap $tag" --notes-file release/notes.md
           gh release upload "$tag" --repo "$GITHUB_REPOSITORY" --clobber \
             "${uploads[@]}"
+          gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --draft=false
 
   # nightcap-bin downloads the pacman package from the release page, so this
   # waits for the upload.

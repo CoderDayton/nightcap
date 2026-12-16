@@ -76,8 +76,6 @@ TEST(RuntimeConfigTest, UsesSupportedDefaults) {
   EXPECT_TRUE(config.audio_input_device_valid());
   EXPECT_TRUE(config.microphone_enabled());
   EXPECT_FALSE(config.use_system_proxy());
-  EXPECT_FALSE(config.fleasion_enabled());
-  EXPECT_TRUE(config.fleasion_valid());
   EXPECT_FALSE(config.network_proxy().has_value());
   EXPECT_TRUE(config.discord_rpc().enabled);
   EXPECT_TRUE(config.discord_rpc().show_place_name);
@@ -247,6 +245,24 @@ TEST(RuntimeConfigTest, RejectsMalformedDiscordApplicationId) {
   const RuntimeConfig invalid_boolean = RuntimeConfig::FromEnvironment(
       MapEnvironment({{"MOCKTAIL_DISCORD_RPC_ENABLED", "sometimes"}}));
   EXPECT_FALSE(invalid_boolean.discord_rpc_valid());
+}
+
+TEST(RuntimeConfigTest, PicksTheDiscordApplication) {
+  const auto id = [](std::unordered_map<std::string, std::string> values) {
+    return RuntimeConfig::FromEnvironment(MapEnvironment(std::move(values)))
+        .discord_rpc()
+        .application_id;
+  };
+  const std::string bundled = id({});
+
+  EXPECT_EQ(id({{"MOCKTAIL_DISCORD_APP", "roblox"}}), "363445589247131668");
+  EXPECT_EQ(id({{"MOCKTAIL_DISCORD_APP", "nightcap"}}), bundled);
+  EXPECT_EQ(id({{"MOCKTAIL_DISCORD_APP", "roblox"},
+                {"MOCKTAIL_DISCORD_APPLICATION_ID", "123456789012345678"}}),
+            "123456789012345678");
+  EXPECT_FALSE(RuntimeConfig::FromEnvironment(
+                   MapEnvironment({{"MOCKTAIL_DISCORD_APP", "steam"}}))
+                   .discord_rpc_valid());
 }
 
 TEST(RuntimeConfigTest, RejectsInvalidEnvironmentProxyValues) {

@@ -28,7 +28,7 @@ grep -q '^artifact_name=mocktail-linux-x86_64-glibc-standalone$' \
   <<<"${dry_run}"
 grep -q '^interpreter=.*/ld-linux-x86-64\.so\.2$' <<<"${dry_run}"
 grep -q '^android_tools_libc=glibc$' <<<"${dry_run}"
-grep -q '^project_artifacts=18$' <<<"${dry_run}"
+grep -q '^project_artifacts=20$' <<<"${dry_run}"
 grep -q 'host=libc\.so\.6 reason=glibc' <<<"${dry_run}"
 grep -q 'host=libEGL\.so\.1 reason=gpu-driver-stack' <<<"${dry_run}"
 ! grep -q 'host=libwebkitgtk-6\.0\.so\.4' <<<"${dry_run}"
@@ -124,6 +124,7 @@ for path in \
     mocktail/bin/mocktail_settings \
     mocktail/bin/mocktail_webview_helper \
     mocktail/bin/mocktail_cookie_helper \
+    mocktail/bin/nightcap_plugins \
     mocktail/bin/mocktail_freebsd_socket_helper \
     mocktail/bin/libEGL.so \
     mocktail/bin/libvulkan.so \
@@ -139,8 +140,6 @@ for path in \
     mocktail/metadata/DEPENDENCIES.txt \
     mocktail/metadata/SHA256SUMS.txt \
     mocktail/metadata/roblox_compatibility.json \
-    mocktail/metadata/roblox_download_sources.json \
-    mocktail/metadata/roblox_host_abi_reference.json \
     mocktail/metadata/roblox_signing_certificates.json \
     mocktail/metadata/.mocktail-portable-bundle; do
   [[ -e "${bundle}/${path}" ]] || {
@@ -287,8 +286,6 @@ EOF
     chmod 0755 "${musl_runtime}/runtime/android-tools/bin/${tool}"
   done
   printf '{}\n' >"${musl_metadata}/roblox_compatibility.json"
-  printf '{}\n' >"${musl_metadata}/roblox_download_sources.json"
-  printf '{}\n' >"${musl_metadata}/roblox_host_abi_reference.json"
   printf '{}\n' >"${musl_metadata}/roblox_signing_certificates.json"
   touch "${musl_metadata}/.mocktail-portable-bundle"
   musl_interpreter="$(LC_ALL=C readelf -l "${musl_runtime}/bin/mocktail" |

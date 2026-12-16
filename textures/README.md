@@ -48,7 +48,7 @@ not have to match the original's dimensions.
 ## Files that ship with Roblox
 
 A texture override only reaches ETC2 textures. To replace a file Roblox ships
-with, such as a cursor, a font or a sky texture, use the asset overlay folder
+with, such as a cursor, a font or a sound, use the asset overlay folder
 instead. It needs no hash: the file goes at the same path Roblox uses.
 
 ```sh

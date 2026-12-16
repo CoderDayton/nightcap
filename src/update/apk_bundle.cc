@@ -510,6 +510,24 @@ PreparedPayload PreparePayloadFromArchives(
                        &result.error)) {
     return result;
   }
+  // Roblox 2.749 and later dlopen voice chat from next to libroblox.so.
+  const std::string webrtc_entry =
+      std::string(compat::kGuestLibApkEntryPrefix) +
+      std::string(compat::kGuestAbi) + "/librobloxwebrtc.so";
+  const ZipListResult split_entries = ListZipEntries(split->path);
+  if (!split_entries) {
+    result.error = split_entries.error;
+    return result;
+  }
+  const bool has_webrtc = std::any_of(
+      split_entries.entries.begin(), split_entries.entries.end(),
+      [&](const ZipEntry& entry) { return entry.name == webrtc_entry; });
+  if (has_webrtc &&
+      !ExtractZipEntry(split->path, webrtc_entry,
+                       prepared / "librobloxwebrtc.so", kMaximumApkBytes,
+                       &result.error)) {
+    return result;
+  }
   std::size_t asset_count = 0;
   if (!ExtractZipPrefix(base->path, "assets/", prepared / "assets",
                         kMaximumAssetBytes, &asset_count, &result.error) ||
@@ -540,6 +558,9 @@ PreparedPayload PreparePayloadFromArchives(
       HashRegularFile(prepared / "sober_apk/base.apk", &hash_error);
   const std::string split_hash = HashRegularFile(
       prepared / "sober_apk" / compat::kGuestSplitApkFile, &hash_error);
+  const std::string webrtc_hash =
+      has_webrtc ? HashRegularFile(prepared / "librobloxwebrtc.so", &hash_error)
+                 : std::string();
   if (!hash_error.empty()) {
     result.error = hash_error;
     return result;
@@ -566,6 +587,7 @@ PreparedPayload PreparePayloadFromArchives(
                                    : "verified-candidate"},
       {"apk_layout", base->path == split->path ? "monolithic" : "split"},
   };
+  if (has_webrtc) metadata["sha256"]["librobloxwebrtc"] = webrtc_hash;
   if (!WritePrivateFile(prepared / "roblox_payload.json",
                         metadata.dump(2) + "\n", &result.error)) {
     return result;

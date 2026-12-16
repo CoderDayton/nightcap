@@ -853,6 +853,30 @@ TEST(VulkanEtc2GpuEmulationTest, KeepsTheImageDecodedWhenBcCreationFails) {
   CloseTestDevices(&devices);
 }
 
+// A device that keeps no texture as BC never builds or self-tests the BC7
+// encoder, which hangs Haswell's GPU.
+TEST(VulkanEtc2GpuEmulationTest, SkipsTheBcEncoderWhenNoTextureCanBeBc) {
+  std::vector<VulkanTestDevice> devices = OpenTestDevices();
+  if (devices.empty()) {
+    GTEST_SKIP() << "no Vulkan device with a graphics and compute queue";
+  }
+  for (VulkanTestDevice& vk : devices) {
+    SCOPED_TRACE(vk.name);
+    VulkanEtc2Emulation emulation;
+    emulation.RegisterDevice(vk.device, vk.physical_device, true, vk.memory,
+                             vk.get_device_proc_addr, false, false, false);
+    emulation.RegisterQueue(vk.device, vk.queue, vk.family);
+    ::testing::internal::CaptureStderr();
+    const bool enabled =
+        emulation.EnableGpuDecode(vk.device, vk.queue, vk.family);
+    const std::string log = ::testing::internal::GetCapturedStderr();
+    ASSERT_TRUE(enabled) << log;
+    EXPECT_NE(log.find("BC7 encoder not built"), std::string::npos) << log;
+    emulation.DestroyDevice(vk.device);
+  }
+  CloseTestDevices(&devices);
+}
+
 // With Compress Textures off, textures stay decoded until video memory runs
 // low, new ones are BC7 while it is low, so a small GPU does not run out, and
 // decoded again once it frees up. Without the fallback they stay decoded.
@@ -3538,6 +3562,66 @@ TEST(VulkanEtc2GpuEmulationTest, DISABLED_BenchmarkStreamingUploadsAndCopies) {
       DestroyTestImage(&emulation, vk, image);
     }
     emulation.DestroyDevice(vk.device);
+  }
+  CloseTestDevices(&devices);
+}
+
+// A join's first burst, from an empty staging pool: frames of uploads whose
+// command buffers stay pending, so staging keeps growing. Times the recording
+// thread per frame, with staging blocks made there or in the background.
+TEST(VulkanEtc2GpuEmulationTest, DISABLED_BenchmarkStagingBurst) {
+  std::vector<VulkanTestDevice> devices = OpenTestDevices();
+  for (VulkanTestDevice& vk : devices) {
+    if (!vk.bc_textures || !vk.timeline) {
+      continue;
+    }
+    for (const bool background : {false, true}) {
+      VulkanEtc2Emulation emulation(kEtc2StagingBlockBytes, kEtc2StagingIdleNs,
+                                    background);
+      StartBcEmulation(&emulation, vk, true);
+      constexpr std::uint32_t kSize = 512;
+      constexpr int kFrames = 64;
+      constexpr int kUploadsPerFrame = 4;
+      std::vector<TestImage> images;
+      for (int i = 0; i < kUploadsPerFrame; ++i) {
+        images.push_back(CreateTestImage(
+            &emulation, vk, VK_FORMAT_ETC2_R8G8B8_UNORM_BLOCK, kSize, 1));
+      }
+      const HostBuffer source = CreateRandomEtcSource(&emulation, vk, kSize);
+      std::vector<TestCommands> frames;
+      std::vector<double> frame_ms;
+      for (int frame = 0; frame < kFrames; ++frame) {
+        frames.push_back(BeginTestCommands(vk));
+        const auto start = std::chrono::steady_clock::now();
+        for (const TestImage& image : images) {
+          UploadMip(&emulation, vk, frames.back().buffer, source.buffer,
+                    image.image, 0, kSize);
+        }
+        frame_ms.push_back(std::chrono::duration<double, std::milli>(
+                               std::chrono::steady_clock::now() - start)
+                               .count());
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+      }
+      double total = 0;
+      for (const double ms : frame_ms) {
+        total += ms;
+      }
+      std::sort(frame_ms.begin(), frame_ms.end());
+      std::printf("%s: staging burst, %s: recording %.2f ms over %d frames, "
+                  "worst %.3f ms, 95th %.3f ms, median %.3f ms\n",
+                  vk.name.c_str(), background ? "background" : "inline", total,
+                  kFrames, frame_ms.back(), frame_ms[kFrames * 95 / 100],
+                  frame_ms[kFrames / 2]);
+      for (TestCommands& commands : frames) {
+        emulation.ReleaseCommandBuffer(commands.buffer);
+        DestroyTestCommands(vk, commands);
+      }
+      DestroyEtcSource(&emulation, vk, source);
+      for (const TestImage& image : images) {
+        DestroyTestImage(&emulation, vk, image);
+      }
+      emulation.DestroyDevice(vk.device);
+    }
   }
   CloseTestDevices(&devices);
 }

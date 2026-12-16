@@ -1,13 +1,17 @@
 #include "runtime/graphics_launch_policy.h"
 #include "runtime/supported_launch_policy.h"
 
+#include <dlfcn.h>
 #include <gtest/gtest.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <cstdlib>
+#include <filesystem>
 #include <fstream>
 #include <string>
+#include <vector>
 
 namespace mocktail {
 namespace runtime {
@@ -161,6 +165,33 @@ TEST(SupportedLaunchPolicyTest, PreservesCandidateManifestOverPackagedDefault) {
   ExpectPackagedManifestProbe(true);
 }
 
+HostVulkanDevices HardwareVulkan() { return HostVulkanDevices::kHardware; }
+HostVulkanDevices NoVulkan() { return HostVulkanDevices::kNone; }
+HostVulkanDevices SoftwareVulkan() {
+  return HostVulkanDevices::kSoftwareOnly;
+}
+std::vector<HostGpu> NoGpus() { return {}; }
+std::vector<HostGpu> UnpinnedIntelGpu() { return {{0x8086, "i915"}}; }
+
+bool ClearGraphicsEnvironment() {
+  for (const char* name : {
+           "MOCKTAIL_GRAPHICS_BACKEND",
+           "MOCKTAIL_PRELOAD_VULKAN_SHIM",
+           "MOCKTAIL_DISABLE_AUTO_ANGLE_FALLBACK",
+           "MOCKTAIL_SOFTWARE_WINDOW_FALLBACK",
+           "MOCKTAIL_REQUIRE_REAL_GRAPHICS",
+           "MOCKTAIL_CLIENT_SETTINGS_OVERRIDES_JSON",
+           "ANV_SYS_MEM_LIMIT",
+           "MESA_VK_ENABLE_SUBMIT_THREAD",
+           "NODEVICE_SELECT",
+           "VK_DRIVER_FILES",
+           "VK_ICD_FILENAMES",
+       }) {
+    if (unsetenv(name) != 0) return false;
+  }
+  return true;
+}
+
 int RunGraphicsPolicyProbe(const char* backend) {
   for (const char* name : {
            "MOCKTAIL_GRAPHICS_BACKEND",
@@ -179,9 +210,12 @@ int RunGraphicsPolicyProbe(const char* backend) {
     return 21;
   }
   const ProcessEnvironment environment;
-  const RuntimeConfig config = RuntimeConfig::FromEnvironment(environment);
+  RuntimeConfig config = RuntimeConfig::FromEnvironment(environment);
   std::string error;
-  if (!ApplyGraphicsLaunchPolicy(config, &error)) return 22;
+  if (!ApplyGraphicsLaunchPolicy(&config, &error, HardwareVulkan,
+                                 UnpinnedIntelGpu)) {
+    return 22;
+  }
 
   const bool open_gl = backend != nullptr && std::string(backend) == "opengl";
   const char* resolved = getenv("MOCKTAIL_GRAPHICS_BACKEND");
@@ -283,7 +317,8 @@ TEST(GraphicsLaunchPolicyTest, KeepsMesaPresentDefaultsUnlessModeIsExplicit) {
       if (std::string(test.mode) == "auto") {
         unsetenv("MESA_VK_WSI_PRESENT_MODE");
       }
-      if (!ApplyGraphicsLaunchPolicy(RuntimeConfig::FromEnvironment(environment)))
+      RuntimeConfig config = RuntimeConfig::FromEnvironment(environment);
+      if (!ApplyGraphicsLaunchPolicy(&config, nullptr, HardwareVulkan))
         std::_Exit(40);
       const char* actual = getenv("MESA_VK_WSI_PRESENT_MODE");
       if (test.expected == nullptr ? actual != nullptr
@@ -297,6 +332,246 @@ TEST(GraphicsLaunchPolicyTest, KeepsMesaPresentDefaultsUnlessModeIsExplicit) {
   ASSERT_EQ(waitpid(child, &status, 0), child);
   ASSERT_TRUE(WIFEXITED(status));
   EXPECT_EQ(WEXITSTATUS(status), 0);
+}
+
+int RunVulkanFallbackProbe(HostVulkanProbe probe) {
+  if (!ClearGraphicsEnvironment() ||
+      setenv("MOCKTAIL_GRAPHICS_BACKEND", "direct-vulkan", 1) != 0) {
+    return 30;
+  }
+  const ProcessEnvironment environment;
+  RuntimeConfig config = RuntimeConfig::FromEnvironment(environment);
+  if (!ApplyGraphicsLaunchPolicy(&config, nullptr, probe, NoGpus)) return 31;
+  const char* backend = getenv("MOCKTAIL_GRAPHICS_BACKEND");
+  const char* preload = getenv("MOCKTAIL_PRELOAD_VULKAN_SHIM");
+  const bool vulkan = probe == HardwareVulkan;
+  if (backend == nullptr || preload == nullptr ||
+      std::string(backend) != (vulkan ? "direct-vulkan" : "opengl") ||
+      std::string(preload) != (vulkan ? "1" : "0") ||
+      config.graphics_backend_name() != backend) {
+    return 32;
+  }
+  if (vulkan) {
+    // Unpinned, so Mesa's device selector stays off, and no Intel GPU.
+    const char* no_select = getenv("NODEVICE_SELECT");
+    return no_select != nullptr && std::string(no_select) == "1" &&
+                   getenv("ANV_SYS_MEM_LIMIT") == nullptr &&
+                   getenv("MESA_VK_ENABLE_SUBMIT_THREAD") == nullptr
+               ? 0
+               : 33;
+  }
+  return getenv("MOCKTAIL_CLIENT_SETTINGS_OVERRIDES_JSON") == nullptr &&
+                 getenv("MOCKTAIL_DISABLE_AUTO_ANGLE_FALLBACK") != nullptr
+             ? 0
+             : 34;
+}
+
+void ExpectVulkanFallbackProbe(HostVulkanProbe probe) {
+  const pid_t child = fork();
+  ASSERT_GE(child, 0);
+  if (child == 0) {
+    std::_Exit(RunVulkanFallbackProbe(probe));
+  }
+  int status = 0;
+  ASSERT_EQ(waitpid(child, &status, 0), child);
+  ASSERT_TRUE(WIFEXITED(status));
+  EXPECT_EQ(WEXITSTATUS(status), 0);
+}
+
+TEST(GraphicsLaunchPolicyTest, FallsBackToOpenGlWithoutAVulkanDevice) {
+  ExpectVulkanFallbackProbe(NoVulkan);
+}
+
+TEST(GraphicsLaunchPolicyTest, FallsBackToOpenGlOnSoftwareVulkanOnly) {
+  ExpectVulkanFallbackProbe(SoftwareVulkan);
+}
+
+TEST(GraphicsLaunchPolicyTest, KeepsVulkanWhenTheProbeFindsAGpu) {
+  ExpectVulkanFallbackProbe(HardwareVulkan);
+}
+
+TEST(GraphicsLaunchPolicyTest, UserPinnedDriversAreNotFiltered) {
+  const pid_t child = fork();
+  ASSERT_GE(child, 0);
+  if (child == 0) {
+    if (!ClearGraphicsEnvironment() ||
+        unsetenv("VK_LOADER_DRIVERS_DISABLE") != 0 ||
+        setenv("MOCKTAIL_GRAPHICS_BACKEND", "direct-vulkan", 1) != 0 ||
+        setenv("VK_DRIVER_FILES", "/usr/share/vulkan/icd.d/lvp_icd.json", 1) !=
+            0) {
+      std::_Exit(50);
+    }
+    const ProcessEnvironment environment;
+    RuntimeConfig config = RuntimeConfig::FromEnvironment(environment);
+    // NoVulkan would switch to OpenGL if the probe ran; a pinned list skips it.
+    if (!ApplyGraphicsLaunchPolicy(&config, nullptr, NoVulkan, NoGpus)) {
+      std::_Exit(51);
+    }
+    std::_Exit(getenv("VK_LOADER_DRIVERS_DISABLE") == nullptr &&
+                       config.graphics_backend_name() == "direct-vulkan"
+                   ? 0
+                   : 52);
+  }
+  int status = 0;
+  ASSERT_EQ(waitpid(child, &status, 0), child);
+  ASSERT_TRUE(WIFEXITED(status));
+  EXPECT_EQ(WEXITSTATUS(status), 0);
+}
+
+std::filesystem::path MakeTempDir() {
+  std::string pattern =
+      (std::filesystem::temp_directory_path() / "nightcap-icd-XXXXXX").string();
+  const char* made = mkdtemp(pattern.data());
+  return made != nullptr ? std::filesystem::path(made)
+                         : std::filesystem::path();
+}
+
+void WriteFile(const std::filesystem::path& path, const std::string& text) {
+  std::filesystem::create_directories(path.parent_path());
+  std::ofstream(path) << text;
+}
+
+TEST(HostIcdLibraryTest, HostLibraryDirectoriesFollowLdSoConfIncludes) {
+  const std::filesystem::path root = MakeTempDir();
+  ASSERT_FALSE(root.empty());
+  WriteFile(root / "conf.d/10-llvm.conf", "/usr/lib/llvm/22/lib64\n");
+  WriteFile(root / "conf.d/20-other.conf", "/opt/b, /opt/c\n");
+  WriteFile(root / "ld.so.conf",
+            "# comment\ninclude conf.d/*.conf\nhwcap 0 nosegneg\n/opt/a\n");
+
+  const std::vector<std::filesystem::path> directories =
+      HostLibraryDirectories(root / "ld.so.conf");
+  std::filesystem::remove_all(root);
+
+  const std::vector<std::filesystem::path> expected_prefix = {
+      "/usr/lib/llvm/22/lib64", "/opt/b", "/opt/c", "/opt/a"};
+  ASSERT_GE(directories.size(), expected_prefix.size());
+  EXPECT_TRUE(std::equal(expected_prefix.begin(), expected_prefix.end(),
+                         directories.begin()));
+  EXPECT_NE(std::find(directories.begin(), directories.end(),
+                      std::filesystem::path("/usr/lib64")),
+            directories.end());
+}
+
+TEST(HostIcdLibraryTest, IcdManifestLibraryResolvesRelativePaths) {
+  const std::filesystem::path root = MakeTempDir();
+  ASSERT_FALSE(root.empty());
+  WriteFile(root / "abs.json",
+            R"({"file_format_version":"1.0.1","ICD":{"library_path":)"
+            R"("/usr/lib64/libvulkan_radeon.so","api_version":"1.4.0"}})");
+  WriteFile(root / "rel.json",
+            R"({"ICD":{"library_path":"../lib/libvulkan_intel.so"}})");
+  WriteFile(root / "bare.json",
+            R"({"ICD":{"library_path":"libvulkan_lvp.so"}})");
+  WriteFile(root / "broken.json", "{");
+
+  EXPECT_EQ(IcdManifestLibrary(root / "abs.json"),
+            "/usr/lib64/libvulkan_radeon.so");
+  EXPECT_EQ(IcdManifestLibrary(root / "rel.json"),
+            (root / "../lib/libvulkan_intel.so").string());
+  EXPECT_EQ(IcdManifestLibrary(root / "bare.json"), "libvulkan_lvp.so");
+  EXPECT_EQ(IcdManifestLibrary(root / "broken.json"), "");
+  std::filesystem::remove_all(root);
+}
+
+TEST(HostIcdLibraryTest, DriverWithAHiddenDependencyFailsWithoutHostDirs) {
+  const HostIcdLoad load = ResolveHostIcdLibrary(NIGHTCAP_TEST_HOST_ICD, {});
+  EXPECT_EQ(load.outcome, HostIcdLoad::Outcome::kFails);
+  EXPECT_NE(load.error.find("libnightcap_host_icd_dep.so.1"),
+            std::string::npos)
+      << load.error;
+}
+
+TEST(HostIcdLibraryTest, DriverLoadsAfterPreloadingItsHostDependency) {
+  const HostIcdLoad load = ResolveHostIcdLibrary(
+      NIGHTCAP_TEST_HOST_ICD,
+      {"/nonexistent", NIGHTCAP_TEST_HOST_ICD_DEP_DIR});
+  ASSERT_EQ(load.outcome, HostIcdLoad::Outcome::kLoads) << load.error;
+  ASSERT_EQ(load.preloads.size(), 1U);
+  EXPECT_EQ(load.preloads[0], std::string(NIGHTCAP_TEST_HOST_ICD_DEP_DIR) +
+                                  "/libnightcap_host_icd_dep.so.1");
+}
+
+TEST(HostIcdLibraryTest, PreloadsLetTheDriverLoadInThisProcess) {
+  // Forked: a dependency loaded here would leak into later tests' children.
+  const pid_t child = fork();
+  ASSERT_GE(child, 0);
+  if (child == 0) {
+    const HostIcdLoad load = ResolveHostIcdLibrary(
+        NIGHTCAP_TEST_HOST_ICD, {NIGHTCAP_TEST_HOST_ICD_DEP_DIR});
+    if (load.outcome != HostIcdLoad::Outcome::kLoads) std::_Exit(70);
+    if (dlopen(NIGHTCAP_TEST_HOST_ICD, RTLD_NOW | RTLD_LOCAL) != nullptr) {
+      std::_Exit(71);  // The dependency must not be findable without help.
+    }
+    for (const std::string& preload : load.preloads) {
+      if (dlopen(preload.c_str(), RTLD_NOW | RTLD_LOCAL) == nullptr) {
+        std::_Exit(72);
+      }
+    }
+    void* icd = dlopen(NIGHTCAP_TEST_HOST_ICD, RTLD_NOW | RTLD_LOCAL);
+    if (icd == nullptr) std::_Exit(73);
+    const auto entry = reinterpret_cast<int (*)()>(
+        dlsym(icd, "nightcap_host_icd_fixture"));
+    std::_Exit(entry != nullptr && entry() == 7 ? 0 : 74);
+  }
+  int status = 0;
+  ASSERT_EQ(waitpid(child, &status, 0), child);
+  ASSERT_TRUE(WIFEXITED(status));
+  EXPECT_EQ(WEXITSTATUS(status), 0);
+}
+
+std::vector<HostGpu> AmdGpu() { return {{0x1002, "amdgpu"}}; }
+bool IcdsLoad(const std::string&) { return true; }
+bool IcdsFail(const std::string&) { return false; }
+
+int RunPinnedIcdProbe(HostIcdLoader load_icds) {
+  const std::filesystem::path root = MakeTempDir();
+  if (root.empty()) return 60;
+  // No architecture in the name, so every build architecture selects it.
+  WriteFile(root / "vulkan/icd.d/radeon_icd.json",
+            R"({"ICD":{"library_path":"/nonexistent/libvulkan_radeon.so"}})");
+  if (!ClearGraphicsEnvironment() ||
+      setenv("MOCKTAIL_GRAPHICS_BACKEND", "direct-vulkan", 1) != 0 ||
+      setenv("XDG_DATA_DIRS", root.c_str(), 1) != 0) {
+    return 61;
+  }
+  const ProcessEnvironment environment;
+  RuntimeConfig config = RuntimeConfig::FromEnvironment(environment);
+  // NoVulkan switches to OpenGL only if the pin is dropped and the probe runs.
+  if (!ApplyGraphicsLaunchPolicy(&config, nullptr, NoVulkan, AmdGpu,
+                                 load_icds)) {
+    return 62;
+  }
+  std::filesystem::remove_all(root);
+  const bool pinned = getenv("VK_DRIVER_FILES") != nullptr;
+  if (load_icds == IcdsLoad) {
+    return pinned && config.graphics_backend_name() == "direct-vulkan" ? 0
+                                                                       : 63;
+  }
+  return !pinned && getenv("VK_ICD_FILENAMES") == nullptr &&
+                 config.graphics_backend_name() == "opengl"
+             ? 0
+             : 64;
+}
+
+void ExpectPinnedIcdProbe(HostIcdLoader load_icds) {
+  const pid_t child = fork();
+  ASSERT_GE(child, 0);
+  if (child == 0) {
+    std::_Exit(RunPinnedIcdProbe(load_icds));
+  }
+  int status = 0;
+  ASSERT_EQ(waitpid(child, &status, 0), child);
+  ASSERT_TRUE(WIFEXITED(status));
+  EXPECT_EQ(WEXITSTATUS(status), 0);
+}
+
+TEST(GraphicsLaunchPolicyTest, KeepsAPinnedDriverThatLoads) {
+  ExpectPinnedIcdProbe(IcdsLoad);
+}
+
+TEST(GraphicsLaunchPolicyTest, DropsAPinnedDriverThatCannotLoad) {
+  ExpectPinnedIcdProbe(IcdsFail);
 }
 
 }  // namespace

@@ -27,12 +27,18 @@
 
 #include "runtime/https_json.h"
 #include "runtime/owned_pthread.h"
+#include "runtime/place_metadata.h"
+#include "runtime/roblox_universe.h"
 
 namespace mocktail {
 namespace runtime {
 namespace {
 
 using Json = nlohmann::json;
+using nightcap::places::IsSafeExternalImageUrl;
+using nightcap::places::PlaceMetadata;
+using nightcap::places::ResolvePlaceMetadata;
+using nightcap::places::TruncateUtf8;
 
 constexpr std::size_t kMaximumDiscordFrameBytes = 1024U * 1024U;
 constexpr std::size_t kDiscordWorkerStackBytes = 16U * 1024U * 1024U;
@@ -67,19 +73,6 @@ struct DiscordFrame {
   DiscordOpcode opcode = DiscordOpcode::kClose;
   std::string payload;
 };
-
-std::string TruncateUtf8(std::string value, std::size_t maximum) {
-  if (value.size() <= maximum) {
-    return value;
-  }
-  std::size_t boundary = maximum;
-  while (boundary != 0 &&
-         (static_cast<unsigned char>(value[boundary]) & 0xc0U) == 0x80U) {
-    --boundary;
-  }
-  value.resize(boundary);
-  return value;
-}
 
 std::string DumpJson(const Json& value) {
   return value.dump(-1, ' ', false, Json::error_handler_t::replace);
@@ -409,86 +402,6 @@ bool SetDiscordActivity(int descriptor, const DiscordRpcActivity* activity,
   return WriteFrame(descriptor, DiscordOpcode::kFrame, DumpJson(request));
 }
 
-struct ResolvedPlaceMetadata {
-  std::string name;
-  std::string creator_name;
-  std::string icon_url;
-};
-
-bool IsSafeExternalImageUrl(std::string_view url) {
-  return url.size() <= 512 && url.substr(0, 8) == "https://" &&
-         std::none_of(url.begin(), url.end(), [](unsigned char byte) {
-           return byte < 0x20U || byte == 0x7fU;
-         });
-}
-
-ResolvedPlaceMetadata ResolvePlaceMetadata(int64_t place_id,
-                                           const std::atomic<bool>* cancel) {
-  ResolvedPlaceMetadata metadata;
-  if (place_id <= 0) {
-    return metadata;
-  }
-  const std::optional<Json> universe =
-      GetHttpsJson("https://apis.roblox.com/universes/v1/places/" +
-                       std::to_string(place_id) + "/universe",
-                   cancel);
-  if (!universe.has_value() || !universe->contains("universeId")) {
-    return metadata;
-  }
-  const Json& identifier = (*universe)["universeId"];
-  int64_t universe_id = 0;
-  if (identifier.is_number_unsigned()) {
-    const uint64_t unsigned_id = identifier.get<uint64_t>();
-    if (unsigned_id >
-        static_cast<uint64_t>(std::numeric_limits<int64_t>::max())) {
-      return metadata;
-    }
-    universe_id = static_cast<int64_t>(unsigned_id);
-  } else if (identifier.is_number_integer()) {
-    universe_id = identifier.get<int64_t>();
-  } else {
-    return metadata;
-  }
-  if (universe_id <= 0) {
-    return metadata;
-  }
-  const std::optional<Json> game =
-      GetHttpsJson("https://games.roblox.com/v1/games?universeIds=" +
-                       std::to_string(universe_id),
-                   cancel);
-  if (game.has_value() && game->contains("data") &&
-      (*game)["data"].is_array() && !(*game)["data"].empty()) {
-    const Json& first = (*game)["data"][0];
-    if (first.contains("name") && first["name"].is_string()) {
-      metadata.name =
-          TruncateUtf8(first["name"].get<std::string>(), 128);
-    }
-    if (first.contains("creator") && first["creator"].is_object()) {
-      const Json& creator = first["creator"];
-      if (creator.contains("name") && creator["name"].is_string()) {
-        metadata.creator_name =
-            TruncateUtf8(creator["name"].get<std::string>(), 128);
-      }
-    }
-  }
-
-  const std::optional<Json> thumbnail = GetHttpsJson(
-      "https://thumbnails.roblox.com/v1/games/icons?universeIds=" +
-      std::to_string(universe_id) +
-      "&returnPolicy=PlaceHolder&size=512x512&format=Png&isCircular=false",
-      cancel);
-  if (thumbnail.has_value() && thumbnail->contains("data") &&
-      (*thumbnail)["data"].is_array() && !(*thumbnail)["data"].empty()) {
-    const Json& first = (*thumbnail)["data"][0];
-    if (first.contains("imageUrl") && first["imageUrl"].is_string()) {
-      std::string icon_url = first["imageUrl"].get<std::string>();
-      if (IsSafeExternalImageUrl(icon_url)) {
-        metadata.icon_url = std::move(icon_url);
-      }
-    }
-  }
-  return metadata;
-}
 
 std::chrono::seconds PlaceMetadataRetryDelay(unsigned failures) {
   const unsigned shift = std::min(failures, 5U);
@@ -545,8 +458,10 @@ DiscordRpcActivity BuildDiscordRpcActivity(
   const auto render_text = [&](std::string_view text) {
     return TruncateUtf8(render(text), 128);
   };
-  const auto is_image = [](std::string_view image) {
-    return IsSafeExternalImageUrl(image) || IsDiscordAssetKey(image);
+  // Asset keys belong to the app they were uploaded to.
+  const bool keys = config.application_id != kRobloxDiscordApplicationId;
+  const auto is_image = [keys](std::string_view image) {
+    return IsSafeExternalImageUrl(image) || (keys && IsDiscordAssetKey(image));
   };
 
   DiscordRpcActivity activity;
@@ -593,7 +508,19 @@ DiscordRpcActivity BuildDiscordRpcActivity(
 
 class DiscordRpcSession::Impl final {
  public:
-  explicit Impl(DiscordRpcConfig config) : config_(std::move(config)) {}
+  explicit Impl(DiscordRpcConfig config)
+      : config_(std::move(config)), shown_(config_) {}
+
+  void Reconfigure(const DiscordRpcConfig& next) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    shown_ = next;
+    shown_.enabled = config_.enabled;
+    if (shown_.application_id.empty()) {
+      shown_.application_id = config_.application_id;
+    }
+    ++revision_;
+    condition_.notify_all();
+  }
 
   ~Impl() { Stop(); }
 
@@ -610,7 +537,6 @@ class DiscordRpcSession::Impl final {
       }
       return false;
     }
-    EnsureCurlInitialized();
     {
       std::lock_guard<std::mutex> lock(mutex_);
       if (started_) {
@@ -619,6 +545,39 @@ class DiscordRpcSession::Impl final {
       phase_ = RobloxExperiencePresencePhase::kBrowsing;
       request_ = {};
       revision_ = 1;
+    }
+    return StartWorker(detail);
+  }
+
+  bool SetPluginActivity(std::optional<DiscordRpcActivity> activity,
+                         std::string* error) {
+    if (config_.enabled) {
+      *error = "Nightcap's own Discord status is on; turn it off in Settings "
+               "to let plugins set it";
+      return false;
+    }
+    if (config_.application_id.empty()) {
+      *error = "no Discord application ID is bundled";
+      return false;
+    }
+    bool start = false;
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      plugin_mode_ = true;
+      plugin_activity_ = std::move(activity);
+      ++revision_;
+      start = !started_;
+      condition_.notify_all();
+    }
+    return !start || StartWorker(error);
+  }
+
+ private:
+  bool StartWorker(std::string* detail) {
+    EnsureCurlInitialized();
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      if (started_) return true;
       stopping_ = false;
       cancel_lookup_.store(false, std::memory_order_relaxed);
     }
@@ -636,6 +595,7 @@ class DiscordRpcSession::Impl final {
     return true;
   }
 
+ public:
   void Stop() {
     {
       std::lock_guard<std::mutex> lock(mutex_);
@@ -656,7 +616,7 @@ class DiscordRpcSession::Impl final {
   void Update(RobloxExperiencePresencePhase phase,
               const RobloxExperienceLaunchRequest* request) {
     std::lock_guard<std::mutex> lock(mutex_);
-    if (!started_ || stopping_) {
+    if (!started_ || stopping_ || plugin_mode_) {
       return;
     }
     phase_ = phase;
@@ -700,6 +660,9 @@ class DiscordRpcSession::Impl final {
     RobloxExperienceLaunchRequest request;
     int64_t started_at = 0;
     uint64_t revision = 0;
+    bool plugin_mode = false;
+    std::optional<DiscordRpcActivity> plugin_activity;
+    DiscordRpcConfig config;
   };
 
   struct CachedPlaceMetadata {
@@ -722,7 +685,8 @@ class DiscordRpcSession::Impl final {
 
   Desired Snapshot() {
     std::lock_guard<std::mutex> lock(mutex_);
-    return {phase_, request_, session_started_at_, revision_};
+    return {phase_,       request_,         session_started_at_, revision_,
+            plugin_mode_, plugin_activity_, shown_};
   }
 
   bool WaitForChange(uint64_t revision, std::chrono::milliseconds duration) {
@@ -735,6 +699,7 @@ class DiscordRpcSession::Impl final {
 
   void Run() {
     int descriptor = -1;
+    std::string connected_application;
     uint64_t published_revision = 0;
     uint64_t nonce = 1;
     std::deque<std::chrono::steady_clock::time_point> activity_updates;
@@ -744,7 +709,8 @@ class DiscordRpcSession::Impl final {
       std::string place_icon_url;
       std::string creator_name;
       bool resolve_metadata_after_publish = false;
-      if ((desired.phase == RobloxExperiencePresencePhase::kJoining ||
+      if (!desired.plugin_mode &&
+          (desired.phase == RobloxExperiencePresencePhase::kJoining ||
            desired.phase == RobloxExperiencePresencePhase::kPlaying) &&
           desired.request.place_id > 0) {
         CachedPlaceMetadata& cached =
@@ -757,10 +723,17 @@ class DiscordRpcSession::Impl final {
           resolve_metadata_after_publish = true;
         }
       }
+      // Discord fixes the application at the handshake.
+      if (descriptor >= 0 &&
+          connected_application != desired.config.application_id) {
+        (void)SetDiscordActivity(descriptor, nullptr, nonce++);
+        (void)close(descriptor);
+        descriptor = -1;
+      }
       if (descriptor < 0) {
         descriptor = ConnectDiscord();
         if (descriptor < 0 ||
-            !HandshakeDiscord(descriptor, config_.application_id)) {
+            !HandshakeDiscord(descriptor, desired.config.application_id)) {
           if (descriptor >= 0) {
             (void)close(descriptor);
             descriptor = -1;
@@ -771,9 +744,11 @@ class DiscordRpcSession::Impl final {
           continue;
         }
         std::fprintf(stderr, "  [discord-rpc] connected to Discord Desktop\n");
+        connected_application = desired.config.application_id;
         published_revision = 0;
       }
       const bool wait_for_place_metadata =
+          !desired.plugin_mode &&
           (desired.phase == RobloxExperiencePresencePhase::kJoining ||
            desired.phase == RobloxExperiencePresencePhase::kPlaying) &&
           desired.request.place_id > 0 && place_name.empty();
@@ -791,14 +766,19 @@ class DiscordRpcSession::Impl final {
           (void)WaitForChange(desired.revision, delay);
           continue;
         }
-        const DiscordRpcActivity activity = BuildDiscordRpcActivity(
-            config_, desired.phase,
-            desired.phase == RobloxExperiencePresencePhase::kBrowsing
-                ? nullptr
-                : &desired.request,
-            std::move(place_name), desired.started_at,
-            std::move(place_icon_url), std::move(creator_name));
-        if (!SetDiscordActivity(descriptor, &activity, nonce++)) {
+        const DiscordRpcActivity activity =
+            desired.plugin_mode
+                ? desired.plugin_activity.value_or(DiscordRpcActivity{})
+                : BuildDiscordRpcActivity(
+                      desired.config, desired.phase,
+                      desired.phase == RobloxExperiencePresencePhase::kBrowsing
+                          ? nullptr
+                          : &desired.request,
+                      std::move(place_name), desired.started_at,
+                      std::move(place_icon_url), std::move(creator_name));
+        const bool clear = desired.plugin_mode && !desired.plugin_activity;
+        if (!SetDiscordActivity(descriptor, clear ? nullptr : &activity,
+                                nonce++)) {
           (void)close(descriptor);
           descriptor = -1;
           continue;
@@ -812,7 +792,7 @@ class DiscordRpcSession::Impl final {
       }
 
       if (resolve_metadata_after_publish) {
-        const ResolvedPlaceMetadata resolved =
+        const PlaceMetadata resolved =
             ResolvePlaceMetadata(desired.request.place_id, &cancel_lookup_);
         if (cancel_lookup_.load(std::memory_order_relaxed)) {
           continue;
@@ -894,6 +874,7 @@ class DiscordRpcSession::Impl final {
   }
 
   const DiscordRpcConfig config_;
+  DiscordRpcConfig shown_;
   std::mutex mutex_;
   std::condition_variable condition_;
   OwnedPthread worker_;
@@ -905,6 +886,8 @@ class DiscordRpcSession::Impl final {
   uint64_t revision_ = 0;
   bool started_ = false;
   bool stopping_ = false;
+  bool plugin_mode_ = false;
+  std::optional<DiscordRpcActivity> plugin_activity_;
   std::atomic<bool> cancel_lookup_{false};
 };
 
@@ -918,6 +901,15 @@ bool DiscordRpcSession::Start(std::string* detail) {
 }
 
 void DiscordRpcSession::Stop() { impl_->Stop(); }
+
+bool DiscordRpcSession::SetPluginActivity(
+    std::optional<DiscordRpcActivity> activity, std::string* error) {
+  return impl_->SetPluginActivity(std::move(activity), error);
+}
+
+void DiscordRpcSession::Reconfigure(const DiscordRpcConfig& config) {
+  impl_->Reconfigure(config);
+}
 
 RobloxExperiencePresenceObserver DiscordRpcSession::observer() {
   return {this, &DiscordRpcSession::Notify};

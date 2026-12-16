@@ -63,23 +63,28 @@ bool ReadManifest(const std::filesystem::path& path, std::string* contents,
 
 }  // namespace
 
-CompatibilityCatalogResult LoadCompatibilityCatalog(
-    const std::filesystem::path& path) {
-  CompatibilityCatalogResult result;
+nlohmann::json ReadCompatibilityCatalog(const std::filesystem::path& path,
+                                        std::string* error) {
   std::string contents;
-  if (!ReadManifest(path, &contents, &result.error)) {
-    return result;
-  }
-  const nlohmann::json document =
+  if (!ReadManifest(path, &contents, error)) return nullptr;
+  nlohmann::json document =
       nlohmann::json::parse(contents, nullptr, false, true);
   if (document.is_discarded() || !document.is_object() ||
       !document.contains("schema_version") ||
       !document["schema_version"].is_number_integer() ||
       document["schema_version"] != 1 || !document.contains("profiles") ||
       !document["profiles"].is_array()) {
-    result.error = "compatibility manifest has an unsupported schema";
-    return result;
+    *error = "compatibility manifest has an unsupported schema";
+    return nullptr;
   }
+  return document;
+}
+
+CompatibilityCatalogResult LoadCompatibilityCatalog(
+    const std::filesystem::path& path) {
+  CompatibilityCatalogResult result;
+  const nlohmann::json document = ReadCompatibilityCatalog(path, &result.error);
+  if (document.is_null()) return result;
   for (const nlohmann::json& profile : document["profiles"]) {
     if (!profile.is_object()) continue;
     if ((profile.contains("status") && !profile["status"].is_string()) ||
@@ -155,6 +160,51 @@ std::optional<SupportedPayloadProfile> FindSupportedProfile(
   return found == profiles.end()
              ? std::nullopt
              : std::optional<SupportedPayloadProfile>(*found);
+}
+
+std::vector<CatalogReference> LoadCatalogReferences(
+    const std::filesystem::path& catalog, std::string* error) {
+  std::vector<CatalogReference> references;
+  error->clear();
+  const nlohmann::json document = ReadCompatibilityCatalog(catalog, error);
+  if (document.is_null()) return references;
+  for (const auto& entry : document["profiles"]) {
+    if (!entry.is_object() || !entry.contains("host_abi_reference") ||
+        entry.value("abi", std::string("x86_64")) != compat::kGuestAbi) {
+      continue;
+    }
+    const auto& reference = entry["host_abi_reference"];
+    if (!reference.is_object() || !entry.contains("host_abi_profile") ||
+        !entry["host_abi_profile"].is_object() ||
+        !entry.contains("version_name") || !entry["version_name"].is_string() ||
+        !entry.contains("elf_build_id") || !entry["elf_build_id"].is_string() ||
+        !LowerBuildId(entry["elf_build_id"].get<std::string>()) ||
+        !entry.contains("version_code") ||
+        !entry["version_code"].is_number_unsigned()) {
+      *error += (error->empty() ? "" : "; ") +
+                std::string("invalid host_abi_reference for ") +
+                entry.value("version_name", "?") + " (" +
+                (entry.contains("version_code") ? entry["version_code"].dump()
+                                                : "?") +
+                ")";
+      continue;
+    }
+    CatalogReference parsed;
+    parsed.profile.version_name = entry["version_name"].get<std::string>();
+    parsed.profile.version_code = entry["version_code"].get<std::uint64_t>();
+    parsed.profile.elf_build_id = entry["elf_build_id"].get<std::string>();
+    parsed.payload_id = std::to_string(parsed.profile.version_code) + "-" +
+                        parsed.profile.elf_build_id;
+    nlohmann::json sidecar = reference;
+    sidecar["schema_version"] = 1;
+    sidecar["elf_build_id"] = parsed.profile.elf_build_id;
+    sidecar["payload_id"] = parsed.payload_id;
+    sidecar["payload_path"] = "payloads/" + parsed.payload_id;
+    sidecar["profile"] = entry["host_abi_profile"];
+    parsed.sidecar = sidecar.dump(2) + "\n";
+    references.push_back(std::move(parsed));
+  }
+  return references;
 }
 
 }  // namespace mocktail::update

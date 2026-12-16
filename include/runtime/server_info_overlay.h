@@ -7,18 +7,27 @@
 #include <cstdint>
 #include <filesystem>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <thread>
 #include <vector>
 
 #include "mocktail/graphics/text_overlay_frame.h"
 #include "runtime/runtime_config.h"
+#include "runtime/server_info.h"
+#include "runtime/server_monitor.h"
 
 namespace mocktail::runtime {
 
 class ServerInfoOverlay final {
  public:
-  ServerInfoOverlay(OverlayConfig config, std::filesystem::path config_file);
+  // Draws what `monitor` measures; the monitor outlives the overlay.
+  // `baseline` is the file as the launch read it, so a save made since then
+  // is applied.
+  ServerInfoOverlay(
+      ServerMonitor& monitor, OverlayConfig config,
+      std::filesystem::path config_file,
+      std::optional<OverlayConfigReloader::Baseline> baseline = std::nullopt);
   ~ServerInfoOverlay();
 
   ServerInfoOverlay(const ServerInfoOverlay&) = delete;
@@ -57,14 +66,15 @@ class ServerInfoOverlay final {
   void Run();
   void Hide(const Content& content);
 
+  ServerMonitor& monitor_;
   OverlayConfig config_;
   std::filesystem::path config_file_;
+  std::optional<OverlayConfigReloader::Baseline> baseline_;
   std::thread worker_;
   std::mutex wait_mutex_;
   std::condition_variable wake_;
   bool stopping_ = false;
   bool started_ = false;
-  std::atomic<bool> cancel_lookup_{false};
 
   std::mutex frame_mutex_;
   Content shown_;

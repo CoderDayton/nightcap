@@ -3,6 +3,7 @@
 #include <fcntl.h>
 #include <sys/file.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #include <algorithm>
@@ -14,9 +15,11 @@
 #include <ctime>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -38,6 +41,7 @@
 #include "update/state_file.h"
 #include "update/unsafe_latest_runner.h"
 #include "update/update_config.h"
+#include "update/zip_archive.h"
 
 namespace mocktail::update {
 namespace {
@@ -231,9 +235,15 @@ Candidate FindStagedCandidate(const UpdatePaths& paths,
   return result;
 }
 
-std::filesystem::path RejectionMarker(
-    const UpdatePaths& paths, const Candidate& candidate,
-    CanaryGraphicsBackend graphics_backend) {
+// update.json "retry_after" holds every build a background run leaves alone
+// for a while, as {"at": epoch seconds, "reason": text}:
+// "download:<version code>" after a failed download, and
+// "rejected:<payload>-<runtime>-<fingerprint>-<backend>" after failed
+// probation.
+constexpr std::chrono::hours kRetryAfter(6);
+
+std::string RejectionKey(const UpdatePaths& paths, const Candidate& candidate,
+                         CanaryGraphicsBackend graphics_backend) {
   if (!candidate.staged || paths.runtime_binary.empty()) return {};
   const compat::BuildIdResult runtime =
       compat::ReadElfBuildId(paths.runtime_binary.string());
@@ -251,78 +261,74 @@ std::filesystem::path RejectionMarker(
       active = HashRegularFile(paths.data_root / "current.json");
     }
   }
-  std::string fingerprint =
+  // The catalog carries the derivation references, so its hash covers them.
+  const std::string fingerprint =
       HashRegularFile(paths.compatibility_manifest) + active;
-  std::error_code error;
-  std::vector<std::filesystem::path> references;
-  if (std::filesystem::is_directory(paths.host_abi_reference_profile, error)) {
-    std::filesystem::directory_iterator iterator(
-        paths.host_abi_reference_profile, error);
-    while (!error && iterator != std::filesystem::directory_iterator{}) {
-      if (iterator->path().extension() == ".json")
-        references.push_back(iterator->path());
-      iterator.increment(error);
+  return "rejected:" + candidate.staged.payload_id + "-" + runtime.build_id +
+         "-" + HashText(fingerprint, 16) + "-" +
+         std::string(CanaryGraphicsBackendName(graphics_backend));
+}
+
+void RecordRetry(nlohmann::json* retry, const std::string& key,
+                 std::int64_t now, std::string_view reason) {
+  (*retry)[key] = {{"at", now}, {"reason", std::string(reason.substr(0, 512))}};
+}
+
+// The store with expired entries dropped. Stable 0.6.0 shares this data and
+// still writes its "download_failed" map and rejections/*.txt markers, so
+// they are read in on every run and left in place.
+nlohmann::json& RetryStore(nlohmann::json* state,
+                           const std::filesystem::path& data_root,
+                           std::int64_t now) {
+  if (!state->contains("retry_after") || !(*state)["retry_after"].is_object())
+    (*state)["retry_after"] = nlohmann::json::object();
+  nlohmann::json& retry = (*state)["retry_after"];
+  // An older time from the other build must not shorten a backoff.
+  const auto import = [&](const std::string& key, std::int64_t at,
+                          std::string_view reason) {
+    const nlohmann::json& existing = retry[key];
+    if (existing.is_object() && existing.contains("at") &&
+        existing["at"].is_number_integer() &&
+        existing["at"].get<std::int64_t>() >= at)
+      return;
+    RecordRetry(&retry, key, at, reason);
+  };
+  if (state->contains("download_failed") &&
+      (*state)["download_failed"].is_object()) {
+    for (const auto& entry : (*state)["download_failed"].items()) {
+      if (entry.value().is_number_integer())
+        import("download:" + entry.key(), entry.value().get<std::int64_t>(),
+               "");
     }
-  } else {
-    references.push_back(paths.host_abi_reference_profile);
   }
-  std::sort(references.begin(), references.end());
-  for (const auto& reference : references)
-    fingerprint += HashRegularFile(reference);
-  return paths.data_root / "rejections" /
-         (candidate.staged.payload_id + "-" + runtime.build_id + "-" +
-          HashText(fingerprint, 16) + "-" +
-          std::string(CanaryGraphicsBackendName(graphics_backend)) + ".txt");
-}
-
-bool RejectedForRuntime(const UpdatePaths& paths, const Candidate& candidate,
-                        CanaryGraphicsBackend graphics_backend) {
-  const std::filesystem::path marker =
-      RejectionMarker(paths, candidate, graphics_backend);
-  if (marker.empty()) return false;
-  std::error_code filesystem_error;
-  const auto status = std::filesystem::symlink_status(marker, filesystem_error);
-  if (filesystem_error || !std::filesystem::is_regular_file(status) ||
-      std::filesystem::is_symlink(status))
-    return false;
-  const auto modified =
-      std::filesystem::last_write_time(marker, filesystem_error);
-  return !filesystem_error &&
-         std::filesystem::file_time_type::clock::now() - modified <
-             std::chrono::hours(6);
-}
-
-void RecordRejection(const UpdatePaths& paths, const Candidate& candidate,
-                     CanaryGraphicsBackend graphics_backend,
-                     std::string_view reason) {
-  const std::filesystem::path marker =
-      RejectionMarker(paths, candidate, graphics_backend);
-  if (marker.empty()) return;
-  std::error_code filesystem_error;
-  std::filesystem::create_directories(marker.parent_path(), filesystem_error);
-  if (filesystem_error) return;
-  const int descriptor =
-      open(marker.c_str(),
-           O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC | O_NOFOLLOW, 0600);
-  if (descriptor < 0) return;
-  std::string contents(reason.substr(0, 4096));
-  contents.push_back('\n');
-  std::size_t offset = 0;
-  while (offset < contents.size()) {
-    const ssize_t bytes =
-        write(descriptor, contents.data() + offset, contents.size() - offset);
-    if (bytes < 0 && errno == EINTR) continue;
-    if (bytes <= 0) break;
-    offset += static_cast<std::size_t>(bytes);
+  std::error_code error;
+  for (std::filesystem::directory_iterator it(data_root / "rejections", error),
+       end;
+       !error && it != end; it.increment(error)) {
+    struct stat status {};
+    if (it->path().extension() != ".txt" ||
+        lstat(it->path().c_str(), &status) != 0 || !S_ISREG(status.st_mode))
+      continue;
+    std::string reason;
+    std::ifstream input(it->path());
+    std::getline(input, reason);
+    import("rejected:" + it->path().stem().string(), status.st_mtime, reason);
   }
-  (void)fsync(descriptor);
-  close(descriptor);
+  const std::int64_t retry_after =
+      std::chrono::duration_cast<std::chrono::seconds>(kRetryAfter).count();
+  for (auto it = retry.begin(); it != retry.end();) {
+    const bool live = it->is_object() && it->contains("at") &&
+                      (*it)["at"].is_number_integer() &&
+                      now - (*it)["at"].get<std::int64_t>() < retry_after;
+    it = live ? std::next(it) : retry.erase(it);
+  }
+  return retry;
 }
 
 ProviderChain BuildProviderChain(const UpdatePaths& paths) {
   ProviderChain chain;
-  if (!paths.download_sources_manifest.empty())
-    chain.Add(std::make_unique<PinnedApkProvider>(paths.download_sources_manifest));
+  if (!paths.compatibility_manifest.empty())
+    chain.Add(std::make_unique<PinnedApkProvider>(paths.compatibility_manifest));
   chain.Add(std::make_unique<ApkPureProvider>());
   return chain;
 }
@@ -394,32 +400,6 @@ struct ReferenceProfile {
   }
 };
 
-// `location` is one sidecar or a directory of them.
-std::map<std::string, std::filesystem::path> CollectReferenceSidecars(
-    const std::filesystem::path& location) {
-  std::map<std::string, std::filesystem::path> sidecars;
-  std::error_code filesystem_error;
-  std::vector<std::filesystem::path> files;
-  if (std::filesystem::is_directory(location, filesystem_error)) {
-    std::filesystem::directory_iterator iterator(
-        location, std::filesystem::directory_options::none, filesystem_error);
-    const std::filesystem::directory_iterator end;
-    while (!filesystem_error && iterator != end) {
-      if (iterator->path().extension() == ".json") {
-        files.push_back(iterator->path());
-      }
-      iterator.increment(filesystem_error);
-    }
-  } else if (std::filesystem::is_regular_file(location, filesystem_error)) {
-    files.push_back(location);
-  }
-  for (const std::filesystem::path& file : files) {
-    const HostAbiSidecarIdentity identity = ReadHostAbiSidecarIdentity(file);
-    if (identity) sidecars.emplace(identity.elf_build_id, file);
-  }
-  return sidecars;
-}
-
 // Library and sidecar are one unit: choosing the library by catalog order
 // let the two drift apart as soon as a newer profile was added, and the pair
 // then failed every derivation.
@@ -429,6 +409,10 @@ ReferenceProfile ResolveReference(
     const ApkProvider* provider, PayloadStore* store,
     const std::filesystem::path& workspace, int progress_fd) {
   ReferenceProfile result;
+  std::string reference_error;
+  const std::vector<CatalogReference> references =
+      LoadCatalogReferences(paths.compatibility_manifest, &reference_error);
+  const std::filesystem::path payloads = paths.data_root / "payloads";
   // An approved probation payload carries the sidecar derived for its own
   // bytes, and is the closest reference to whatever Roblox ships next.
   if (installed && !installed.host_abi_profile.empty()) {
@@ -455,41 +439,44 @@ ReferenceProfile ResolveReference(
       }
       // A machine-derived profile can lack the optional FMOD output-device
       // anchors. The shipped reference payload stays staged and has them.
-      const std::optional<SupportedPayloadProfile> shipped =
-          ResolveReferenceProfile(paths.host_abi_reference_profile, profiles,
-                                  nullptr);
+      const std::optional<CatalogReference> shipped =
+          ResolveReferenceProfile(references, profiles, payloads);
       if (shipped.has_value()) {
-        const std::string shipped_id = std::to_string(shipped->version_code) +
-                                       "-" + shipped->elf_build_id;
         const std::filesystem::path shipped_directory =
-            paths.data_root / "payloads" / shipped_id;
+            payloads / shipped->payload_id;
         const PayloadIntegrityResult shipped_payload =
             InspectPreparedPayload(shipped_directory);
-        if (shipped_id != installed.payload_id && shipped_payload &&
-            shipped_payload.payload_id == shipped_id) {
+        if (shipped->payload_id != installed.payload_id && shipped_payload &&
+            shipped_payload.payload_id == shipped->payload_id) {
           result.runtime_fallback_library = shipped_directory / "libroblox.so";
         }
       }
       return result;
     }
   }
-  std::filesystem::path sidecar;
-  const std::optional<SupportedPayloadProfile> selected =
-      ResolveReferenceProfile(paths.host_abi_reference_profile, profiles,
-                              &sidecar);
+  const std::optional<CatalogReference> selected =
+      ResolveReferenceProfile(references, profiles, payloads);
   if (!selected.has_value()) {
-    result.error =
-        "no HostAbi reference sidecar matches a supported Roblox profile";
+    result.error = "no catalog HostAbi reference matches a supported Roblox "
+                   "profile";
+    if (!reference_error.empty()) result.error += ": " + reference_error;
     return result;
   }
-  const SupportedPayloadProfile& reference = *selected;
-  const std::string reference_id =
-      std::to_string(reference.version_code) + "-" + reference.elf_build_id;
+  // The deriver reads its reference from a file; this run's workspace holds it.
+  const std::filesystem::path sidecar =
+      workspace / ("reference-" + selected->payload_id + ".json");
+  if (!WriteStateFile(sidecar,
+                      nlohmann::json::parse(selected->sidecar, nullptr, false))) {
+    result.error = "cannot stage HostAbi reference " + sidecar.string();
+    return result;
+  }
+  const SupportedPayloadProfile& reference = selected->profile;
   const std::filesystem::path reference_directory =
-      paths.data_root / "payloads" / reference_id;
+      payloads / selected->payload_id;
   const PayloadIntegrityResult reference_payload =
       InspectPreparedPayload(reference_directory);
-  if (reference_payload && reference_payload.payload_id == reference_id) {
+  if (reference_payload &&
+      reference_payload.payload_id == selected->payload_id) {
     result.library = reference_directory / "libroblox.so";
     result.profile = sidecar;
     result.compatibility_manifests.push_back(paths.compatibility_manifest);
@@ -555,6 +542,11 @@ UpdateResult RunUnsafeLatest(
     candidate = DownloadCandidate(&provider, store, identity, exact.has_value(),
                                   paths, workspace / "candidate",
                                   request.progress_fd);
+  }
+  if (candidate) {
+    const PayloadStoreResult restaged = AddMissingVoiceLibrary(
+        paths, candidate.staged, candidate.identity, workspace / "restage");
+    if (!restaged) candidate.error = restaged.error;
   }
   if (!candidate) {
     result.error = "cannot prepare latest Roblox for unsafe launch: " +
@@ -622,20 +614,20 @@ UpdateResult RunUnsafeLatest(
   return result;
 }
 
-bool RunCandidateCanaries(const UpdatePaths& paths, const Candidate& candidate,
+struct TestLaunch {
+  std::string problem;  // why a run did not pass
+  bool failed = false;  // the build ran and failed, not just went untested
+};
+
+// A build that fails its test launch is installed all the same: an older one
+// cannot play either. logs holds the passing runs only.
+void RunCandidateCanaries(const UpdatePaths& paths, const Candidate& candidate,
                           bool run_canary,
                           CanaryGraphicsBackend graphics_backend,
                           int progress_fd, const CanarySpawn& spawn,
                           std::array<std::filesystem::path, 2>* logs,
-                          std::string* error, bool* retryable) {
-  *retryable = false;
-  if (!run_canary) {
-    if (!candidate.exact_supported) {
-      *error = "latest candidate cannot be activated without Tier C probation";
-      return false;
-    }
-    return true;
-  }
+                          TestLaunch* test) {
+  if (!run_canary) return;
   const std::size_t runs = candidate.exact_supported ? 1 : 2;
   for (std::size_t index = 0; index < runs; ++index) {
     Progress(progress_fd, candidate.exact_supported
@@ -661,30 +653,30 @@ bool RunCandidateCanaries(const UpdatePaths& paths, const Candidate& candidate,
       return RunReadinessCanary(canary);
     }();
     if (!canary_result) {
-      *retryable = canary_result.spawn_error == EAGAIN;
-      *error = canary_result.error;
+      test->failed = canary_result.spawn_error != EAGAIN;
+      test->problem =
+          (test->failed ? "failed its test launch: " : "could not be tested: ") +
+          canary_result.error;
       if (!canary_result.log_path.empty()) {
-        *error += "; log: " + canary_result.log_path.string();
+        test->problem += "; log: " + canary_result.log_path.string();
       }
-      return false;
+      std::fprintf(stderr, "[native-updater] warning: Roblox %s %s\n",
+                   candidate.staged.version_name.c_str(), test->problem.c_str());
+      return;
     }
     (*logs)[index] = canary_result.log_path;
   }
-  return true;
 }
 
 PayloadStoreResult PromoteCandidate(const UpdatePaths& paths,
                                     const UpdateRequest& request,
                                     const Candidate& candidate,
                                     PayloadStore* store, std::string* error,
-                                    bool* retryable) {
-  *retryable = false;
+                                    TestLaunch* test) {
   std::array<std::filesystem::path, 2> logs;
-  if (!RunCandidateCanaries(
-          paths, candidate, request.run_canary, request.canary_graphics_backend,
-          request.progress_fd, request.canary_spawn, &logs, error, retryable)) {
-    return {};
-  }
+  RunCandidateCanaries(paths, candidate, request.run_canary,
+                       request.canary_graphics_backend, request.progress_fd,
+                       request.canary_spawn, &logs, test);
   Progress(request.progress_fd, "Installing Roblox...");
   StageTimer promote_timer("promote");
   PayloadStoreResult promoted =
@@ -707,12 +699,12 @@ std::string PlanDescription(const UpdateCandidatePlan& plan) {
 std::vector<std::string> ReferencePayloadIds(
     const UpdatePaths& paths,
     const std::vector<SupportedPayloadProfile>& profiles) {
-  const std::optional<SupportedPayloadProfile> reference =
-      ResolveReferenceProfile(paths.host_abi_reference_profile, profiles,
-                              nullptr);
+  std::string ignored;
+  const std::optional<CatalogReference> reference = ResolveReferenceProfile(
+      LoadCatalogReferences(paths.compatibility_manifest, &ignored), profiles,
+      paths.data_root / "payloads");
   if (!reference.has_value()) return {};
-  return {std::to_string(reference->version_code) + "-" +
-          reference->elf_build_id};
+  return {reference->payload_id};
 }
 
 // Called only once an install is known good; keeps the rollback target.
@@ -729,22 +721,35 @@ std::string CollectSupersededPayloads(PayloadStore* store,
 
 }  // namespace
 
-std::optional<SupportedPayloadProfile> ResolveReferenceProfile(
-    const std::filesystem::path& location,
+std::optional<CatalogReference> ResolveReferenceProfile(
+    const std::vector<CatalogReference>& references,
     const std::vector<SupportedPayloadProfile>& profiles,
-    std::filesystem::path* sidecar) {
-  const std::map<std::string, std::filesystem::path> sidecars =
-      CollectReferenceSidecars(location);
+    const std::filesystem::path& payloads) {
+  const auto staged = [&](const CatalogReference& reference) {
+    std::error_code ignored;
+    return !payloads.empty() &&
+           std::filesystem::is_directory(payloads / reference.payload_id,
+                                         ignored);
+  };
   // Newest one available: the shorter the distance to the candidate, the more
-  // signatures survive derivation.
-  std::optional<SupportedPayloadProfile> selected;
-  for (const SupportedPayloadProfile& profile : profiles) {
-    const auto found = sidecars.find(profile.elf_build_id);
-    if (found == sidecars.end()) continue;
-    if (!selected.has_value() ||
-        selected->version_code < profile.version_code) {
-      selected = profile;
-      if (sidecar != nullptr) *sidecar = found->second;
+  // signatures survive derivation. A staged one comes first, because the
+  // newest may be a build this network cannot download.
+  std::optional<CatalogReference> selected;
+  bool selected_staged = false;
+  for (const CatalogReference& reference : references) {
+    const bool supported = std::any_of(
+        profiles.begin(), profiles.end(),
+        [&](const SupportedPayloadProfile& profile) {
+          return profile.elf_build_id == reference.profile.elf_build_id &&
+                 profile.version_code == reference.profile.version_code;
+        });
+    if (!supported) continue;
+    const bool is_staged = staged(reference);
+    if (!selected.has_value() || (is_staged && !selected_staged) ||
+        (is_staged == selected_staged &&
+         selected->profile.version_code < reference.profile.version_code)) {
+      selected = reference;
+      selected_staged = is_staged;
     }
   }
   return selected;
@@ -754,11 +759,13 @@ std::vector<UpdateCandidatePlan> PlanUpdateCandidates(
     const std::vector<SupportedPayloadProfile>& profiles,
     const SupportedPayloadProfile& preferred, const ProviderVersion* latest,
     const PayloadStoreResult& current, const PayloadStoreResult& installed) {
+  // One build for everyone, the newest known; no older build stands behind it.
   std::vector<UpdateCandidatePlan> plans;
   const bool runnable = static_cast<bool>(current);
   const std::uint64_t runnable_code = runnable ? current.version_code : 0;
-  if (latest != nullptr && *latest &&
-      (!runnable || latest->version_code > runnable_code)) {
+  const bool latest_known = latest != nullptr && *latest &&
+                            latest->version_code >= preferred.version_code;
+  if (latest_known && (!runnable || latest->version_code > runnable_code)) {
     UpdateCandidatePlan plan;
     plan.identity.version_name = latest->version_name;
     plan.identity.version_code = latest->version_code;
@@ -773,20 +780,138 @@ std::vector<UpdateCandidatePlan> PlanUpdateCandidates(
                            !installed.compatibility_manifest.empty();
     plan.origin = "provider latest";
     plans.push_back(std::move(plan));
-  }
-  // Without this step a rejected latest candidate leaves the user on whatever
-  // ancient payload they had, fixable only by deleting the store by hand.
-  if (!runnable || preferred.version_code > runnable_code) {
-    if (plans.empty() ||
-        plans.front().identity.version_code != preferred.version_code) {
-      UpdateCandidatePlan plan;
-      plan.identity = ExactPayloadIdentity(preferred);
-      plan.exact_supported = true;
-      plan.origin = "supported catalog";
-      plans.push_back(std::move(plan));
-    }
+  } else if (!latest_known &&
+             (!runnable || preferred.version_code > runnable_code)) {
+    UpdateCandidatePlan plan;
+    plan.identity = ExactPayloadIdentity(preferred);
+    plan.exact_supported = true;
+    plan.origin = "supported catalog";
+    plans.push_back(std::move(plan));
   }
   return plans;
+}
+
+std::vector<std::string> NewNativeLibraries(
+    const std::filesystem::path& reference_payload,
+    const std::filesystem::path& candidate_payload, std::string* error) {
+  const std::string prefix = "lib/" + std::string(compat::kGuestAbi) + "/";
+  // False when the payload has no APKs or one cannot be listed.
+  const auto list = [&](const std::filesystem::path& payload,
+                        std::set<std::string>* names) {
+    bool found = false;
+    for (const std::string_view apk :
+         {std::string_view("base.apk"), compat::kGuestSplitApkFile}) {
+      const std::filesystem::path archive = payload / "sober_apk" / apk;
+      std::error_code missing;
+      if (!std::filesystem::is_regular_file(archive, missing)) continue;
+      const ZipListResult listed = ListZipEntries(archive);
+      if (!listed) {
+        *error = listed.error;
+        return false;
+      }
+      found = true;
+      for (const ZipEntry& entry : listed.entries) {
+        if (entry.directory || entry.name.rfind(prefix, 0) != 0) continue;
+        const std::string name = entry.name.substr(prefix.size());
+        if (name.find('/') == std::string::npos && name.size() > 3 &&
+            name.compare(name.size() - 3, 3, ".so") == 0) {
+          names->insert(name);
+        }
+      }
+    }
+    return found;
+  };
+  // The runtime registers librobloxwebrtc.so's imports itself.
+  std::set<std::string> known = {"libroblox.so", "librobloxwebrtc.so"};
+  std::set<std::string> shipped;
+  if (!list(reference_payload, &known) || !list(candidate_payload, &shipped)) {
+    return {};
+  }
+  std::vector<std::string> added;
+  std::set_difference(shipped.begin(), shipped.end(), known.begin(),
+                      known.end(), std::back_inserter(added));
+  return added;
+}
+
+bool LacksFmodBridge(const std::filesystem::path& compatibility_manifest) {
+  std::ifstream input(compatibility_manifest);
+  const nlohmann::json manifest = nlohmann::json::parse(input, nullptr, false);
+  if (!manifest.is_object() || !manifest.contains("profiles") ||
+      !manifest["profiles"].is_array() || manifest["profiles"].empty() ||
+      !manifest["profiles"][0].is_object()) {
+    return false;
+  }
+  return !manifest["profiles"][0].contains("fmod_output_device_bridge");
+}
+
+// The split APK ships librobloxwebrtc.so and the payload records none.
+bool MissesVoiceLibrary(const std::filesystem::path& payload) {
+  const PayloadIntegrityResult inspected = InspectPreparedPayload(payload);
+  if (!inspected || !inspected.metadata.webrtc_library_sha256.empty()) {
+    return false;
+  }
+  const std::string entry = "lib/" + std::string(compat::kGuestAbi) +
+                            "/librobloxwebrtc.so";
+  const ZipListResult listed =
+      ListZipEntries(payload / "sober_apk" / compat::kGuestSplitApkFile);
+  return listed && std::any_of(listed.entries.begin(), listed.entries.end(),
+                               [&](const ZipEntry& candidate) {
+                                 return candidate.name == entry;
+                               });
+}
+
+bool NeedsRepair(const PayloadStoreResult& current) {
+  if (current.host_abi_profile.empty()) return false;
+  return MissesVoiceLibrary(current.payload_directory) ||
+         LacksFmodBridge(current.compatibility_manifest);
+}
+
+PayloadStoreResult AddMissingVoiceLibrary(
+    const UpdatePaths& paths, const PayloadStoreResult& staged,
+    const ExpectedPayloadIdentity& identity,
+    const std::filesystem::path& workspace) {
+  if (!MissesVoiceLibrary(staged.payload_directory)) return staged;
+  const std::filesystem::path apks = staged.payload_directory / "sober_apk";
+  const std::filesystem::path split = apks / compat::kGuestSplitApkFile;
+  PayloadStoreResult result = staged;
+  StageTimer timer("restage-voice-library");
+  const PreparedPayload prepared = PreparePayloadFromArchives(
+      {apks / "base.apk", split}, identity, paths.signing_trust_manifest,
+      workspace, "restage");
+  if (!prepared) {
+    result.error = "cannot add librobloxwebrtc.so: " + prepared.error;
+    return result;
+  }
+  PayloadStore store(paths.data_root, paths.compatibility_manifest);
+  const PayloadStoreResult restaged = store.Stage(prepared.directory);
+  if (!restaged) {
+    result.error = "cannot add librobloxwebrtc.so: " + restaged.error;
+  } else if (restaged.payload_directory != staged.payload_directory) {
+    result.error = "restaged payload identity changed";
+  }
+  return result;
+}
+
+RuntimeLocation LocateRuntime(const std::filesystem::path& updater) {
+  const std::filesystem::path directory = updater.parent_path();
+  RuntimeLocation location;
+  location.launcher = directory / "mocktail";
+  const std::string library = directory.parent_path().filename().string();
+  if (directory.filename() == "mocktail" &&
+      (library == "lib" || library == "lib64" || library == "libexec")) {
+    const std::filesystem::path public_runtime =
+        directory.parent_path().parent_path() / "bin/mocktail";
+    std::error_code error;
+    if (std::filesystem::is_regular_file(public_runtime, error)) {
+      location.launcher = public_runtime;
+    }
+  }
+  // The runtime beside the updater is the same build without any wrapper.
+  std::error_code error;
+  location.binary = std::filesystem::is_regular_file(directory / "mocktail", error)
+                        ? directory / "mocktail"
+                        : location.launcher;
+  return location;
 }
 
 UpdateResult RunUpdate(const UpdatePaths& paths, const UpdateRequest& request,
@@ -819,6 +944,9 @@ UpdateResult RunUpdate(const UpdatePaths& paths, const UpdateRequest& request,
         active &&
         active.version_code < std::max(
             supported_version_code, StoredVersion(state["latest_seen"]).version_code);
+    result.outdated =
+        active &&
+        active.version_code < StoredVersion(state["latest_seen"]).version_code;
     state["message"] = result.message;
     state["error"] = result.error;
     state["stale"] = result.stale;
@@ -919,8 +1047,14 @@ UpdateResult RunUpdate(const UpdatePaths& paths, const UpdateRequest& request,
     return finish();
   }
   std::optional<ProviderVersion> latest_version;
-  if (request.startup_preflight) state["metadata_status"] = "deferred";
-  if (request.check_latest && !request.startup_preflight) {
+  // Startup skips discovery unless Roblox refuses the installed build.
+  const bool check_latest =
+      request.check_latest &&
+      (!request.startup_preflight || request.install_waiting);
+  if (request.startup_preflight && !check_latest) {
+    state["metadata_status"] = "deferred";
+  }
+  if (check_latest) {
     Progress(request.progress_fd, "Checking Roblox...");
     const ProviderVersion latest = [&] {
       StageTimer timer("check-latest");
@@ -962,8 +1096,23 @@ UpdateResult RunUpdate(const UpdatePaths& paths, const UpdateRequest& request,
   const bool nothing_newer =
       latest_version ? current.version_code >= latest_version->version_code
                      : request.startup_preflight;
-  if (current && nothing_newer &&
-      current.version_code >= preferred->version_code) {
+  const bool up_to_date = current && nothing_newer &&
+                          current.version_code >= preferred->version_code;
+  // Once per payload and runtime: a repair that cannot add the bridge, or
+  // fails probation, must not repeat on every launch.
+  const compat::BuildIdResult runtime_identity =
+      compat::ReadElfBuildId(paths.runtime_binary.string());
+  const nlohmann::json repair_marker = {
+      {"payload_id", current.payload_id},
+      {"runtime_build_id", runtime_identity.build_id}};
+  const bool repair = up_to_date && !request.download_only &&
+                      runtime_identity && installed &&
+                      installed.payload_id == current.payload_id &&
+                      !installed.host_abi_profile.empty() &&
+                      state.value("repair_attempted", nlohmann::json()) !=
+                          repair_marker &&
+                      NeedsRepair(current);
+  if (up_to_date && !repair) {
     result.payload_id = current.payload_id;
     result.message = "Roblox " + current.version_name + " is installed";
     if (!request.download_only) {
@@ -977,10 +1126,28 @@ UpdateResult RunUpdate(const UpdatePaths& paths, const UpdateRequest& request,
     }
     return finish();
   }
-  const std::vector<UpdateCandidatePlan> plans = PlanUpdateCandidates(
-      catalog.profiles, *preferred,
-      latest_version.has_value() ? &*latest_version : nullptr, current,
-      installed);
+  // A working Roblox starts at once; Home's Update installs the newer one.
+  if (request.startup_preflight && !request.install_waiting && current &&
+      !repair) {
+    result.payload_id = current.payload_id;
+    result.message = "Roblox " + current.version_name +
+                     " is installed; a newer Roblox waits for Update";
+    return finish();
+  }
+  std::vector<UpdateCandidatePlan> plans;
+  if (repair) {
+    UpdateCandidatePlan plan;
+    plan.identity = {current.version_name, current.version_code, std::nullopt};
+    plan.reuse_installed = true;
+    plan.origin = "repair";
+    plans.push_back(std::move(plan));
+    state["repair_attempted"] = repair_marker;
+  } else {
+    plans = PlanUpdateCandidates(
+        catalog.profiles, *preferred,
+        latest_version.has_value() ? &*latest_version : nullptr, current,
+        installed);
+  }
   if (plans.empty()) {
     if (!current) {
       result.error = "no Roblox payload is available to install";
@@ -1001,7 +1168,38 @@ UpdateResult RunUpdate(const UpdatePaths& paths, const UpdateRequest& request,
     std::filesystem::remove_all(workspace, filesystem_error);
   };
 
+  // Read at launch: a newer Roblox that this Nightcap build failed to run
+  // means Nightcap itself needs updating.
+  const auto note_rejected = [&](const Candidate& candidate) {
+    const compat::BuildIdResult runtime =
+        compat::ReadElfBuildId(paths.runtime_binary.string());
+    if (!runtime) return;
+    // An older build's record must not hide a newer one's.
+    const auto previous = state.find("latest_rejected");
+    if (previous != state.end() && previous->is_object() &&
+        previous->value("runtime_build_id", nlohmann::json()) ==
+            runtime.build_id &&
+        StoredVersion(*previous).version_code > candidate.staged.version_code) {
+      return;
+    }
+    state["latest_rejected"] = {
+        {"payload_id", candidate.staged.payload_id},
+        {"version_name", candidate.staged.version_name},
+        {"version_code", candidate.staged.version_code},
+        {"runtime_build_id", runtime.build_id}};
+  };
+  // Every candidate's reason, so a failed install shows each one.
   std::string blocked;
+  const auto block = [&](const std::string& reason) {
+    blocked += (blocked.empty() ? "" : "; ") + reason;
+  };
+  // Background runs that already have a working Roblox leave a build alone
+  // for a while after its download failed, so a blocked provider costs one
+  // request per kRetryAfter instead of one per launch.
+  const std::int64_t now = std::time(nullptr);
+  nlohmann::json& retry = RetryStore(&state, paths.data_root, now);
+  const bool back_off =
+      (request.startup_preflight || request.download_only) && current;
   std::size_t attempt = 0;
   // Includes a rejected payload: it stays staged so the next launch
   // recognises it instead of downloading it again.
@@ -1011,26 +1209,52 @@ UpdateResult RunUpdate(const UpdatePaths& paths, const UpdateRequest& request,
     const std::string description = PlanDescription(plan);
     ++attempt;
     Candidate candidate;
+    bool rederive_installed = false;
     if (plan.reuse_installed) {
       candidate.staged = installed;
       candidate.identity = plan.identity;
       candidate.exact_supported = plan.exact_supported;
       candidate.profile = installed.host_abi_profile;
       candidate.compatibility = installed.compatibility_manifest;
+      // Derived again from the shipped reference, which has the bridge.
+      if (!plan.exact_supported &&
+          LacksFmodBridge(installed.compatibility_manifest)) {
+        candidate.profile.clear();
+        candidate.compatibility.clear();
+        rederive_installed = true;
+      }
     } else {
       candidate =
           FindStagedCandidate(paths, plan.identity, plan.exact_supported);
+      const std::string download_key =
+          "download:" + std::to_string(plan.identity.version_code);
+      if (!candidate && back_off && retry.contains(download_key)) {
+        block(description + " was not downloaded again: it failed less than " +
+              std::to_string(kRetryAfter.count()) + " hours ago");
+        continue;
+      }
       if (!candidate) {
         save_phase("downloading");
         candidate = DownloadCandidate(
             &provider, &store, plan.identity, plan.exact_supported, paths,
             workspace / ("candidate-" + std::to_string(attempt)),
             request.progress_fd);
+        if (candidate) {
+          retry.erase(download_key);
+        } else {
+          RecordRetry(&retry, download_key, now, candidate.error);
+        }
       }
+    }
+    if (candidate) {
+      const PayloadStoreResult restaged = AddMissingVoiceLibrary(
+          paths, candidate.staged, candidate.identity,
+          workspace / ("restage-" + std::to_string(attempt)));
+      if (!restaged) candidate.error = restaged.error;
     }
     if (!candidate) {
       save_phase("blocked");
-      blocked = description + " could not be prepared: " + candidate.error;
+      block(description + " could not be prepared: " + candidate.error);
       continue;
     }
     examined.push_back(candidate.staged.payload_id);
@@ -1041,33 +1265,55 @@ UpdateResult RunUpdate(const UpdatePaths& paths, const UpdateRequest& request,
           {"version_name", candidate.staged.version_name},
           {"version_code", candidate.staged.version_code}};
     }
+    const std::string rejection_key =
+        RejectionKey(paths, candidate, request.canary_graphics_backend);
     const bool rejected =
         (request.startup_preflight || request.download_only) && current &&
-        RejectedForRuntime(paths, candidate, request.canary_graphics_backend);
+        !rejection_key.empty() && retry.contains(rejection_key);
     if (request.download_only && !rejected) {
       result.payload_id = current.payload_id;
       result.message = "Roblox " + candidate.staged.version_name +
-                       " is downloaded for the next launch";
+                       " is downloaded; Update on Home installs it";
       save_phase("ready");
       cleanup();
       return finish();
     }
     if (rejected) {
-      blocked = description + " already failed probation with this runtime";
+      note_rejected(candidate);
+      block(description + " cannot run with this Nightcap");
       continue;
     }
 
     save_phase("verifying");
     std::string candidate_error;
+    // Only a build Nightcap cannot run at all; a failed test launch is not.
     bool candidate_rejected = false;
-    bool retryable = false;
-    if (!candidate.exact_supported && candidate.profile.empty()) {
-      const ReferenceProfile reference =
-          ResolveReference(paths, installed, catalog.profiles, &provider,
-                           &store, workspace, request.progress_fd);
+    const auto check_libraries = [&](const std::filesystem::path& reference) {
+      const std::vector<std::string> added = NewNativeLibraries(
+          reference, candidate.staged.payload_directory, &candidate_error);
+      if (added.empty()) return;
+      candidate_error = "it ships native libraries Nightcap does not load:";
+      for (const std::string& name : added) candidate_error += " " + name;
+      candidate_rejected = true;
+    };
+    if (!candidate.exact_supported) {
+      check_libraries(paths.data_root / "payloads" /
+                      (std::to_string(preferred->version_code) + "-" +
+                       preferred->elf_build_id));
+    }
+    if (candidate_error.empty() && !candidate.exact_supported &&
+        candidate.profile.empty()) {
+      const ReferenceProfile reference = ResolveReference(
+          paths, rederive_installed ? PayloadStoreResult{} : installed,
+          catalog.profiles, &provider, &store, workspace,
+          request.progress_fd);
       if (!reference) {
         candidate_error = reference.error;
       } else {
+        // The preferred payload may not have been staged for the check above.
+        check_libraries(reference.library.parent_path());
+      }
+      if (candidate_error.empty() && reference) {
         HostAbiDerivationOptions derivation;
         derivation.reference_library = reference.library;
         derivation.reference_profile = reference.profile;
@@ -1095,33 +1341,51 @@ UpdateResult RunUpdate(const UpdatePaths& paths, const UpdateRequest& request,
       }
     }
     PayloadStoreResult promoted;
+    TestLaunch test;
     if (candidate_error.empty()) {
       promoted = PromoteCandidate(paths, request, candidate, &store,
-                                  &candidate_error, &retryable);
-      candidate_rejected = !candidate_error.empty() && !retryable;
+                                  &candidate_error, &test);
     }
     if (candidate_error.empty() && promoted) {
+      // Only a test that ran and passed clears an earlier failure.
+      const bool passed = request.run_canary && test.problem.empty();
+      if (test.failed) {
+        note_rejected(candidate);
+      } else if (passed && StoredVersion(state["latest_rejected"]).version_code <=
+                               promoted.version_code) {
+        state.erase("latest_rejected");
+      }
       result.changed = !current || current.payload_id != promoted.payload_id;
       result.payload_id = promoted.payload_id;
-      result.message =
-          candidate.exact_supported
-              ? "installed exact-supported Roblox " + promoted.version_name +
-                    " (" + std::to_string(promoted.version_code) + ")"
-              : "Roblox " + promoted.version_name + " (" +
-                    std::to_string(promoted.version_code) + ") passed two " +
-                    std::string(CanaryGraphicsBackendName(
-                        request.canary_graphics_backend)) +
-                    " graphics canaries and is current";
+      const std::string label = "Roblox " + promoted.version_name + " (" +
+                                std::to_string(promoted.version_code) + ")";
+      if (candidate.exact_supported) {
+        result.message = "installed exact-supported " + label;
+      } else if (passed) {
+        result.message = label + " passed two " +
+                         std::string(CanaryGraphicsBackendName(
+                             request.canary_graphics_backend)) +
+                         " graphics canaries and is current";
+      } else {
+        result.message = "installed " + label +
+                         (request.run_canary ? "" : " without a test launch");
+      }
+      if (!test.problem.empty()) result.message += "; " + test.problem;
       if (!blocked.empty()) result.message += "; " + blocked;
       result.message += CollectSupersededPayloads(&store, examined);
       cleanup();
       return finish();
     }
     if (candidate_rejected) {
-      RecordRejection(paths, candidate, request.canary_graphics_backend,
-                      candidate_error);
+      if (!rejection_key.empty()) {
+        RecordRetry(&retry, rejection_key, now, candidate_error);
+        // On disk now, as the marker file was: a crash before the end of the
+        // run must not run the same failing canary again.
+        (void)WriteStateFile(paths.data_root / "update.json", state);
+      }
+      note_rejected(candidate);
     }
-    blocked = description + " was rejected: " + candidate_error;
+    block(description + " was rejected: " + candidate_error);
   }
 
   cleanup();

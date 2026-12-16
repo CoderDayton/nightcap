@@ -5,9 +5,156 @@ Release notes on GitHub are taken from the matching section here.
 
 ## [Unreleased]
 
-### Added
+### VR
 
 - VR works on Roblox 2.748.1527 (build 22294).
+
+### Roblox
+
+- **One build for everyone:** updates install the newest Roblox. A failed test launch is logged, not undone.
+- **No waiting on updates at start:** Home shows a newer Roblox or Nightcap with an Update button. Updates
+  install at startup only once the installed build can no longer join.
+- **Overlay is back:** server notice, ping and FPS show again. Ping is blank when unmeasured.
+- **Fleasion and skies are gone:** Fleasion support, the Sky settings and the sky library are removed.
+
+### Install
+
+- **Self-update checks:** when the launcher opens and when a game closes.
+- **Download size:** Home shows it while Roblox isn't installed.
+
+### Launcher
+
+- **New launcher:** Home has a banner, four quick settings (Edit picks which) and your last three servers.
+- **Skip launcher:** in the launcher or Settings > Advanced. Restarts, links and `--play` skip it.
+- **Servers:** history by day; join by place ID, game page or server link, even mid-game.
+- **Server history:** kept in `servers.json`, private server codes included. `launcher.server_history` sets
+  how many: 20 by default, up to 100, 0 for none.
+- **Roblox links:** "Open Roblox links" in Settings > Advanced opens roblox.com Play and server links in
+  Nightcap. Private server share links work; a link that can't open says why.
+- **Appearance:** banner background (night scene, Off or your own picture) and window opacity, 50–100%.
+- **Own icons:** the Mac edition's icon set, the same on every desktop.
+
+### Input
+
+- **Camera drags:** the mouse stays captured 50 ms after right-click lets go, so the cursor no longer jumps.
+- **Input trace:** `NIGHTCAP_INPUT_TRACE=1` logs each input event and what Nightcap did with it.
+
+### Audio
+
+- The mic picked in Roblox's menu is saved to your settings.
+- The mic no longer sounds garbled in voice chat, including through filter sources such as DeepFilter.
+- Game sound stays at 48 kHz on outputs that prefer 44.1 kHz, instead of being resampled twice.
+- A chosen output or mic that is unplugged or renamed no longer stops Nightcap from starting; it uses the
+  default device instead.
+- Flatpak: SDL 3.4.22, so game sound or voice no longer cuts out after the default output changes.
+
+### Graphics
+
+- **lsfg-vk:** enabling its frame generation no longer leaves Roblox with no window.
+- **Fewer texture stutters:** streamed textures no longer stall frames on the CPU decode, and
+  texture bursts no longer stall frames making or freeing upload memory.
+
+## [0.6.1] - 2026-12-08
+
+### Changed
+
+- The settings window's sidebar says "Android edition" under the name, to tell it apart from the Mac app.
+- Runs Roblox 2.749.1427, and new installs start on it, from the download mirror. If it can't be downloaded
+  or fails its test launch, the updater installs 2.748.1527 instead, and tries 2.749 again at startup after
+  6 hours rather than on every launch. ARM64 stays on 2.748.1527.
+- Roblox 2.736, 2.742 and 2.746 are no longer supported.
+
+### Removed
+
+- `scripts/auto_update_roblox.sh`. `make update-auto` and the smoke tests use `mocktail_updater update`.
+  The `updates.launch_after_update` setting it read is ignored, with a warning.
+
+### Fixed
+
+- When no Roblox version can be installed, the error and session log name why each version was turned down,
+  not only the last one tried.
+- The AppImage finds the libraries a system Vulkan driver needs outside `/usr/lib`, such as Gentoo's LLVM
+  folder, instead of closing with "could not open the game window". If the driver still can't load, it
+  falls back to OpenGL.
+- A Roblox link Nightcap can't read, passed without `--launch-uri`, says why instead of "unknown argument".
+- Vulkan on Ivy Bridge, Haswell, Bay Trail and Cherry View Intel graphics no longer crashes at startup.
+  Textures there stay decoded instead of being compressed to BC7 on the GPU, which hung it.
+
+## [0.6.0] - 2026-12-04
+
+### Added
+
+- Settings > Discord can show your activity as Roblox's own Discord app instead of Nightcap's. Changing
+  the app or application ID applies while Roblox runs.
+
+#### Plugins
+
+- Early plugin support. JavaScript plugins live in a `plugins` folder next to `config.yaml`. Each runs
+  in its own sandbox with memory and CPU limits, only when you switch it on, and only with the
+  permissions you give it.
+- A Plugins page in Settings shows each plugin's status and recent output, switches it on or off, edits
+  its settings, and removes it.
+- Import a plugin from a folder or `.zip`. Nightcap checks it runs, shows what it can do and any risky
+  code, and installs it only if you agree. New plugins can start from a TypeScript starter.
+- Plugins can set FastFlags for your next launch. Your own `fflags.json` still wins.
+- Plugins can show up to two HUD panels over the game.
+- Plugins can read and change settings that apply while Roblox runs, if you allow it.
+- Plugins can see the Roblox version, your server's location, ping and FPS, and the song playing in
+  Spotify or another media player, if you allow it.
+- [docs/plugins](docs/plugins/README.md) covers writing a plugin, with a Now Playing example.
+
+### Fixed
+
+- Crash reports are complete more often. When two threads crash at once, the second waits for the first
+  report instead of cutting it off, and a stack overflow on one of Roblox's threads now leaves a report.
+- A closed pipe or socket, such as the session-log writer exiting, no longer closes Nightcap with no
+  crash report; the write fails and Nightcap carries on.
+- Nightcap no longer quits when it can't start a helper thread, such as under a Flatpak or systemd
+  thread limit. It logs the failure and carries on.
+- Voice chat connects again on Roblox 2.749, which moved it into a library Nightcap did not load. An
+  already downloaded 2.749 gets the library from its own APKs, with no new download.
+- The updater no longer moves to a Roblox build that loses a feature. A build fails its trial if it ships
+  a library Nightcap can't load, if Roblox fails to open one, or if it would lose the audio device menu.
+- Roblox 2.749 keeps the audio device menu; its device list moved within FMOD's object.
+- Icons no longer stay blank after moving quickly through the app. Thumbnail requests are paced to stay
+  under Roblox's rate limit; your own values for the two thumbnail flags still win.
+- Nix builds of Nightcap can now move to Roblox builds newer than the pinned one. The runtime always
+  carries an ELF build ID, and the updater reads it from the real binary instead of a package's wrapper.
+- Server-info overlay settings saved while Roblox is updating or loading now apply, instead of being
+  ignored until you change them again.
+- More settings apply while Roblox runs: audio devices, raw mouse input, stick deadzone, window title,
+  memory limit, and what Discord presence shows. Turning the microphone or presence on or off still
+  takes a restart.
+
+### Changed
+
+- The window shown while Nightcap downloads or tests Roblox now matches the settings window.
+
+## [0.5.7] - 2026-12-02
+
+### Added
+
+- Nightcap updates itself. It checks GitHub at most every 6 hours, and the AppImage installs a new
+  release in the background; the deb and Fedora rpm install it through pkexec. Settings has a new About
+  page with the version, Roblox build, Check/Update and links, and a version pill beside the name that
+  turns into Update when a release is out. `updates.nightcap` (`auto`, `notify` or `off`) picks how much
+  it does. Flatpak, Arch and Nix installs show their own update command to copy instead; on Arch it
+  names the AUR helper you have, or the `makepkg` steps without one.
+- Settings is always dark, in neutral greys with one muted violet accent.
+- When Roblox stops letting the installed version join and the newest one fails its test launch with
+  this Nightcap, Nightcap asks to update itself before starting. The AppImage then restarts on the new
+  release; a deb or rpm asks to be started again. Releases are checked against a signed `SHA256SUMS`
+  before anything is installed.
+
+### Fixed
+
+- With Vulkan on NVIDIA under Wayland, joining a game no longer crashes when the window changes size
+  during the join. Since 0.5.6, the join left two Vulkan surfaces on the window; Nightcap now keeps one
+  surface for the window and gives it back to Roblox each time.
+- Resizing the window while a game loads no longer sends you back to the home screen. The new size now
+  goes to the game once it has started.
+
+## [0.5.6] - 2026-12-01
 
 ### Changed
 
@@ -17,8 +164,8 @@ Release notes on GitHub are taken from the matching section here.
   `HttpTraceError` line, so a refused action such as blocking a player says why. Each text is logged once.
 - `scripts/auto_update_roblox.sh` downloads its fallback Roblox version from APKPure like every other
   download, instead of a pinned Uptodown copy.
-- The Nix package is named `nightcap`, builds on aarch64 and uses current nixpkgs. Vulkan-Headers moved to
-  1.4.369.
+- The Nix package is named `nightcap`, builds on aarch64, uses current nixpkgs and lists only Linux
+  platforms. Vulkan-Headers moved to 1.4.369.
 
 ### Fixed
 
@@ -32,6 +179,21 @@ Release notes on GitHub are taken from the matching section here.
   where the driver is slow to destroy the old swapchain. Nightcap now waits at most 100 ms for a destroy
   and finishes slow ones in the background, so the first resize no longer freezes either. Quick resizes
   and window rebuilds no longer wait for those background destroys.
+- With Vulkan, joining a game no longer freezes for about 44 seconds on laptops where NVIDIA's driver is
+  slow to replace a swapchain (seen with PRIME on X11). Nightcap now gives Roblox its existing swapchain
+  back when it rebuilds one that has not changed, so the driver never replaces it.
+- With Vulkan, Nightcap no longer lands on the slow software renderer (lavapipe) when it cannot pin a GPU
+  driver. If no hardware Vulkan device exists at all, it starts with the OpenGL backend instead of
+  showing a blank window; `VK_DRIVER_FILES` forces Vulkan.
+- Older Intel GPUs (Haswell, Broadwell) get a Vulkan device when both ANV and hasvk are installed.
+  Nightcap also finds GPU drivers on NixOS and in Flatpak, accepts AMDVLK, and skips a GPU passed
+  through to a VM.
+- On AMD and Intel, `DRI_PRIME` and Mesa's GPU choice on laptops with two GPUs work again, and
+  Intel-only Mesa settings are no longer applied to AMD.
+- Pasting into a Roblox TextBox no longer stalls the game while the program that owns the clipboard is
+  slow to answer.
+- On a busy Wayland compositor, or with a Sway or Hyprland window rule, Nightcap no longer quits when the
+  window takes longer than usual to appear.
 - On FreeBSD, Roblox downloads no longer fail with "error adding trust anchors" in a Fedora userspace.
 - On FreeBSD, sound plays through `/dev/dsp` without an `asound.conf`, once `alsa-plugins-oss` is installed
   in the Linux userspace. An existing `~/.asoundrc` or `/etc/asound.conf` is still used.
@@ -39,6 +201,7 @@ Release notes on GitHub are taken from the matching section here.
   breaks shader loading, and shows the `nullfs` mount that fixes it.
 - On FreeBSD, KDE on X11 keeps compositing while Nightcap runs. Nightcap no longer asks X11 to bypass the
   compositor there; `SDL_VIDEO_X11_NET_WM_BYPASS_COMPOSITOR=1` turns the request back on.
+- Nightcap builds on musl systems such as Chimera Linux again.
 
 ## [0.5.5] - 2026-11-27
 
@@ -714,7 +877,11 @@ First Nightcap release, forked from komaruworld/mocktail.
 - The FMOD output-device bridge is optional, so the updater no longer fails without it.
 - The AppImage build no longer fails on stale checksums for the slimmed Arch packages.
 
-[Unreleased]: https://github.com/CoderDayton/nightcap/compare/v0.5.5...HEAD
+[Unreleased]: https://github.com/CoderDayton/nightcap/compare/v0.6.1...HEAD
+[0.6.1]: https://github.com/CoderDayton/nightcap/releases/tag/v0.6.1
+[0.6.0]: https://github.com/CoderDayton/nightcap/releases/tag/v0.6.0
+[0.5.7]: https://github.com/CoderDayton/nightcap/releases/tag/v0.5.7
+[0.5.6]: https://github.com/CoderDayton/nightcap/releases/tag/v0.5.6
 [0.5.5]: https://github.com/CoderDayton/nightcap/releases/tag/v0.5.5
 [0.5.4]: https://github.com/CoderDayton/nightcap/releases/tag/v0.5.4
 [0.5.3]: https://github.com/CoderDayton/nightcap/releases/tag/v0.5.3

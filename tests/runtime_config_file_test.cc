@@ -397,14 +397,17 @@ TEST(RuntimeConfigBootstrapTest,
            "starts with\n  "
            "# APKPure. Supported values: auto, apk-pure.\n  "
            "source: apk-pure",
-           "# Reserved for desktop update integrations. `mocktail_updater` "
-           "itself never\n  # launches another process after changing the "
-           "active payload.\n  launch_after_update: false",
+           "# String (default: auto): Nightcap's own updates. auto checks "
+           "GitHub at\n  # most every 6 hours and an AppImage installs a new "
+           "release by itself;\n  # notify only checks; off never asks "
+           "GitHub. A Roblox build that needs\n  # a newer Nightcap still "
+           "shows the update dialog.\n  nightcap: auto",
        }) {
     EXPECT_NE(defaults.find(documented_setting), std::string::npos)
         << documented_setting;
   }
   EXPECT_EQ(defaults.find("testing_latest_only"), std::string::npos);
+  EXPECT_EQ(defaults.find("launch_after_update"), std::string::npos);
 }
 
 TEST(RuntimeConfigBootstrapTest, PreservesExistingRegularFile) {
@@ -563,6 +566,103 @@ input:
               std::string::npos)
         << bad;
   }
+}
+
+TEST(RuntimeConfigFileTest, ServerHistoryKeepsTwentyByDefaultAndLoadsFromYaml) {
+  TemporaryDirectory defaulted_directory;
+  const RuntimeConfigLoadResult defaulted = LoadRuntimeConfig(
+      MapEnvironment(), defaulted_directory.Write("version: 1\n"));
+  ASSERT_TRUE(defaulted) << defaulted.error;
+  EXPECT_EQ(defaulted.config.server_history(), 20);
+
+  for (const int servers : {0, 5, 100}) {
+    TemporaryDirectory directory;
+    const RuntimeConfigLoadResult loaded = LoadRuntimeConfig(
+        MapEnvironment(),
+        directory.Write("version: 1\nlauncher:\n  server_history: " +
+                        std::to_string(servers) + "\n"));
+    ASSERT_TRUE(loaded) << loaded.error;
+    EXPECT_EQ(loaded.config.server_history(), servers);
+  }
+
+  for (const char* bad : {"101", "-1", "2.5", "off"}) {
+    TemporaryDirectory directory;
+    const RuntimeConfigLoadResult invalid = LoadRuntimeConfig(
+        MapEnvironment(),
+        directory.Write(std::string("version: 1\nlauncher:\n  server_history: ") +
+                        bad + "\n"));
+    EXPECT_NE(Why(invalid).find("launcher.server_history"), std::string::npos)
+        << bad;
+  }
+}
+
+TEST(RuntimeConfigFileTest, LauncherShowsByDefaultAndTakesQuickSettings) {
+  TemporaryDirectory defaulted_directory;
+  const RuntimeConfigLoadResult defaulted = LoadRuntimeConfig(
+      MapEnvironment(), defaulted_directory.Write("version: 1\n"));
+  ASSERT_TRUE(defaulted) << defaulted.error;
+  EXPECT_FALSE(defaulted.config.open_game_directly());
+
+  TemporaryDirectory directory;
+  const RuntimeConfigLoadResult loaded = LoadRuntimeConfig(
+      MapEnvironment(),
+      directory.Write("version: 1\nlauncher:\n  open_game_directly: true\n"
+                      "  quick_settings: overlay.fps,overlay.ping\n"));
+  ASSERT_TRUE(loaded) << loaded.error;
+  EXPECT_TRUE(loaded.config.open_game_directly());
+
+  TemporaryDirectory bad_switch;
+  EXPECT_NE(Why(LoadRuntimeConfig(MapEnvironment(),
+                                  bad_switch.Write("version: 1\nlauncher:\n"
+                                                   "  open_game_directly: "
+                                                   "maybe\n")))
+                .find("launcher.open_game_directly"),
+            std::string::npos);
+  TemporaryDirectory bad_list;
+  EXPECT_NE(Why(LoadRuntimeConfig(MapEnvironment(),
+                                  bad_list.Write("version: 1\nlauncher:\n"
+                                                 "  quick_settings: "
+                                                 "\"overlay.fps; rm\"\n")))
+                .find("launcher.quick_settings"),
+            std::string::npos);
+}
+
+TEST(RuntimeConfigFileTest, LoadsTheWindowOpacity) {
+  TemporaryDirectory directory;
+  const RuntimeConfigLoadResult loaded = LoadRuntimeConfig(
+      MapEnvironment(),
+      directory.Write("version: 1\nlauncher:\n  window_opacity: 85\n"));
+  EXPECT_TRUE(Clean(loaded)) << Why(loaded);
+  TemporaryDirectory too_low;
+  EXPECT_NE(Why(LoadRuntimeConfig(MapEnvironment(),
+                                  too_low.Write("version: 1\nlauncher:\n"
+                                                "  window_opacity: 30\n")))
+                .find("launcher.window_opacity must be"),
+            std::string::npos);
+}
+
+TEST(RuntimeConfigFileTest, LoadsTheHomeBackground) {
+  TemporaryDirectory directory;
+  const RuntimeConfigLoadResult loaded = LoadRuntimeConfig(
+      MapEnvironment(),
+      directory.Write("version: 1\nlauncher:\n  home_background: custom\n"
+                      "  home_background_image: /home/a/dusk.jpg\n"));
+  EXPECT_TRUE(Clean(loaded)) << Why(loaded);
+
+  TemporaryDirectory bad_choice;
+  EXPECT_NE(Why(LoadRuntimeConfig(MapEnvironment(),
+                                  bad_choice.Write("version: 1\nlauncher:\n"
+                                                   "  home_background: "
+                                                   "neon\n")))
+                .find("launcher.home_background must be"),
+            std::string::npos);
+  TemporaryDirectory relative;
+  EXPECT_NE(Why(LoadRuntimeConfig(MapEnvironment(),
+                                  relative.Write("version: 1\nlauncher:\n"
+                                                 "  home_background_image: "
+                                                 "dusk.jpg\n")))
+                .find("launcher.home_background_image"),
+            std::string::npos);
 }
 
 TEST(RuntimeConfigFileTest, SystemCursorDefaultsOffAndLoadsFromYaml) {
@@ -1856,75 +1956,17 @@ TEST(RuntimeConfigFileTest, RejectsMalformedYaml) {
   EXPECT_NE(loaded.error.find("invalid YAML"), std::string::npos);
 }
 
-TEST(RuntimeConfigFileTest, FleasionRoutesThroughConfiguredLoopbackPort) {
+TEST(RuntimeConfigFileTest, AnOldFleasionSectionLoadsAndDoesNothing) {
   TemporaryDirectory temporary;
   const auto file = temporary.Write(
-      "integrations:\n  fleasion:\n    enabled: true\n    proxy_mode: env\n"
-      "    proxy_port: 59443\n    ca_certificate: /tmp/fleasion-ca.crt\n");
-  auto loaded = LoadRuntimeConfig(MapEnvironment(), file);
-  ASSERT_TRUE(loaded) << loaded.error;
-  EXPECT_TRUE(loaded.config.fleasion_enabled());
-  ASSERT_TRUE(loaded.config.network_proxy());
-  EXPECT_EQ(loaded.config.network_proxy()->host, "127.0.0.1");
-  EXPECT_EQ(loaded.config.network_proxy()->port, 59443);
-  EXPECT_EQ(*loaded.config.fleasion_ca_certificate(), "/tmp/fleasion-ca.crt");
-  loaded = LoadRuntimeConfig(MapEnvironment({{"MOCKTAIL_FLEASION_ENABLED", "0"}}), file);
-  ASSERT_TRUE(loaded) << loaded.error;
-  EXPECT_FALSE(loaded.config.fleasion_enabled());
-  EXPECT_FALSE(loaded.config.network_proxy());
-}
-
-TEST(RuntimeConfigFileTest, FleasionRejectsInvalidConfigurationAndProxyConflicts) {
-  TemporaryDirectory temporary;
-  for (const char* setting : {"proxy_port: 0", "proxy_port: 65536", "proxy_port: 123x",
-                              "proxy_mode: invalid", "ca_certificate: relative.pem"}) {
-    const auto file = temporary.Write(std::string(
-        "integrations:\n  fleasion:\n    enabled: true\n    ") + setting + "\n");
-    EXPECT_FALSE(LoadRuntimeConfig(MapEnvironment(), file)) << setting;
-  }
-  const auto file = temporary.Write("integrations:\n  fleasion:\n    enabled: true\n");
-  EXPECT_FALSE(LoadRuntimeConfig(MapEnvironment({{"MOCKTAIL_USE_SYSTEM_PROXY", "1"}}), file));
-  EXPECT_FALSE(LoadRuntimeConfig(MapEnvironment({{"MOCKTAIL_HTTP_PROXY_HOST", "other"},
-                                                {"MOCKTAIL_HTTP_PROXY_PORT", "3128"}}), file));
-}
-
-TEST(RuntimeConfigFileTest, FleasionEnvironmentRoundTripsAndHostsModeDoesNotSetProxy) {
-  TemporaryDirectory temporary;
-  const auto file = temporary.Write("integrations:\n  fleasion:\n    enabled: true\n"
-                                     "    proxy_mode: hosts\n");
+      "version: 1\nintegrations:\n  fleasion:\n    enabled: true\n"
+      "    proxy_mode: env\n    proxy_port: 59443\n"
+      "    ca_certificate: /tmp/fleasion-ca.crt\n"
+      "    clear_cache_on_launch: true\n");
   const auto loaded = LoadRuntimeConfig(MapEnvironment(), file);
-  ASSERT_TRUE(loaded) << loaded.error;
+  EXPECT_TRUE(Clean(loaded)) << Why(loaded);
+  // Fleasion's proxy mode used to route Roblox through this port.
   EXPECT_FALSE(loaded.config.network_proxy());
-  std::string error;
-  ASSERT_TRUE(ExportRuntimeConfigEnvironment(loaded.config, &error)) << error;
-  const auto resolved = RuntimeConfig::FromEnvironment(ProcessEnvironment());
-  EXPECT_TRUE(resolved.fleasion_enabled());
-  EXPECT_TRUE(resolved.fleasion_valid());
-  EXPECT_EQ(resolved.fleasion_proxy_mode(), "hosts");
-  ASSERT_TRUE(ExportRuntimeConfigEnvironment(RuntimeConfig::FromEnvironment(MapEnvironment()), &error));
-}
-
-TEST(RuntimeConfigFileTest, FleasionCanClearTheRobloxCacheOnLaunch) {
-  TemporaryDirectory temporary;
-  auto file = temporary.Write("integrations:\n  fleasion:\n    enabled: true\n");
-  auto loaded = LoadRuntimeConfig(MapEnvironment(), file);
-  ASSERT_TRUE(loaded) << loaded.error;
-  EXPECT_FALSE(loaded.config.fleasion_clear_cache_on_launch());
-
-  file = temporary.Write("integrations:\n  fleasion:\n    enabled: true\n"
-                         "    clear_cache_on_launch: true\n");
-  loaded = LoadRuntimeConfig(MapEnvironment(), file);
-  ASSERT_TRUE(loaded) << loaded.error;
-  EXPECT_TRUE(loaded.config.fleasion_clear_cache_on_launch());
-  std::string error;
-  ASSERT_TRUE(ExportRuntimeConfigEnvironment(loaded.config, &error)) << error;
-  EXPECT_TRUE(RuntimeConfig::FromEnvironment(ProcessEnvironment())
-                  .fleasion_clear_cache_on_launch());
-  ASSERT_TRUE(ExportRuntimeConfigEnvironment(RuntimeConfig::FromEnvironment(MapEnvironment()), &error));
-
-  file = temporary.Write("integrations:\n  fleasion:\n    enabled: true\n"
-                         "    clear_cache_on_launch: sometimes\n");
-  EXPECT_FALSE(Clean(LoadRuntimeConfig(MapEnvironment(), file)));
 }
 
 }  // namespace

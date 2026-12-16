@@ -15,8 +15,8 @@ included.
 By default Nightcap changes nothing inside Roblox's code. A few optional
 features change how the client looks, and they do it in memory while it runs:
 
-- A font or sky picked in Settings → Appearance.
-- Custom assets (cursors, fonts and sky from the asset folder).
+- A font picked in Settings → Appearance.
+- Custom assets (cursors and fonts from the asset folder).
 - System cursor and Desktop-drawn game cursor in Settings → Input.
 
 Each one first checks that the code matches the exact Roblox build it was made
@@ -69,6 +69,22 @@ address at ipinfo.io once per new server. Only the server's address is sent.
 With the popup off, nothing is looked up, even with the frame rate or ping
 shown.
 
+While the ping is shown, Nightcap times a small STUN request once a second to
+Roblox's STUN server next to your game server, where the datacentre has one.
+Elsewhere no ping is shown.
+
+## Play on roblox.com only says to download Roblox
+
+Some privacy-focused Firefox-based browsers, such as Mullvad Browser and
+Waterfox, block websites from opening other apps. Roblox's page then shows
+its download prompt, and Nightcap never starts. Open `about:config` and add
+these two booleans:
+
+- `network.protocol-handler.external.roblox-player` = `true`
+- `network.protocol-handler.warn-external.roblox-player` = `true`
+
+Play then asks to open the link, and Nightcap starts.
+
 ## Where can I find logs for a bug report?
 
 Nightcap saves logs automatically. Reproduce the issue, close Nightcap, and
@@ -113,7 +129,9 @@ Run the `getent` check again, then relaunch Nightcap.
 ## The update cannot reach the download server
 
 Nightcap downloads Roblox from APKPure. Some internet providers, schools and
-workplaces block it. To check, run:
+workplaces block it. When a new install can't reach APKPure, Nightcap installs
+the previous Roblox version from GitHub instead, and moves to the newest one
+once APKPure is reachable. To check, run:
 
 ```sh
 curl -sSI https://api.pureapk.com
@@ -124,7 +142,7 @@ The first is where Nightcap checks for updates, the second is where the
 download comes from. Each should print an `HTTP/` line; any status, even
 `403`, means the server is reachable. If either prints a curl error instead, or
 only works with a VPN, your network is blocking it. Connect
-a VPN or another network and launch Nightcap once to download Roblox. After
+a VPN or another network and launch Nightcap once to get the newest Roblox. After
 that, Nightcap starts without it and keeps your installed Roblox until the next
 update.
 
@@ -136,33 +154,7 @@ they load. If textures are still black, turn off **Compress Textures** too;
 that uses more video memory, and Nightcap still compresses new textures while
 the GPU is low on it.
 
-## How do I use Fleasion?
-
-Install [Sober](https://flathub.org/apps/org.vinegarhq.Sober) first, even if
-you don't play through it. On Linux, Fleasion stops its proxy in both Env Proxy
-and Hosts mode when it finds no Sober install to add its certificate to.
-
-1. Start Fleasion and leave it running.
-2. In Nightcap's Settings, turn on **Use Fleasion** and **Clear Roblox cache on
-   launch**. Without the cache clear, Roblox keeps showing assets it already
-   downloaded.
-3. Start Nightcap.
-
-If the Fleasion badge in Settings says **Needs Sober**, Sober isn't installed.
-Older builds say **Not running** instead.
-
-Also add this flag in **Advanced → FFlag overrides** (see
-[FFLAGS.md](docs/FFLAGS.md)). Without it, Roblox 2.746 rejects Fleasion's
-certificate and no replaced assets load. Newer builds set it for you, and
-having it in your overrides as well does no harm.
-
-```json
-{
-  "DFFlagHttpUseEmbeddedCaCerts": false
-}
-```
-
-## Can I use mitmproxy or another proxy instead of Fleasion?
+## Can I use mitmproxy or another proxy?
 
 Yes. Roblox has to trust the proxy's certificate, so give Nightcap a CA bundle
 that holds it. For mitmproxy on its default port:
@@ -177,7 +169,7 @@ that holds it. For mitmproxy on its default port:
 
 3. In Settings → Network, set **Fixed proxy** to `127.0.0.1:8080` and
    **CA bundle (PEM)** to the full path of that file, for example
-   `/home/you/.config/mocktail/cacert.pem`. Leave **Use Fleasion** off.
+   `/home/you/.config/mocktail/cacert.pem`.
 
 Older builds also need `"DFFlagHttpUseEmbeddedCaCerts": false` in
 **Advanced → FFlag overrides**. Without it Roblox ignores the bundle and shows
@@ -199,7 +191,7 @@ after Roblox added measures against running multiple clients.
 
 Yes, as an experiment. VR lives on Nightcap's `vr` branch and is not in the
 releases yet. It works on Roblox 2.742.1059 (build 3222), 2.746.1266 (build
-20836), and 2.748.1527 (build 22294).
+20836) and 2.748.1527 (build 22294), not yet on 2.749.
 Install the [build dependencies](README.md#building), then switch to that
 branch and build:
 

@@ -32,6 +32,10 @@ class RobloxOutputDeviceBridge final {
   void Shutdown();
   bool installed() const { return installed_; }
   bool active() const { return active_; }
+  // Marks a device switched from outside the in-game menu as its selection.
+  static void NoteHostDevice(std::uint32_t device_id, bool input);
+  // Told the `audio.input_device` value of a microphone picked in game.
+  static void SetInputPickObserver(void (*observer)(const std::string&));
 
  private:
   struct MenuDevice {

@@ -1,6 +1,7 @@
 #include "compat/crash_reporter.h"
 
 #include <fcntl.h>
+#include <sys/mman.h>
 #include <sys/prctl.h>
 #include <sys/syscall.h>
 #include <ucontext.h>
@@ -12,6 +13,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <ctime>
 
 namespace mocktail::compat {
 namespace {
@@ -34,6 +36,8 @@ struct Mapping {
 
 std::atomic<bool> g_installed{false};
 std::atomic<bool> g_reported{false};
+std::atomic<bool> g_report_done{false};
+std::atomic<long> g_reporter_tid{0};
 std::atomic<int> g_guest_calls{0};
 struct sigaction g_guest[kSignalSlots];
 std::atomic<bool> g_guest_set[kSignalSlots];
@@ -333,10 +337,26 @@ void ResetAndResend(int signal_number, const siginfo_t* info) {
   }
 }
 
+// A second crashing thread would otherwise kill the process mid-report.
+void WaitForReport() {
+  constexpr timespec kStep{0, 10'000'000};
+  for (int step = 0; step < 200; ++step) {
+    if (g_report_done.load(std::memory_order_acquire)) {
+      return;
+    }
+    nanosleep(&kStep, nullptr);
+  }
+}
+
 void HandleCrash(int signal_number, siginfo_t* info, void* context) {
   const int saved_errno = errno;
+  const long tid = static_cast<long>(syscall(SYS_gettid));
   if (!g_reported.exchange(true, std::memory_order_acq_rel)) {
+    g_reporter_tid.store(tid, std::memory_order_release);
     Report(signal_number, info, context);
+    g_report_done.store(true, std::memory_order_release);
+  } else if (g_reporter_tid.load(std::memory_order_acquire) != tid) {
+    WaitForReport();
   }
   if (signal_number > 0 && signal_number < kSignalSlots &&
       g_guest_set[signal_number].load(std::memory_order_acquire) &&
@@ -438,6 +458,69 @@ bool InstallCrashReporter() {
   }
   g_installed.store(true, std::memory_order_release);
   return true;
+}
+
+namespace {
+
+void IgnoreSignal(int) {}
+
+constexpr std::size_t kThreadAltStackSize = 64 * 1024;
+
+class ThreadAltStack {
+ public:
+  ThreadAltStack() {
+    stack_t current{};
+    if (sigaltstack(nullptr, &current) != 0 ||
+        (current.ss_flags & SS_DISABLE) == 0) {
+      return;
+    }
+    void* const memory =
+        mmap(nullptr, kThreadAltStackSize, PROT_READ | PROT_WRITE,
+             MAP_PRIVATE | MAP_ANONYMOUS | MAP_STACK, -1, 0);
+    if (memory == MAP_FAILED) {
+      return;
+    }
+    stack_t stack{};
+    stack.ss_sp = memory;
+    stack.ss_size = kThreadAltStackSize;
+    if (sigaltstack(&stack, nullptr) != 0) {
+      munmap(memory, kThreadAltStackSize);
+      return;
+    }
+    memory_ = memory;
+  }
+
+  ~ThreadAltStack() {
+    if (memory_ == nullptr) {
+      return;
+    }
+    stack_t off{};
+    off.ss_flags = SS_DISABLE;
+    sigaltstack(&off, nullptr);
+    munmap(memory_, kThreadAltStackSize);
+  }
+
+  ThreadAltStack(const ThreadAltStack&) = delete;
+  ThreadAltStack& operator=(const ThreadAltStack&) = delete;
+
+ private:
+  void* memory_ = nullptr;
+};
+
+}
+
+void InstallThreadCrashStack() {
+  // Freed at thread exit, by return or pthread_exit alike.
+  thread_local ThreadAltStack stack;
+  (void)stack;
+}
+
+bool IgnoreBrokenPipes() {
+  struct sigaction action {};
+  action.sa_handler = IgnoreSignal;  // execve resets a handler; not SIG_IGN.
+  action.sa_flags = SA_RESTART;
+  sigemptyset(&action.sa_mask);
+  return sigaction(SIGPIPE, &action, nullptr) == 0;
 }
 
 }

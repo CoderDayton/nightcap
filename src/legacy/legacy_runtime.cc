@@ -54,12 +54,14 @@
 #include "compat/guest_abi.h"
 #include "compat/host_abi_experiment.h"
 #include "compat/host_abi_profile.h"
-#include "compat/host_allocator_bridge.h"
 #include "jnivm/jnivm.h"
 #include "legacy/jni_onload_watchdog.h"
 #include "legacy/legacy_runtime.h"
 #include "libc_shim/libc_shim.h"
 #include "linker/linker.h"
+#include "mocktail/audio/roblox_output_device_bridge.h"
+#include "runtime/runtime_config_store.h"
+#include "mocktail/audio/sdl_audio_capture.h"
 #include "mocktail/audio/sdl_audio_sink.h"
 #include "mocktail/graphics/bionic_egl_bridge.h"
 #include "mocktail/graphics/chrome_trace_writer.h"
@@ -69,7 +71,9 @@
 #include "runtime/display_size.h"
 #include "runtime/environment.h"
 #include "runtime/discord_rpc.h"
+#include "plugins/nightcap/nightcap_plugins.h"
 #include "runtime/failure_dialog.h"
+#include "runtime/server_history_recorder.h"
 #include "runtime/server_info_overlay.h"
 #include "runtime/luau_codegen_switch.h"
 #include "runtime/jnivm_platform_web_callbacks.h"
@@ -79,7 +83,6 @@
 #include "runtime/custom_font.h"
 #include "runtime/roblox_cookie_store.h"
 #include "runtime/roblox_cursor_hook.h"
-#include "runtime/roblox_sky_hook.h"
 #include "runtime/roblox_http_failure_body_hook.h"
 #include "runtime/roblox_app_lifecycle.h"
 #include "runtime/roblox_capability_resolver.h"
@@ -156,7 +159,6 @@ thread_local volatile sig_atomic_t g_post_client_settings_recovery_in_progress =
 constexpr sig_atomic_t kStage6RecoveryInactive = 0;
 constexpr sig_atomic_t kStage6RecoveryInline = 1;
 
-static uintptr_t NullVtableStub();
 
 using JniOnLoadFn = jint (*)(JavaVM*, void*);
 using NativeGameGlobalInitFn = void (*)(JNIEnv*, jclass);
@@ -1509,17 +1511,18 @@ void PrintNativeBypass(const char* name, const char* flag) {
 }
 
 
-// Free counterpart for host-owned allocations. Pointers without the Mocktail
-// alloc header are ignored so native freelist walks do not touch uninit state
-// after constructors are skipped on the host.
-
-
 mocktail::compat::HostAbiExperimentResult g_host_abi_install_result;
 bool g_host_abi_install_attempted = false;
 
 bool HostAbiExperimentRequested() {
   return g_allow_host_abi_bridges.load(std::memory_order_acquire) &&
          !IsDisabled("MOCKTAIL_HOST_ABI_BRIDGES");
+}
+
+// Roblox's own mimalloc is in use exactly when the profile installed.
+bool HostAbiInstalled() {
+  return g_host_abi_install_attempted &&
+         static_cast<bool>(g_host_abi_install_result);
 }
 
 bool InstallActiveHostAbiExperiment(uintptr_t libroblox_base) {
@@ -1541,36 +1544,8 @@ bool InstallActiveHostAbiExperiment(uintptr_t libroblox_base) {
     return false;
   }
 
-  const mocktail::compat::HostAbiBridgeTargets targets{
-      reinterpret_cast<void*>(&mocktail::compat::HostAllocate),
-      reinterpret_cast<void*>(&mocktail::compat::HostReallocate),
-      reinterpret_cast<void*>(&mocktail::compat::HostAlignedAllocate),
-      reinterpret_cast<void*>(&mocktail::compat::HostFree),
-      reinterpret_cast<void*>(&mocktail::compat::HostUsableSize),
-      reinterpret_cast<void*>(&mocktail::compat::HostAllocatorObjectAllocate),
-      reinterpret_cast<void*>(&NullVtableStub),
-  };
-  const char* allocator_bridge_override =
-      std::getenv("MOCKTAIL_HOST_ALLOCATOR_BRIDGES");
-  const mocktail::compat::HostAllocatorStrategy allocator_strategy =
-      profile->ResolveAllocatorStrategy(
-          allocator_bridge_override != nullptr,
-          IsEnabled("MOCKTAIL_HOST_ALLOCATOR_BRIDGES"));
-  const bool install_allocator_bridges =
-      allocator_strategy ==
-      mocktail::compat::HostAllocatorStrategy::kHostBridges;
-  const mocktail::compat::HostAbiExperimentOptions options{
-      install_allocator_bridges,
-      install_allocator_bridges &&
-          !IsDisabled("MOCKTAIL_HOST_ALLOCATOR_OBJECT"),
-      install_allocator_bridges && !IsDisabled("MOCKTAIL_HOST_EMPTY_STRING"),
-      install_allocator_bridges &&
-          !IsDisabled("MOCKTAIL_HOST_ALLOC_ARENA_INIT"),
-      install_allocator_bridges &&
-          !IsDisabled("MOCKTAIL_HOST_JNI_SINGLETON_SEED"),
-  };
-  g_host_abi_install_result = mocktail::compat::InstallHostAbiExperiment(
-      libroblox_base, *profile, targets, options);
+  g_host_abi_install_result =
+      mocktail::compat::InstallHostAbiExperiment(libroblox_base, *profile);
   return static_cast<bool>(g_host_abi_install_result);
 }
 
@@ -1585,9 +1560,6 @@ bool InitializeActiveHostAbiThread() {
   }
   return mocktail::compat::InitializeHostAbiThread(g_libroblox_base, *profile);
 }
-
-
-static uintptr_t NullVtableStub() { return 0; }
 
 bool OffsetListContains(const char* skip_list, uintptr_t offset) {
   if (skip_list == nullptr || *skip_list == '\0') {
@@ -1822,19 +1794,14 @@ extern "C" void MocktailConstructorWrapper() {
   }
   const mocktail::compat::HostAbiProfile* active_host_profile =
       g_active_host_abi_profile.load(std::memory_order_acquire);
-  const bool use_native_mimalloc =
-      g_host_abi_install_attempted &&
-      g_host_abi_install_result.uses_native_mimalloc;
+  const bool use_native_mimalloc = HostAbiInstalled();
   if (g_allow_host_constructor_replay.load(std::memory_order_acquire) &&
       active_host_profile != nullptr &&
-      !(use_native_mimalloc
-            ? active_host_profile->AllowsNativeMimallocConstructor(idx)
-            : active_host_profile->AllowsConstructor(idx))) {
+      !active_host_profile->AllowsNativeMimallocConstructor(idx)) {
     ++g_libroblox_ctor_skipped_range_count;
     if (trace_constructor) {
-      std::cout << "  [ctor] [" << idx << "] Skipped by typed "
-                << (use_native_mimalloc ? "native Mimalloc" : "host bridge")
-                << " run ranges.\n"
+      std::cout << "  [ctor] [" << idx
+                << "] Skipped by typed native Mimalloc run ranges.\n"
                 << std::flush;
     }
     MaybePrintLibRobloxConstructorSummary(idx);
@@ -2011,6 +1978,82 @@ std::string FetchCursorPicture(void* context, const std::string& content) {
       content);
 }
 
+// An input of "disabled" is the microphone switch, which waits for a restart.
+void ApplyLiveAudioDevice(const std::string& name, bool input) {
+  using namespace mocktail::audio;
+  std::uint32_t id = 0;
+  std::string resolved;
+  mocktail::Status status;
+  if (input) {
+    std::vector<SdlRecordingDevice> devices;
+    status = ListSdlRecordingDevices(&devices);
+    if (status.ok()) {
+      status = ResolveSdlRecordingDevice(name, devices, &id, &resolved);
+    }
+    if (status.ok()) status = SwitchSdlRecordingDevice(id, &resolved);
+  } else {
+    std::vector<SdlPlaybackDevice> devices;
+    status = ListSdlPlaybackDevices(&devices);
+    if (status.ok()) {
+      status = ResolveSdlPlaybackDevice(name, devices, &id, &resolved);
+    }
+    if (status.ok()) status = SwitchSdlPlaybackDevice(id, &resolved);
+  }
+  const char* side = input ? "input" : "output";
+  if (!status.ok()) {
+    std::fprintf(stderr, "  [live] cannot switch audio %s: %s\n", side,
+                 status.message().c_str());
+    return;
+  }
+  RobloxOutputDeviceBridge::NoteHostDevice(id, input);
+  std::fprintf(stderr, "  [live] audio %s=%s\n", side, resolved.c_str());
+}
+
+void ApplyLiveConfig(
+    const mocktail::runtime::LiveConfigChange& change,
+    mocktail::runtime::RobloxWindowInputRuntime* input,
+    mocktail::runtime::DiscordRpcSession* discord,
+    mocktail::runtime::MemoryLimitWatchdog* watchdog) {
+  const auto& before = change.before;
+  const auto& after = change.after;
+  const auto& capabilities = after.input_capabilities();
+  if (input != nullptr) {
+    input->SetRawMouseEnabled(capabilities.raw_mouse);
+    input->SetGamepadStickDeadzone(
+        static_cast<float>(capabilities.controller_deadzone) / 100.0F);
+    std::fprintf(stderr, "  [live] raw_mouse=%d stick_deadzone=%d%%\n",
+                 capabilities.raw_mouse ? 1 : 0,
+                 capabilities.controller_deadzone);
+  }
+  if (after.window().title != before.window().title) {
+    mocktail::window::SetTitle(after.window().title.c_str());
+  }
+  if (watchdog != nullptr && after.performance().memory_limit_mb !=
+                                 before.performance().memory_limit_mb) {
+    watchdog->Stop();
+    std::string error;
+    if (after.performance().memory_limit_enabled() &&
+        !watchdog->Start(after.performance().memory_limit_bytes(), &error)) {
+      std::fprintf(stderr, "  [live] memory limit: %s\n", error.c_str());
+    } else {
+      std::fprintf(stderr, "  [live] memory limit=%llu MiB\n",
+                   static_cast<unsigned long long>(
+                       after.performance().memory_limit_mb));
+    }
+  }
+  if (!mocktail::runtime::SameDiscordDisplay(before.discord_rpc(),
+                                             after.discord_rpc())) {
+    discord->Reconfigure(after.discord_rpc());
+  }
+  if (after.audio_output_device() != before.audio_output_device()) {
+    ApplyLiveAudioDevice(after.audio_output_device(), false);
+  }
+  if (after.audio_input_device() != before.audio_input_device() &&
+      before.microphone_enabled() && after.microphone_enabled()) {
+    ApplyLiveAudioDevice(after.audio_input_device(), true);
+  }
+}
+
 // Must run before any libroblox code does: it patches the cursor draw.
 void InstallCursorHooks(uintptr_t base) {
   mocktail::runtime::RobloxCursorOptions options;
@@ -2065,25 +2108,6 @@ void InstallCursorHooks(uintptr_t base) {
   }
 }
 
-// Must run before any libroblox code does: it patches the texture load.
-void InstallSkyHook(uintptr_t base) {
-  const std::filesystem::path overlay = ActiveAssetOverlayDir();
-  mocktail::runtime::SkyReplacements replace;
-  replace.faces = mocktail::runtime::OverlayHasCustomSky(overlay);
-  replace.sun = mocktail::runtime::OverlayHasSkyBody(overlay, "sun");
-  replace.moon = mocktail::runtime::OverlayHasSkyBody(overlay, "moon");
-  if (!replace.faces && !replace.sun && !replace.moon) {
-    return;
-  }
-  std::string error;
-  if (!mocktail::runtime::InstallRobloxSkyHook(base, replace, &error)) {
-    std::cerr << "  [sky] custom sky unavailable for this Roblox version, "
-                 "games keep their own skies: "
-              << error << '\n'
-              << std::flush;
-  }
-}
-
 void InstallHttpFailureBodyHook(uintptr_t base) {
   std::string error;
   if (!mocktail::runtime::InstallRobloxHttpFailureBodyHook(base, &error)) {
@@ -2103,7 +2127,6 @@ extern "C" void mocktail_before_soinfo_constructors(const char* realpath,
 
   g_libroblox_base = base;
   InstallCursorHooks(base);
-  InstallSkyHook(base);
   InstallHttpFailureBodyHook(base);
   DisableOverlaidAssetMappings(base);
   g_mocktail_abort_libroblox_base = base;
@@ -2125,9 +2148,7 @@ extern "C" void mocktail_before_soinfo_constructors(const char* realpath,
       IsEnabled("MOCKTAIL_RUN_LIBROBLOX_CTORS");
   const bool want_light_wrap =
       IsEnabled("MOCKTAIL_WRAP_LIBROBLOX_CTORS") || force_run_ctors;
-  const bool use_native_mimalloc =
-      g_host_abi_install_attempted &&
-      g_host_abi_install_result.uses_native_mimalloc;
+  const bool use_native_mimalloc = HostAbiInstalled();
   mocktail::compat::NativeThreadInitializer thread_initializer = nullptr;
   if (use_native_mimalloc && host_abi != nullptr &&
       host_abi->data_seeds.allocator_thread_initializer != 0) {
@@ -2145,10 +2166,8 @@ extern "C" void mocktail_before_soinfo_constructors(const char* realpath,
   }
   libc_shim::ConfigureGuestAllocator(guest_allocator);
   const bool has_selected_constructor_ranges =
-      host_abi != nullptr &&
-      (use_native_mimalloc
-           ? host_abi->HasValidNativeMimallocConstructorRanges()
-           : host_abi->HasValidConstructorRanges());
+      use_native_mimalloc && host_abi != nullptr &&
+      host_abi->HasValidNativeMimallocConstructorRanges();
   const bool have_init_array =
       g_allow_host_constructor_replay.load(std::memory_order_acquire) &&
       HostAbiExperimentRequested() &&
@@ -2175,17 +2194,10 @@ extern "C" void mocktail_before_soinfo_constructors(const char* realpath,
     kCtorCount = host_abi->init_array_count;
   }
   const size_t profile_ctor_start =
-      have_init_array
-          ? (use_native_mimalloc
-                 ? host_abi->NativeMimallocConstructorRangeBegin()
-                 : host_abi->ConstructorRangeBegin())
-          : 0;
+      have_init_array ? host_abi->NativeMimallocConstructorRangeBegin() : 0;
   const size_t profile_ctor_end =
-      have_init_array
-          ? (use_native_mimalloc
-                 ? host_abi->NativeMimallocConstructorRangeEndExclusive()
-                 : host_abi->ConstructorRangeEndExclusive())
-          : kCtorCount;
+      have_init_array ? host_abi->NativeMimallocConstructorRangeEndExclusive()
+                      : kCtorCount;
   g_libroblox_ctor_start_index = std::max(
       profile_ctor_start,
       GetCtorIndexEnv("MOCKTAIL_LIBROBLOX_CTOR_START_INDEX",
@@ -2204,30 +2216,15 @@ extern "C" void mocktail_before_soinfo_constructors(const char* realpath,
   if (g_libroblox_ctor_end_index < g_libroblox_ctor_start_index) {
     g_libroblox_ctor_end_index = g_libroblox_ctor_start_index;
   }
-  uintptr_t* init_array =
-      reinterpret_cast<uintptr_t*>(base + init_array_offset);
-
-  long ctor_page_size = sysconf(_SC_PAGESIZE);
-  if (ctor_page_size > 0) {
-    uintptr_t addr = reinterpret_cast<uintptr_t>(init_array);
-    uintptr_t page = addr & ~(static_cast<uintptr_t>(ctor_page_size) - 1);
-    const size_t span =
-        (kCtorCount * sizeof(uintptr_t)) + static_cast<size_t>(ctor_page_size);
-    mprotect(reinterpret_cast<void*>(page), span, PROT_READ | PROT_WRITE);
-  }
-
-  g_original_ctors.clear();
-  g_original_ctors.reserve(kCtorCount);
-  for (size_t i = 0; i < kCtorCount; ++i) {
-    g_original_ctors.push_back(init_array[i]);
-    init_array[i] = reinterpret_cast<uintptr_t>(MocktailConstructorWrapper);
-  }
-  std::cout << "  [compat] wrapping .init_array @+0x" << std::hex
+  const uintptr_t* init_array =
+      reinterpret_cast<const uintptr_t*>(base + init_array_offset);
+  g_original_ctors.assign(init_array, init_array + kCtorCount);
+  std::cout << "  [compat] copied .init_array @+0x" << std::hex
             << init_array_offset << std::dec << " count=" << kCtorCount
             << '\n'
             << std::flush;
-  std::cout << "  [compat] Wrapped " << kCtorCount
-            << " constructors for typed replay"
+  std::cout << "  [compat] Replaying " << kCtorCount
+            << " constructors from the copy"
             << (LibRobloxConstructorTraceEnabled() ? " with trace" : "")
             << '\n'
             << std::flush;
@@ -2250,6 +2247,18 @@ extern "C" void mocktail_before_soinfo_constructors(const char* realpath,
               << std::flush;
   }
 
+}
+
+// Runs the copy taken before the linker's pass, through the wrapper's index
+// filter; true when it ran, so the linker skips Roblox's untouched table.
+static bool RunCopiedLibRobloxConstructors() {
+  if (g_original_ctors.empty()) {
+    return false;
+  }
+  while (g_current_ctor_index < g_original_ctors.size()) {
+    MocktailConstructorWrapper();
+  }
+  return true;
 }
 
 extern "C" bool mocktail_should_skip_soinfo_constructors(const char* realpath) {
@@ -2283,7 +2292,7 @@ extern "C" bool mocktail_should_skip_soinfo_constructors(const char* realpath) {
       std::cout << "  [compat] running libroblox static constructors "
                    "(MOCKTAIL_SKIP_LIBROBLOX_CTORS=0)\n"
                 << std::flush;
-      return false;
+      return RunCopiedLibRobloxConstructors();
     }
     std::cout << "  [compat] skipping libroblox static constructors "
                  "(MOCKTAIL_SKIP_LIBROBLOX_CTORS)\n"
@@ -2296,7 +2305,7 @@ extern "C" bool mocktail_should_skip_soinfo_constructors(const char* realpath) {
     std::cout << "  [compat] running libroblox static constructors "
                  "(MOCKTAIL_RUN_LIBROBLOX_CTORS)\n"
               << std::flush;
-    return false;
+    return RunCopiedLibRobloxConstructors();
   }
 
   if (typed_replay_allowed) {
@@ -4802,11 +4811,35 @@ int mocktail::legacy::Run(const runtime::CommandLineOptions& options,
                 << "; continuing without Rich Presence\n";
     }
   }
+  mocktail::runtime::ServerMonitor server_monitor;
+  server_monitor.Start();
   mocktail::runtime::ServerInfoOverlay server_info(
-      runtime_config.overlay(), CurrentRuntimePaths().config_file());
+      server_monitor, runtime_config.overlay(),
+      CurrentRuntimePaths().config_file(), dependencies.overlay_baseline());
   if (!runtime_config.headless()) {
     server_info.Start();
   }
+  nightcap::session::ServerHistoryRecorder::Options server_history_options;
+  server_history_options.file =
+      nightcap::session::ServerHistoryFile(CurrentRuntimePaths().state_root());
+  server_history_options.keep =
+      static_cast<std::size_t>(runtime_config.server_history());
+  nightcap::session::ServerHistoryRecorder server_history(
+      std::move(server_history_options));
+  server_history.Start();
+  mocktail::audio::RobloxOutputDeviceBridge::SetInputPickObserver(
+      +[](const std::string& target) {
+        const auto saved = mocktail::runtime::SaveRuntimeConfigString(
+            CurrentRuntimePaths().config_file(), "audio.input_device", target);
+        if (!saved) {
+          std::fprintf(stderr, "  [audio-menu] microphone pick not saved: %s\n",
+                       saved.error.c_str());
+        }
+      });
+  nightcap::plugins::NightcapPlugins plugins(
+      process_environment, CurrentRuntimePaths().config_root(),
+      CurrentRuntimePaths().config_file(), CurrentRuntimePaths().data_root(),
+      dependencies.account_identity().user_id, discord_rpc, server_monitor);
   mocktail::runtime::LuauCodegenMenuSwitch luau_codegen_switch(
       [&process_environment]() -> std::uint8_t* {
         if (process_environment.GetOr("MOCKTAIL_LUAU_CODEGEN_MENU_SWITCH",
@@ -4827,7 +4860,7 @@ int mocktail::legacy::Run(const runtime::CommandLineOptions& options,
         }
         return flag;
       },
-      discord_rpc.observer());
+      plugins.observer(server_history.observer(discord_rpc.observer())));
   const mocktail::runtime::InputCapabilityConfig& input_capabilities =
       runtime_config.input_capabilities();
   if (!runtime_config.frame_rate().valid()) {
@@ -4941,6 +4974,9 @@ int mocktail::legacy::Run(const runtime::CommandLineOptions& options,
       std::to_string(build_profile.version_code);
   SetEnvDefault("MOCKTAIL_ROBLOX_VERSION_CODE",
                 roblox_version_code.c_str());
+  plugins.Publish("session.roblox",
+                  {{"version", GetEnvString("MOCKTAIL_ROBLOX_VERSION", "")},
+                   {"versionCode", build_profile.version_code}});
   const std::string default_user_agent =
       "Roblox/" + build_profile.version_name +
       " (Linux; Android 33; Mocktail)";
@@ -5878,6 +5914,12 @@ int mocktail::legacy::Run(const runtime::CommandLineOptions& options,
                          reinterpret_cast<void*>(mocktail_bionic_sendto_chk));
   linker::RegisterSymbol("recvfrom",
                          reinterpret_cast<void*>(mocktail_bionic_recvfrom));
+  linker::RegisterSymbol("recvmsg",
+                         reinterpret_cast<void*>(mocktail_bionic_recvmsg));
+  linker::RegisterSymbol("sendmmsg",
+                         reinterpret_cast<void*>(mocktail_bionic_sendmmsg));
+  linker::RegisterSymbol("recvmmsg",
+                         reinterpret_cast<void*>(mocktail_bionic_recvmmsg));
   linker::RegisterSymbol("mprotect", reinterpret_cast<void*>(mocktail_mprotect));
   linker::RegisterSymbol("pthread_condattr_init",
                          reinterpret_cast<void*>(mocktail_pthread_condattr_init));
@@ -5990,54 +6032,31 @@ int mocktail::legacy::Run(const runtime::CommandLineOptions& options,
     }
   }
 
-  // Register imports before loading synthetic SONAMEs.
-  {
-    int fd = ::open(library_path.c_str(), O_RDONLY);
-    if (fd >= 0) {
-      struct stat st;
-      if (::fstat(fd, &st) == 0) {
-        void* map = ::mmap(nullptr, static_cast<size_t>(st.st_size),
-                           PROT_READ, MAP_PRIVATE, fd, 0);
-        if (map != MAP_FAILED) {
-          auto* ehdr = reinterpret_cast<Elf64_Ehdr*>(map);
-          auto* shdr = reinterpret_cast<Elf64_Shdr*>(
-              reinterpret_cast<char*>(map) + ehdr->e_shoff);
-          Elf64_Shdr* dynsym_hdr = nullptr;
-          Elf64_Shdr* dynstr_hdr = nullptr;
-          for (int si = 0; si < ehdr->e_shnum; ++si) {
-            if (shdr[si].sh_type == SHT_DYNSYM) dynsym_hdr = &shdr[si];
-            else if (shdr[si].sh_type == SHT_STRTAB && si != ehdr->e_shstrndx)
-              dynstr_hdr = &shdr[si];
-          }
-          if (dynsym_hdr && dynstr_hdr) {
-            auto* syms = reinterpret_cast<Elf64_Sym*>(
-                reinterpret_cast<char*>(map) + dynsym_hdr->sh_offset);
-            const char* strtab = reinterpret_cast<const char*>(map)
-                                 + dynstr_hdr->sh_offset;
-            size_t num_syms = dynsym_hdr->sh_size / sizeof(Elf64_Sym);
-            int auto_registered = 0;
-            for (size_t si = 0; si < num_syms; ++si) {
-              if (syms[si].st_shndx != SHN_UNDEF) continue;
-              const char* name = strtab + syms[si].st_name;
-              if (!name || name[0] == '\0') continue;
-              if (linker::GetBionicSymbols().count(name)) continue;
-              auto result = ResolveSymbolForBionic(name, has_window,
-                                                  real_gles_handle,
-                                                  stub_handles);
-              if (result.address != nullptr) {
-                linker::RegisterSymbol(name, result.address);
-                ++auto_registered;
-              }
-            }
-            std::cout << "  [linker] Auto-registered " << auto_registered
-                      << " additional ELF symbols from " << library_path
-                      << '\n';
-          }
-          ::munmap(map, static_cast<size_t>(st.st_size));
-        }
+  // Register imports before loading synthetic SONAMEs. Roblox dlopens its
+  // voice chat library itself, and the guest linker fails it on any import
+  // libroblox.so does not share.
+  const std::size_t library_slash = library_path.rfind('/');
+  const std::string webrtc_path =
+      library_slash == std::string::npos
+          ? std::string()
+          : library_path.substr(0, library_slash + 1) + "librobloxwebrtc.so";
+  for (const std::string& import_path : {library_path, webrtc_path}) {
+    if (import_path.empty()) continue;
+    const std::vector<std::string> imports =
+        compat::ReadElfUndefinedImports(import_path);
+    if (imports.empty()) continue;
+    int auto_registered = 0;
+    for (const std::string& name : imports) {
+      if (linker::GetBionicSymbols().count(name)) continue;
+      auto result = ResolveSymbolForBionic(name.c_str(), has_window,
+                                           real_gles_handle, stub_handles);
+      if (result.address != nullptr) {
+        linker::RegisterSymbol(name, result.address);
+        ++auto_registered;
       }
-      ::close(fd);
     }
+    std::cout << "  [linker] Auto-registered " << auto_registered
+              << " additional ELF symbols from " << import_path << '\n';
   }
 
   // Load synthetic libraries only after the import map is complete.
@@ -6121,8 +6140,7 @@ int mocktail::legacy::Run(const runtime::CommandLineOptions& options,
 
   const mocktail::compat::HostAbiProfile* stage5_host_profile =
       g_active_host_abi_profile.load(std::memory_order_acquire);
-  if (g_host_abi_install_attempted &&
-      g_host_abi_install_result.uses_native_mimalloc &&
+  if (HostAbiInstalled() &&
       stage5_host_profile != nullptr) {
     const mocktail::compat::NativePreJniBootstrapStatus bootstrap_status =
         mocktail::compat::InitializeNativePreJniRegistry(
@@ -7331,14 +7349,20 @@ int mocktail::legacy::Run(const runtime::CommandLineOptions& options,
           raw_vm, jni_vm.get(), &RestoreGameSessionJniEnvironment};
       mocktail::runtime::RobloxInputSymbols input_symbols =
           roblox_capabilities.input;
-      input_symbols.mouse_lock_compare =
-          mocktail::runtime::PrepareLockCenterCompare(reinterpret_cast<void*>(
+      input_symbols.mouse_behavior =
+          mocktail::runtime::FindMouseBehaviorRead(reinterpret_cast<void*>(
               input_symbols.get_main_window_is_mouse_locked_center));
-      std::cerr << (input_symbols.mouse_lock_compare != nullptr
-                        ? "  [input] right drag follows Roblox's camera pan\n"
-                        : "  [input] right drag captures on every press: "
-                          "Roblox's pan state is unreadable\n")
-                << std::flush;
+      if (input_symbols.mouse_behavior.has_value()) {
+        std::fprintf(stderr,
+                     "  [input] right drag follows Roblox's camera pan "
+                     "(MouseBehavior at +0x%x, +0x%x)\n",
+                     input_symbols.mouse_behavior->offsets.window,
+                     input_symbols.mouse_behavior->offsets.behavior);
+      } else {
+        std::cerr << "  [input] right drag captures on every press: "
+                     "Roblox's pan state is unreadable\n"
+                  << std::flush;
+      }
       window_input_runtime =
           std::make_shared<mocktail::runtime::RobloxWindowInputRuntime>(
               input_environment, input_symbols);
@@ -7472,8 +7496,17 @@ int mocktail::legacy::Run(const runtime::CommandLineOptions& options,
     uint64_t fps_engine_ns = 0;
     uint64_t fps_launch_ns = 0;
     uint64_t fps_pace_sleep_ns = 0;
+    uint64_t live_config_due_ms = 0;
     while (true) {
       const uint64_t fps_tick_start_ns = fps_trace ? MonotonicNanos() : 0;
+      if (dependencies.live_config() != nullptr &&
+          MonotonicMillis() >= live_config_due_ms) {
+        live_config_due_ms = MonotonicMillis() + 500;
+        if (const auto change = dependencies.live_config()->Poll()) {
+          ApplyLiveConfig(*change, window_input_runtime.get(), &discord_rpc,
+                          dependencies.memory_watchdog());
+        }
+      }
       const bool keep_window_open = mocktail::window::PumpEvents();
       // Deliver XR tracked-controller input on the same thread and through the
       // same router as SDL input, once per loop iteration after the SDL pump.

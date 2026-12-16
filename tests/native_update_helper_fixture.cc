@@ -32,11 +32,29 @@ int IntegerEnvironment(const char* name, int fallback) {
 }  // namespace
 
 int main(int argc, char** argv) {
-  if (argc != 3 || std::string_view(argv[1]) != "update" ||
-      (std::string_view(argv[2]) != "--startup-preflight" &&
-       std::string_view(argv[2]) != "--force-run-latest" &&
-       std::string_view(argv[2]) != "--download-only")) {
-    return 64;
+  const char* order_capture = Environment("MOCKTAIL_TEST_UPDATE_ORDER_CAPTURE");
+  if (order_capture[0] != '\0' && argc > 1) {
+    std::ofstream(order_capture, std::ios::app) << argv[1] << '\n';
+  }
+  if (argc == 3 && std::string_view(argv[1]) == "nightcap") {
+    const char* nightcap_capture = Environment("MOCKTAIL_TEST_NIGHTCAP_CAPTURE");
+    if (nightcap_capture[0] != '\0') {
+      std::ofstream(nightcap_capture, std::ios::app) << argv[2] << '\n';
+    }
+    if (std::string_view(argv[2]) == "status") {
+      std::puts(Environment("MOCKTAIL_TEST_NIGHTCAP_STATUS"));
+    }
+    const char* diagnostics = Environment("MOCKTAIL_TEST_UPDATE_STDERR");
+    if (diagnostics[0] != '\0') std::fprintf(stderr, "%s\n", diagnostics);
+    return IntegerEnvironment("MOCKTAIL_TEST_UPDATE_EXIT", 0);
+  }
+  if (argc < 2 || std::string_view(argv[1]) != "update") return 64;
+  for (int index = 2; index < argc; ++index) {
+    const std::string_view option = argv[index];
+    if (option != "--startup-preflight" && option != "--force-run-latest" &&
+        option != "--download-only" && option != "--install-waiting") {
+      return 64;
+    }
   }
   const char* capture = Environment("MOCKTAIL_TEST_UPDATE_CAPTURE");
   if (capture[0] != '\0') {
@@ -50,9 +68,15 @@ int main(int argc, char** argv) {
   const char* argument_capture =
       Environment("MOCKTAIL_TEST_UPDATE_ARGUMENT_CAPTURE");
   if (argument_capture[0] != '\0') {
-    std::ofstream output(argument_capture);
-    output << argv[2] << '\n';
-    if (!output) return 67;
+    // Stop() can kill a repeated run mid-write; truncating in place would then
+    // leave the capture empty.
+    const std::string partial = std::string(argument_capture) + ".partial";
+    std::ofstream output(partial);
+    for (int index = 2; index < argc; ++index) output << argv[index] << '\n';
+    output.close();
+    if (!output || std::rename(partial.c_str(), argument_capture) != 0) {
+      return 67;
+    }
   }
   const char* parent_capture = Environment("MOCKTAIL_TEST_UPDATE_PARENT_CAPTURE");
   if (parent_capture[0] != '\0') {

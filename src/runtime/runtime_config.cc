@@ -1,6 +1,8 @@
 // Modified by vii from komaruworld/mocktail. See README "About this fork".
 #include "runtime/runtime_config.h"
 
+#include "runtime/server_history.h"
+
 #include <algorithm>
 #include <array>
 #include <cerrno>
@@ -291,6 +293,8 @@ RuntimeConfig RuntimeConfig::FromEnvironment(const Environment& environment) {
     }
   }
   config.use_libsecret_ = environment.GetOr("MOCKTAIL_USE_LIBSECRET", "0") == "1";
+  config.open_game_directly_ =
+      environment.GetOr("NIGHTCAP_OPEN_GAME_DIRECTLY", "0") == "1";
   config.roblox_library_path_ = environment.GetOr(
       "ROBLOX_LIB_PATH", config.roblox_library_path_.string());
   config.graphics_backend_name_ = environment.GetOr(
@@ -328,6 +332,12 @@ RuntimeConfig RuntimeConfig::FromEnvironment(const Environment& environment) {
     config.overlay_.valid = config.overlay_.valid && parsed.has_value();
     config.overlay_.location_offset =
         parsed.value_or(config.overlay_.location_offset);
+  }
+  if (const auto servers = environment.Get("NIGHTCAP_SERVER_HISTORY");
+      servers.has_value()) {
+    config.server_history_ =
+        nightcap::session::ParseServerHistoryLimit(*servers).value_or(
+            config.server_history_);
   }
   const std::optional<std::string> configured_device =
       environment.Get("MOCKTAIL_DEVICE_PROFILE");
@@ -469,39 +479,6 @@ RuntimeConfig RuntimeConfig::FromEnvironment(const Environment& environment) {
   config.use_system_proxy_ =
       LegacyEnabled(environment, "MOCKTAIL_USE_SYSTEM_PROXY");
   config.network_proxy_ = ReadNetworkProxy(environment);
-  config.fleasion_enabled_ = ReadBoolean(
-      environment, "MOCKTAIL_FLEASION_ENABLED", false, &config.fleasion_valid_);
-  config.fleasion_clear_cache_on_launch_ =
-      ReadBoolean(environment, "MOCKTAIL_FLEASION_CLEAR_CACHE_ON_LAUNCH", false,
-                  &config.fleasion_valid_);
-  config.fleasion_proxy_mode_ = environment.GetOr("MOCKTAIL_FLEASION_PROXY_MODE", "env");
-  const auto fleasion_proxy = ParseNetworkProxyConfig(
-      "127.0.0.1", environment.GetOr("MOCKTAIL_FLEASION_PROXY_PORT", "58443"));
-  if (!fleasion_proxy || (config.fleasion_proxy_mode_ != "env" &&
-                         config.fleasion_proxy_mode_ != "hosts")) {
-    config.fleasion_valid_ = false;
-  } else {
-    config.fleasion_proxy_port_ = fleasion_proxy->port;
-  }
-  if (const auto certificate = environment.Get("MOCKTAIL_FLEASION_CA_CERTIFICATE")) {
-    config.fleasion_ca_certificate_ = *certificate;
-    if (certificate->empty() || !config.fleasion_ca_certificate_->is_absolute())
-      config.fleasion_valid_ = false;
-  }
-  if (config.fleasion_enabled_) {
-    if (config.use_system_proxy_) config.fleasion_valid_ = false;
-    if (config.fleasion_proxy_mode_ == "env" && fleasion_proxy) {
-      if (config.network_proxy_ &&
-          (config.network_proxy_->host != fleasion_proxy->host ||
-           config.network_proxy_->port != fleasion_proxy->port ||
-           config.network_proxy_->scheme != "http" ||
-           !config.network_proxy_->username.empty()))
-        config.fleasion_valid_ = false;
-      config.network_proxy_ = fleasion_proxy;
-    } else if (config.network_proxy_) {
-      config.fleasion_valid_ = false;
-    }
-  }
   if (const std::optional<std::string> ca_bundle =
           environment.Get("MOCKTAIL_CA_BUNDLE");
       ca_bundle.has_value()) {
@@ -528,8 +505,16 @@ RuntimeConfig RuntimeConfig::FromEnvironment(const Environment& environment) {
   config.discord_rpc_.join_button_label = environment.GetOr(
       "MOCKTAIL_DISCORD_RPC_JOIN_BUTTON_LABEL",
       config.discord_rpc_.join_button_label);
-  config.discord_rpc_.application_id = environment.GetOr(
+  // An ID of your own wins over the app picked; the bundled one saved by hand
+  // does not count as your own.
+  const std::string app = environment.GetOr("MOCKTAIL_DISCORD_APP", "nightcap");
+  std::string application_id = environment.GetOr(
       "MOCKTAIL_DISCORD_APPLICATION_ID", MOCKTAIL_DISCORD_APPLICATION_ID);
+  if (app == "roblox" && (application_id.empty() ||
+                          application_id == MOCKTAIL_DISCORD_APPLICATION_ID)) {
+    application_id = kRobloxDiscordApplicationId;
+  }
+  config.discord_rpc_.application_id = std::move(application_id);
   config.discord_rpc_.text.browsing = environment.GetOr(
       "MOCKTAIL_DISCORD_RPC_TEXT_BROWSING",
       config.discord_rpc_.text.browsing);
@@ -566,6 +551,7 @@ RuntimeConfig RuntimeConfig::FromEnvironment(const Environment& environment) {
   }
   config.discord_rpc_valid_ =
       discord_booleans_valid && discord_presence_valid &&
+      (app == "nightcap" || app == "roblox") &&
       IsDiscordApplicationId(config.discord_rpc_.application_id) &&
       IsDiscordText(config.discord_rpc_.join_button_label, 32) &&
       IsDiscordText(config.discord_rpc_.text.browsing, 128) &&
