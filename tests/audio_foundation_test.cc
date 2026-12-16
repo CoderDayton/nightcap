@@ -1,3 +1,4 @@
+#include <SDL3/SDL.h>
 #include <gtest/gtest.h>
 
 #include <algorithm>
@@ -473,6 +474,31 @@ TEST(SdlAudioSinkTest, QueuesRealPcmIntoPausedSdlStream) {
   EXPECT_EQ(sink->Resume().code(), StatusCode::kFailedPrecondition);
   sink.reset();
   EXPECT_TRUE(ShutdownSdlAudioSubsystem().ok());
+}
+
+// Some PipeWire devices report 44.1 kHz as preferred. Opening there makes SDL
+// resample FMOD's 48 kHz down and PipeWire resample it back up.
+TEST(SdlAudioSinkTest, OpensTheDeviceAtTheSourceRate) {
+  ASSERT_EQ(setenv("SDL_AUDIO_DRIVER", "dummy", 1), 0);
+  ASSERT_EQ(setenv("SDL_AUDIO_FREQUENCY", "44100", 1), 0);
+  ASSERT_TRUE(InitializeSdlAudioSubsystem().ok());
+  SdlAudioSinkOptions options;
+  options.source_spec = {48000, 2, PcmSampleFormat::kSigned16LittleEndian};
+  options.start_paused = true;
+  std::unique_ptr<AudioSink> sink;
+  Status status = CreateSdlAudioSink(options, &sink);
+  ASSERT_TRUE(status.ok()) << status.message();
+
+  SDL_AudioSpec device{};
+  ASSERT_TRUE(SDL_GetAudioDeviceFormat(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK,
+                                       &device, nullptr));
+  EXPECT_EQ(device.freq, 48000);
+
+  sink->Shutdown();
+  sink.reset();
+  EXPECT_TRUE(ShutdownSdlAudioSubsystem().ok());
+  unsetenv("SDL_AUDIO_FREQUENCY");
+  unsetenv("SDL_AUDIO_DRIVER");
 }
 
 TEST(SdlAudioSinkTest, ReleasesBorrowedBufferWhenStreamIsCleared) {
