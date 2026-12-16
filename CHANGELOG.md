@@ -41,6 +41,7 @@ Release notes on GitHub are taken from the matching section here.
 - Game sound stays at 48 kHz on outputs that prefer 44.1 kHz, instead of being resampled twice.
 - A chosen output or mic that is unplugged or renamed no longer stops Nightcap from starting; it uses the
   default device instead.
+- Flatpak: SDL 3.4.22, so game sound or voice no longer cuts out after the default output changes.
 
 ### Graphics
 
