@@ -347,10 +347,8 @@ jint IntResultForName(jmethodID method_id) {
   if (method == JniMethod::kGetOutputSampleRate) {
     return 48000;
   }
-  // FMOD's OpenSL player queues two of these, and SDL releases one per 1024
-  // frame device period: smaller blocks play with gaps.
   if (method == JniMethod::kGetOutputBlockSize) {
-    return 1024;
+    return 512;
   }
   if (method == JniMethod::kGetSystemTheme) {
     return ResolvedDarkTheme() ? 4 : 3;
@@ -975,12 +973,8 @@ bool FmodBooleanResultForMethod(jmethodID method_id, jboolean* result) {
     *result = g_fmod_initialized ? JNI_TRUE : JNI_FALSE;
     return true;
   }
-  // FMOD then picks OpenSL, the only output it can record with here.
-  if (method == JniMethod::kSupportsLowLatency) {
-    *result = JNI_TRUE;
-    return true;
-  }
   if (method == JniMethod::kSupportsAAudio ||
+      method == JniMethod::kSupportsLowLatency ||
       method == JniMethod::kLowLatencyFlag ||
       method == JniMethod::kProAudioFlag ||
       method == JniMethod::kIsBluetoothOn) {
@@ -2239,7 +2233,7 @@ jobject ObjectResultForMethodV(jobject obj, jmethodID method_id, va_list args) {
       return MakeString("48000");
     }
     if (property == "android.media.property.OUTPUT_FRAMES_PER_BUFFER") {
-      return MakeString("1024");
+      return MakeString("512");
     }
     return MakeString("");
   }

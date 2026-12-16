@@ -7,6 +7,7 @@
 #include <atomic>
 #include <charconv>
 #include <condition_variable>
+#include <cstdio>
 #include <cstring>
 #include <limits>
 #include <memory>
@@ -80,10 +81,9 @@ SDL_AudioStream* OpenRecordingStream(SDL_AudioDeviceID device,
       short_period &&
       SDL_GetHint(SDL_HINT_AUDIO_DEVICE_SAMPLE_FRAMES) == nullptr;
   if (set_hint) {
-    const std::size_t half_frame =
-        std::max<std::size_t>(frames_per_buffer / 2, 1);
     SDL_SetHint(SDL_HINT_AUDIO_DEVICE_SAMPLE_FRAMES,
-                std::to_string(half_frame).c_str());
+                std::to_string(std::max<std::size_t>(frames_per_buffer, 1))
+                    .c_str());
   }
   SDL_AudioStream* stream =
       SDL_OpenAudioDeviceStream(device, &spec, callback, userdata);
@@ -511,7 +511,8 @@ Status ResolveSdlRecordingDevice(
       continue;
     }
     if (match != nullptr) {
-      return InvalidArgument(
+      return Status::Error(
+          StatusCode::kUnavailable,
           "audio input device name is ambiguous; use its printed `id:` "
           "selector");
     }
@@ -535,15 +536,19 @@ Status ConfigureSdlRecordingDevice(
     return InvalidArgument("SDL recording configuration output is null");
   }
   Status status = ListSdlRecordingDevices(available_devices);
-  if (!status.ok() && requested != "default") {
-    return status;
-  }
   if (!status.ok()) {
     available_devices->clear();
   }
   std::uint32_t recording_device_id = 0;
   status = ResolveSdlRecordingDevice(requested, *available_devices,
                                      &recording_device_id, resolved_name);
+  // An unplugged or renamed mic must not stop the game from starting.
+  if (status.code() == StatusCode::kUnavailable) {
+    std::fprintf(stderr, "[nightcap][audio] %s; using the default input\n",
+                 status.message().c_str());
+    status = ResolveSdlRecordingDevice("default", *available_devices,
+                                       &recording_device_id, resolved_name);
+  }
   if (!status.ok()) {
     return status;
   }

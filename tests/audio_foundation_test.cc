@@ -331,7 +331,7 @@ TEST(SdlPlaybackDeviceTest, RejectsMissingAmbiguousAndUnsafeNames) {
       ResolveSdlPlaybackDevice("Speakers", {{17, "Speakers"}, {23, "Speakers"}},
                                &device_id, &resolved)
           .code(),
-      StatusCode::kInvalidArgument);
+      StatusCode::kUnavailable);
   EXPECT_EQ(
       ResolveSdlPlaybackDevice("Speaker\nInjected", {}, &device_id, &resolved)
           .code(),
@@ -376,6 +376,23 @@ TEST(SdlAudioSubsystemTest, OpensExactEnumeratedPlaybackDevice) {
   std::string resolved;
   ASSERT_TRUE(ConfigureSdlPlaybackDevice(requested, &devices, &resolved).ok());
   EXPECT_EQ(resolved, requested);
+  SdlAudioSinkOptions options;
+  std::unique_ptr<AudioSink> sink;
+  const Status status = CreateSdlAudioSink(options, &sink);
+  ASSERT_TRUE(status.ok()) << status.message();
+  sink->Shutdown();
+  sink.reset();
+  EXPECT_TRUE(ShutdownSdlAudioSubsystem().ok());
+}
+
+TEST(SdlAudioSubsystemTest, FallsBackToDefaultWhenTheConfiguredOutputIsGone) {
+  ASSERT_TRUE(InitializeSdlAudioSubsystem().ok());
+  std::vector<SdlPlaybackDevice> devices;
+  std::string resolved;
+  const Status configured = ConfigureSdlPlaybackDevice(
+      "Unplugged USB Headset", &devices, &resolved);
+  ASSERT_TRUE(configured.ok()) << configured.message();
+  EXPECT_EQ(resolved, "default");
   SdlAudioSinkOptions options;
   std::unique_ptr<AudioSink> sink;
   const Status status = CreateSdlAudioSink(options, &sink);
