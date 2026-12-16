@@ -135,9 +135,12 @@ std::uint64_t Etc2FailureCount(const char* message);
 // MOCKTAIL_DISABLE_ETC2_EMULATION=1 turns the emulation off.
 class VulkanEtc2Emulation final {
  public:
+  // `background_staging` makes staging blocks ahead of the uploads and frees
+  // idle ones on a thread of its own, off the recording thread.
   explicit VulkanEtc2Emulation(
       VkDeviceSize staging_block_bytes = kEtc2StagingBlockBytes,
-      std::uint64_t staging_idle_ns = kEtc2StagingIdleNs);
+      std::uint64_t staging_idle_ns = kEtc2StagingIdleNs,
+      bool background_staging = true);
   ~VulkanEtc2Emulation();
   VulkanEtc2Emulation(const VulkanEtc2Emulation&) = delete;
   VulkanEtc2Emulation& operator=(const VulkanEtc2Emulation&) = delete;
@@ -331,6 +334,8 @@ class VulkanEtc2Emulation final {
   // pending, after waiting for any decode still writing into them.
   void ReleaseCommandBuffer(VkCommandBuffer command_buffer);
   bool HasCommands() const;
+  // Waits for the staging blocks being made or freed in the background.
+  void FinishStagingWork();
 
   // Traced as the "emulated texture (MB)" and "compressed texture (MB)"
   // counters.

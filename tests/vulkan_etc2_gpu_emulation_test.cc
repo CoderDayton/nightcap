@@ -3566,6 +3566,66 @@ TEST(VulkanEtc2GpuEmulationTest, DISABLED_BenchmarkStreamingUploadsAndCopies) {
   CloseTestDevices(&devices);
 }
 
+// A join's first burst, from an empty staging pool: frames of uploads whose
+// command buffers stay pending, so staging keeps growing. Times the recording
+// thread per frame, with staging blocks made there or in the background.
+TEST(VulkanEtc2GpuEmulationTest, DISABLED_BenchmarkStagingBurst) {
+  std::vector<VulkanTestDevice> devices = OpenTestDevices();
+  for (VulkanTestDevice& vk : devices) {
+    if (!vk.bc_textures || !vk.timeline) {
+      continue;
+    }
+    for (const bool background : {false, true}) {
+      VulkanEtc2Emulation emulation(kEtc2StagingBlockBytes, kEtc2StagingIdleNs,
+                                    background);
+      StartBcEmulation(&emulation, vk, true);
+      constexpr std::uint32_t kSize = 512;
+      constexpr int kFrames = 64;
+      constexpr int kUploadsPerFrame = 4;
+      std::vector<TestImage> images;
+      for (int i = 0; i < kUploadsPerFrame; ++i) {
+        images.push_back(CreateTestImage(
+            &emulation, vk, VK_FORMAT_ETC2_R8G8B8_UNORM_BLOCK, kSize, 1));
+      }
+      const HostBuffer source = CreateRandomEtcSource(&emulation, vk, kSize);
+      std::vector<TestCommands> frames;
+      std::vector<double> frame_ms;
+      for (int frame = 0; frame < kFrames; ++frame) {
+        frames.push_back(BeginTestCommands(vk));
+        const auto start = std::chrono::steady_clock::now();
+        for (const TestImage& image : images) {
+          UploadMip(&emulation, vk, frames.back().buffer, source.buffer,
+                    image.image, 0, kSize);
+        }
+        frame_ms.push_back(std::chrono::duration<double, std::milli>(
+                               std::chrono::steady_clock::now() - start)
+                               .count());
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+      }
+      double total = 0;
+      for (const double ms : frame_ms) {
+        total += ms;
+      }
+      std::sort(frame_ms.begin(), frame_ms.end());
+      std::printf("%s: staging burst, %s: recording %.2f ms over %d frames, "
+                  "worst %.3f ms, 95th %.3f ms, median %.3f ms\n",
+                  vk.name.c_str(), background ? "background" : "inline", total,
+                  kFrames, frame_ms.back(), frame_ms[kFrames * 95 / 100],
+                  frame_ms[kFrames / 2]);
+      for (TestCommands& commands : frames) {
+        emulation.ReleaseCommandBuffer(commands.buffer);
+        DestroyTestCommands(vk, commands);
+      }
+      DestroyEtcSource(&emulation, vk, source);
+      for (const TestImage& image : images) {
+        DestroyTestImage(&emulation, vk, image);
+      }
+      emulation.DestroyDevice(vk.device);
+    }
+  }
+  CloseTestDevices(&devices);
+}
+
 // A small texture filled by a copy from another small one, then copied into
 // the tail mip of a full-size BC7 image, keeps its texels on the way.
 TEST(VulkanEtc2GpuEmulationTest, CopiesACopiedPlaceholderIntoATailMip) {
