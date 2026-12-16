@@ -57,6 +57,11 @@ struct SdlAudioSinkOptions {
   bool (*data_needed_callback)(void *context, const void **data,
                                std::size_t *size_bytes) = nullptr;
   void *data_needed_context = nullptr;
+
+  // Copies borrowed buffers and returns each one while at most this many
+  // bytes are queued, so the producer mixes ahead. Zero holds a borrowed
+  // buffer until SDL has played it.
+  std::size_t release_lead_bytes = 0;
 };
 
 // SDL owns conversion, resampling, and borrowed-buffer consumption.

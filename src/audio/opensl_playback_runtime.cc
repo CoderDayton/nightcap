@@ -449,6 +449,11 @@ abi::Result ObjectRealize(abi::Object self, abi::Boolean async) {
     SdlAudioSinkOptions sink_options;
     sink_options.source_spec = object->pcm_spec;
     sink_options.start_paused = true;
+    // Roblox queues only two buffers; 50 ms more keeps a late mix or a large
+    // PipeWire quantum from running the device dry.
+    sink_options.release_lead_bytes =
+        BytesPerFrame(object->pcm_spec) *
+        static_cast<std::size_t>(object->pcm_spec.sample_rate_hz) / 20;
     std::unique_ptr<AudioSink> sink;
     Status status = CreateSdlAudioSink(sink_options, &sink);
     if (!status.ok()) {
