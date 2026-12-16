@@ -614,15 +614,19 @@ UpdateResult RunUnsafeLatest(
   return result;
 }
 
+struct TestLaunch {
+  std::string problem;  // why a run did not pass
+  bool failed = false;  // the build ran and failed, not just went untested
+};
+
 // A build that fails its test launch is installed all the same: an older one
-// cannot play either. *problem says why a run did not pass; logs holds the
-// passing runs only.
+// cannot play either. logs holds the passing runs only.
 void RunCandidateCanaries(const UpdatePaths& paths, const Candidate& candidate,
                           bool run_canary,
                           CanaryGraphicsBackend graphics_backend,
                           int progress_fd, const CanarySpawn& spawn,
                           std::array<std::filesystem::path, 2>* logs,
-                          std::string* problem) {
+                          TestLaunch* test) {
   if (!run_canary) return;
   const std::size_t runs = candidate.exact_supported ? 1 : 2;
   for (std::size_t index = 0; index < runs; ++index) {
@@ -649,15 +653,15 @@ void RunCandidateCanaries(const UpdatePaths& paths, const Candidate& candidate,
       return RunReadinessCanary(canary);
     }();
     if (!canary_result) {
-      *problem = (canary_result.spawn_error == EAGAIN
-                      ? "could not be tested: "
-                      : "failed its test launch: ") +
-                 canary_result.error;
+      test->failed = canary_result.spawn_error != EAGAIN;
+      test->problem =
+          (test->failed ? "failed its test launch: " : "could not be tested: ") +
+          canary_result.error;
       if (!canary_result.log_path.empty()) {
-        *problem += "; log: " + canary_result.log_path.string();
+        test->problem += "; log: " + canary_result.log_path.string();
       }
       std::fprintf(stderr, "[native-updater] warning: Roblox %s %s\n",
-                   candidate.staged.version_name.c_str(), problem->c_str());
+                   candidate.staged.version_name.c_str(), test->problem.c_str());
       return;
     }
     (*logs)[index] = canary_result.log_path;
@@ -668,11 +672,11 @@ PayloadStoreResult PromoteCandidate(const UpdatePaths& paths,
                                     const UpdateRequest& request,
                                     const Candidate& candidate,
                                     PayloadStore* store, std::string* error,
-                                    std::string* problem) {
+                                    TestLaunch* test) {
   std::array<std::filesystem::path, 2> logs;
   RunCandidateCanaries(paths, candidate, request.run_canary,
                        request.canary_graphics_backend, request.progress_fd,
-                       request.canary_spawn, &logs, problem);
+                       request.canary_spawn, &logs, test);
   Progress(request.progress_fd, "Installing Roblox...");
   StageTimer promote_timer("promote");
   PayloadStoreResult promoted =
@@ -1337,15 +1341,15 @@ UpdateResult RunUpdate(const UpdatePaths& paths, const UpdateRequest& request,
       }
     }
     PayloadStoreResult promoted;
-    std::string test_problem;
+    TestLaunch test;
     if (candidate_error.empty()) {
       promoted = PromoteCandidate(paths, request, candidate, &store,
-                                  &candidate_error, &test_problem);
+                                  &candidate_error, &test);
     }
     if (candidate_error.empty() && promoted) {
       // Only a test that ran and passed clears an earlier failure.
-      const bool passed = request.run_canary && test_problem.empty();
-      if (!test_problem.empty()) {
+      const bool passed = request.run_canary && test.problem.empty();
+      if (test.failed) {
         note_rejected(candidate);
       } else if (passed && StoredVersion(state["latest_rejected"]).version_code <=
                                promoted.version_code) {
@@ -1366,7 +1370,7 @@ UpdateResult RunUpdate(const UpdatePaths& paths, const UpdateRequest& request,
         result.message = "installed " + label +
                          (request.run_canary ? "" : " without a test launch");
       }
-      if (!test_problem.empty()) result.message += "; " + test_problem;
+      if (!test.problem.empty()) result.message += "; " + test.problem;
       if (!blocked.empty()) result.message += "; " + blocked;
       result.message += CollectSupersededPayloads(&store, examined);
       cleanup();

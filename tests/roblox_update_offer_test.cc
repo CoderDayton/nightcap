@@ -62,6 +62,17 @@ TEST_F(RobloxUpdateOfferTest, WithNothingInstalledGivesThePinnedDownloadSize) {
   EXPECT_TRUE(offer.newer_name.empty());
 }
 
+TEST_F(RobloxUpdateOfferTest, SkipsAnEntryWhoseAbiIsNotText) {
+  nlohmann::json document = ReadStateFile(catalog);
+  nlohmann::json odd = document["profiles"][0];
+  odd["status"] = "testing";
+  odd["abi"] = 64;
+  odd["archives"] = {{{"filename", "base.apk"}, {"size", 9}}};
+  document["profiles"].insert(document["profiles"].begin(), odd);
+  ASSERT_TRUE(WriteStateFile(catalog, document));
+  EXPECT_EQ(ReadRobloxUpdateOffer(root, catalog, runtime).download_bytes, 123U);
+}
+
 TEST_F(RobloxUpdateOfferTest, OffersTheNewestKnownBuild) {
   Install(200, "2.200.0");
   State({{"latest_seen", Version(310, "2.310.0")},
