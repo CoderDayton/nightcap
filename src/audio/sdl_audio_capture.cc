@@ -81,10 +81,9 @@ SDL_AudioStream* OpenRecordingStream(SDL_AudioDeviceID device,
       short_period &&
       SDL_GetHint(SDL_HINT_AUDIO_DEVICE_SAMPLE_FRAMES) == nullptr;
   if (set_hint) {
-    const std::size_t half_frame =
-        std::max<std::size_t>(frames_per_buffer / 2, 1);
     SDL_SetHint(SDL_HINT_AUDIO_DEVICE_SAMPLE_FRAMES,
-                std::to_string(half_frame).c_str());
+                std::to_string(std::max<std::size_t>(frames_per_buffer, 1))
+                    .c_str());
   }
   SDL_AudioStream* stream =
       SDL_OpenAudioDeviceStream(device, &spec, callback, userdata);
