@@ -7,6 +7,7 @@
 #include <atomic>
 #include <charconv>
 #include <condition_variable>
+#include <cstdio>
 #include <cstring>
 #include <limits>
 #include <memory>
@@ -511,7 +512,8 @@ Status ResolveSdlRecordingDevice(
       continue;
     }
     if (match != nullptr) {
-      return InvalidArgument(
+      return Status::Error(
+          StatusCode::kUnavailable,
           "audio input device name is ambiguous; use its printed `id:` "
           "selector");
     }
@@ -535,15 +537,19 @@ Status ConfigureSdlRecordingDevice(
     return InvalidArgument("SDL recording configuration output is null");
   }
   Status status = ListSdlRecordingDevices(available_devices);
-  if (!status.ok() && requested != "default") {
-    return status;
-  }
   if (!status.ok()) {
     available_devices->clear();
   }
   std::uint32_t recording_device_id = 0;
   status = ResolveSdlRecordingDevice(requested, *available_devices,
                                      &recording_device_id, resolved_name);
+  // An unplugged or renamed mic must not stop the game from starting.
+  if (status.code() == StatusCode::kUnavailable) {
+    std::fprintf(stderr, "[nightcap][audio] %s; using the default input\n",
+                 status.message().c_str());
+    status = ResolveSdlRecordingDevice("default", *available_devices,
+                                       &recording_device_id, resolved_name);
+  }
   if (!status.ok()) {
     return status;
   }

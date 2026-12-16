@@ -136,9 +136,12 @@ void SDLCALL OnSdlBufferReleased(void* userdata, const void* data, int size) {
 
 // Opens at the source rate so a device that prefers 44.1 kHz isn't fed audio
 // SDL resampled down and PipeWire resamples back up. Format and channels stay
-// the device's own.
+// the device's own: left at 0, SDL would open 5.1 and 7.1 outputs as stereo.
 SDL_AudioDeviceID OpenPlaybackDevice(SDL_AudioDeviceID device, int rate_hz) {
   SDL_AudioSpec spec{};
+  if (!SDL_GetAudioDeviceFormat(device, &spec, nullptr)) {
+    spec = {};
+  }
   spec.freq = rate_hz;
   SDL_AudioDeviceID opened = 0;
   {
@@ -672,7 +675,8 @@ Status ResolveSdlPlaybackDevice(
       continue;
     }
     if (match != nullptr) {
-      return InvalidArgument(
+      return Status::Error(
+          StatusCode::kUnavailable,
           "audio output device name is ambiguous; use `default`");
     }
     match = &device;
@@ -696,15 +700,20 @@ Status ConfigureSdlPlaybackDevice(
   }
   const std::string requested_copy(requested);
   Status status = ListSdlPlaybackDevices(available_devices);
-  if (!status.ok() && requested_copy != "default") {
-    return status;
-  }
   if (!status.ok()) {
     available_devices->clear();
   }
   std::uint32_t playback_device_id = 0;
   status = ResolveSdlPlaybackDevice(requested_copy, *available_devices,
                                     &playback_device_id, resolved_name);
+  // An unplugged or renamed device must not stop the game from starting.
+  if (status.code() == StatusCode::kUnavailable) {
+    std::fprintf(stderr,
+                 "[nightcap][audio] %s; using the default output\n",
+                 status.message().c_str());
+    status = ResolveSdlPlaybackDevice("default", *available_devices,
+                                      &playback_device_id, resolved_name);
+  }
   if (!status.ok()) {
     return status;
   }

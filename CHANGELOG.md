@@ -39,6 +39,8 @@ Release notes on GitHub are taken from the matching section here.
 
 - The mic picked in Roblox's menu is saved to your settings.
 - Game sound stays at 48 kHz on outputs that prefer 44.1 kHz, instead of being resampled twice.
+- A chosen output or mic that is unplugged or renamed no longer stops Nightcap from starting; it uses the
+  default device instead.
 
 ### Graphics
 
