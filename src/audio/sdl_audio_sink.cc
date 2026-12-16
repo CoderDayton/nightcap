@@ -8,6 +8,8 @@
 #include <atomic>
 #include <cmath>
 #include <condition_variable>
+#include <cstdio>
+#include <deque>
 #include <limits>
 #include <mutex>
 #include <new>
@@ -139,8 +141,9 @@ class SdlAudioSink final : public AudioSink {
                std::uint32_t physical_device_id,
                bool (*data_needed_callback)(void*, const void**,
                                             std::size_t*),
-               void* data_needed_context)
+               void* data_needed_context, std::size_t release_lead_bytes)
       : source_spec_(spec),
+        release_lead_bytes_(release_lead_bytes),
         stream_(stream),
         logical_device_id_(logical_device_id),
         physical_device_id_(physical_device_id),
@@ -174,7 +177,26 @@ class SdlAudioSink final : public AudioSink {
     }
 
     bool queued = false;
-    if (buffer.release_callback == nullptr) {
+    bool release_now = false;
+    if (buffer.release_callback != nullptr && release_lead_bytes_ > 0) {
+      queued = SDL_PutAudioStreamData(stream, buffer.data,
+                                      static_cast<int>(buffer.size_bytes));
+      if (queued) {
+        // Below the lead while playing, return it at once: the producer has
+        // few buffers, so releasing only on pulls caps it at one batch per
+        // pull. Otherwise the device's next pull releases it.
+        const int pending = SDL_GetAudioStreamQueued(stream);
+        release_now = pending >= 0 &&
+                      static_cast<std::size_t>(pending) <= release_lead_bytes_ &&
+                      !SDL_AudioStreamDevicePaused(stream);
+        if (!release_now) {
+          std::lock_guard<std::mutex> lock(held_mutex_);
+          held_.push_back(HeldBuffer{buffer.release_callback,
+                                     buffer.release_context, buffer.data,
+                                     buffer.size_bytes});
+        }
+      }
+    } else if (buffer.release_callback == nullptr) {
       queued = SDL_PutAudioStreamData(stream, buffer.data,
                                       static_cast<int>(buffer.size_bytes));
     } else {
@@ -192,13 +214,24 @@ class SdlAudioSink final : public AudioSink {
         delete release;
       }
     }
+    if (queued) {
+      started_.store(true, std::memory_order_release);
+    }
     const Status status = queued
                               ? Status::Ok()
                               : SdlError(buffer.release_callback == nullptr
                                              ? "SDL_PutAudioStreamData"
                                              : "SDL_PutAudioStreamDataNoCopy");
     EndCall();
+    if (release_now) {
+      buffer.release_callback(buffer.release_context, buffer.data,
+                              buffer.size_bytes);
+    }
     return status;
+  }
+
+  std::uint64_t underrun_bytes() const override {
+    return underrun_bytes_.load(std::memory_order_relaxed);
   }
 
   Status Pause() override {
@@ -240,9 +273,13 @@ class SdlAudioSink final : public AudioSink {
   }
 
   Status Clear() override {
-    return WithStream("SDL_ClearAudioStream", [](SDL_AudioStream* stream) {
-      return SDL_ClearAudioStream(stream);
-    });
+    const Status status =
+        WithStream("SDL_ClearAudioStream", [](SDL_AudioStream* stream) {
+          return SDL_ClearAudioStream(stream);
+        });
+    std::deque<HeldBuffer> held = TakeHeld();
+    ReleaseHeld(&held);
+    return status;
   }
 
   Status GetQueuedBytes(std::size_t* size_bytes) const override {
@@ -367,6 +404,17 @@ class SdlAudioSink final : public AudioSink {
       // SDL releases borrowed buffers (and runs their release callbacks)
       // before the stream is destroyed.
       SDL_DestroyAudioStream(stream);
+      std::deque<HeldBuffer> held = TakeHeld();
+      ReleaseHeld(&held);
+      if (started_.load(std::memory_order_acquire)) {
+        std::fprintf(stderr,
+                     "[nightcap][audio] SDL playback underruns=%llu "
+                     "missing_ms=%.1f lead_ms=%.1f\n",
+                     static_cast<unsigned long long>(
+                         underrun_pulls_.load(std::memory_order_relaxed)),
+                     BytesToMs(underrun_bytes_.load(std::memory_order_relaxed)),
+                     BytesToMs(release_lead_bytes_));
+      }
       if (logical_device_id != 0) {
         SDL_CloseAudioDevice(logical_device_id);
       }
@@ -380,13 +428,66 @@ class SdlAudioSink final : public AudioSink {
     shutdown_cv_.notify_all();
   }
 
-  static void SDLCALL OnDataNeeded(void* userdata, SDL_AudioStream* stream,
-                                   int additional_amount, int) {
+  // Runs on the device thread before each pull, under the stream's lock.
+  static void SDLCALL OnStreamGet(void* userdata, SDL_AudioStream* stream,
+                                  int additional_amount, int total_amount) {
     auto* sink = static_cast<SdlAudioSink*>(userdata);
-    if (sink == nullptr || sink->data_needed_callback_ == nullptr ||
-        additional_amount <= 0) {
+    if (sink == nullptr) {
       return;
     }
+    sink->SupplyOnDemand(stream, additional_amount);
+    const int queued = SDL_GetAudioStreamQueued(stream);
+    if (queued < 0 || total_amount <= 0) {
+      return;
+    }
+    if (queued < total_amount && sink->started_.load(std::memory_order_acquire)) {
+      sink->underrun_bytes_.fetch_add(
+          static_cast<std::uint64_t>(total_amount - queued),
+          std::memory_order_relaxed);
+      sink->underrun_pulls_.fetch_add(1, std::memory_order_relaxed);
+    }
+    if (sink->release_lead_bytes_ > 0 &&
+        static_cast<std::size_t>(std::max(queued - total_amount, 0)) <=
+            sink->release_lead_bytes_) {
+      std::deque<HeldBuffer> held = sink->TakeHeld();
+      sink->ReleaseHeld(&held);
+    }
+  }
+
+ private:
+  struct HeldBuffer {
+    AudioBufferReleaseCallback callback = nullptr;
+    void* context = nullptr;
+    const void* data = nullptr;
+    std::size_t size_bytes = 0;
+  };
+
+  std::deque<HeldBuffer> TakeHeld() {
+    std::deque<HeldBuffer> held;
+    std::lock_guard<std::mutex> lock(held_mutex_);
+    held.swap(held_);
+    return held;
+  }
+
+  static void ReleaseHeld(std::deque<HeldBuffer>* held) {
+    for (const HeldBuffer& buffer : *held) {
+      buffer.callback(buffer.context, buffer.data, buffer.size_bytes);
+    }
+    held->clear();
+  }
+
+  double BytesToMs(std::uint64_t bytes) const {
+    const double bytes_per_second =
+        static_cast<double>(BytesPerFrame(source_spec_)) *
+        source_spec_.sample_rate_hz;
+    return bytes_per_second > 0 ? bytes * 1000.0 / bytes_per_second : 0.0;
+  }
+
+  void SupplyOnDemand(SDL_AudioStream* stream, int additional_amount) {
+    if (data_needed_callback_ == nullptr || additional_amount <= 0) {
+      return;
+    }
+    SdlAudioSink* sink = this;
     constexpr std::size_t kMaximumBuffersPerCallback = 32;
     std::size_t supplied = 0;
     for (std::size_t index = 0;
@@ -407,7 +508,6 @@ class SdlAudioSink final : public AudioSink {
     }
   }
 
- private:
   template <typename Operation>
   Status WithStream(const char* name, Operation operation) {
     SDL_AudioStream* stream = BeginCall();
@@ -447,6 +547,13 @@ class SdlAudioSink final : public AudioSink {
   }
 
   const PcmSpec source_spec_;
+  const std::size_t release_lead_bytes_;
+  // Leaf lock: SDL is never called while it is held.
+  std::mutex held_mutex_;
+  std::deque<HeldBuffer> held_;
+  std::atomic<bool> started_{false};
+  std::atomic<std::uint64_t> underrun_bytes_{0};
+  std::atomic<std::uint64_t> underrun_pulls_{0};
   mutable std::mutex mutex_;
   // Serializes device switches, which open and close devices without mutex_.
   std::mutex switch_mutex_;
@@ -769,15 +876,15 @@ Status CreateSdlAudioSink(const SdlAudioSinkOptions& options,
 
   auto* implementation = new (std::nothrow) SdlAudioSink(
       options.source_spec, stream, logical_device, playback_device_id,
-      options.data_needed_callback, options.data_needed_context);
+      options.data_needed_callback, options.data_needed_context,
+      options.release_lead_bytes);
   if (implementation == nullptr) {
     SDL_DestroyAudioStream(stream);
     SDL_CloseAudioDevice(logical_device);
     return Status::Error(StatusCode::kUnavailable,
                          "unable to allocate SDL audio sink");
   }
-  if (options.data_needed_callback != nullptr &&
-      !SDL_SetAudioStreamGetCallback(stream, &SdlAudioSink::OnDataNeeded,
+  if (!SDL_SetAudioStreamGetCallback(stream, &SdlAudioSink::OnStreamGet,
                                      implementation)) {
     status = SdlError("SDL_SetAudioStreamGetCallback");
     delete implementation;
