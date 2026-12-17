@@ -23,6 +23,7 @@
 
 #include "mocktail/platform/application_id.h"
 #include "mocktail/platform/sdl_window_icon_data.h"
+#include "mocktail/vr/runtime_manifests.h"
 #include "runtime/custom_font.h"
 #include "runtime/launcher.h"
 #include "runtime/place_cache.h"
@@ -214,13 +215,20 @@ headerbar.over-banner { background: none; box-shadow: none; }
   min-height: 44px; min-width: 148px; padding: 0 24px; border-radius: 12px;
   font-size: 1.1em; font-weight: 800;
 }
+.launch-play.with-vr { min-width: 112px; padding: 0 18px; }
 .launch-play-vr {
-  min-height: 44px; padding: 0 16px; border-radius: 12px; font-weight: 700;
-  background: none; color: var(--accent-color);
-  box-shadow: inset 0 0 0 2px var(--accent-bg-color);
+  min-height: 44px; min-width: 112px; padding: 0 18px; border-radius: 12px;
+  font-weight: 700; color: var(--accent-color);
+  background-color: alpha(var(--accent-bg-color), 0.14);
+  box-shadow: inset 0 0 0 1px alpha(var(--accent-bg-color), 0.4);
+  transition: background-color 150ms ease, box-shadow 150ms ease;
 }
-.launch-play-vr:hover { background-color: alpha(var(--accent-bg-color), 0.15); }
-.launch-play-vr:active { background-color: alpha(var(--accent-bg-color), 0.25); }
+.launch-play-vr:hover {
+  background-color: alpha(var(--accent-bg-color), 0.24);
+  box-shadow: inset 0 0 0 1px alpha(var(--accent-bg-color), 0.6);
+}
+.launch-play-vr:active { background-color: alpha(var(--accent-bg-color), 0.34); }
+.launch-play-vr:disabled { opacity: 0.5; }
 )";
 
 struct SettingsWindow;
@@ -373,12 +381,23 @@ bool HideDescendant(GtkWidget* parent, const char* name) {
   return false;
 }
 
+std::string EnvText(const char* name) {
+  const char* value = std::getenv(name);
+  return value != nullptr ? value : "";
+}
+
 void SetChoices(Row* row) {
   GtkStringList* labels = gtk_string_list_new(nullptr);
+  const bool runtimes = row->setting->key == "vr.runtime";
   for (const auto& choice : row->setting->choices) {
     const bool relabel = choice.value.empty() && !row->default_label.empty();
-    const std::string label =
-        relabel ? row->default_label : Text(choice.label);
+    std::string label = relabel ? row->default_label : Text(choice.label);
+    if (runtimes &&
+        !mocktail::vr::VrRuntimeInstalled(
+            std::string(choice.value), EnvText("HOME"),
+            EnvText("XDG_CONFIG_HOME"), EnvText("XDG_CONFIG_DIRS"))) {
+      label += " (not installed)";
+    }
     gtk_string_list_append(labels, label.c_str());
   }
   if (!row->unlisted.empty()) {

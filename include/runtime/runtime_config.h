@@ -88,6 +88,7 @@ inline constexpr std::string_view kVrOptionVariables[] = {
     "MOCKTAIL_VR_RENDER_SCALE",     "MOCKTAIL_VR_DESKTOP_MIRROR",
     "MOCKTAIL_VR_KEYBOARD",         "MOCKTAIL_VR_WORLD_SCALE",
     "MOCKTAIL_VR_HAND_POSE_SOURCE", "MOCKTAIL_VR_HAND_PITCH_OFFSET",
+    "XR_RUNTIME_JSON",
 };
 
 struct OverlayConfig {

@@ -69,7 +69,8 @@ The VR page in Settings (`mocktail --settings`) sets the `vr.*` keys in
 | Variable | Default | Effect |
 | --- | --- | --- |
 | `MOCKTAIL_VR_ENABLED` | `0` | Same as `--vr` (`1`) or `--no-vr` (`0`). |
-| `MOCKTAIL_VR_RUNTIME` | `auto` | OpenXR runtime: `auto`, `system`, `wivrn`, `steamvr` or `alvr`. `wivrn` also finds the Flathub WiVRn. `XR_RUNTIME_JSON` overrides it. Key: `vr.runtime`. |
+| `MOCKTAIL_VR_RUNTIME` | `auto` | OpenXR runtime: `auto`, `system`, `wivrn`, `monado`, `steamvr` or `alvr`. `wivrn` also finds the Flathub WiVRn, and `steamvr` the Flatpak Steam's SteamVR. `XR_RUNTIME_JSON` overrides it. Key: `vr.runtime`. The settings window marks runtimes that are not installed. |
+| `XR_RUNTIME_JSON` | unset | A runtime's manifest, used instead of `MOCKTAIL_VR_RUNTIME`. Key: `vr.runtime_manifest` (absolute path). |
 | `MOCKTAIL_VR_SRGB` | `auto` | Eye swapchain format. `auto` uses sRGB, except on SteamVR, which expects UNORM. `1` forces sRGB, `0` forces UNORM. Key: `vr.srgb` (`auto`, `true`, `false`). |
 | `MOCKTAIL_VR_BACKEND` | `xr` | `native` keeps Roblox's stereo rendering without an OpenXR runtime, for debugging. |
 | `MOCKTAIL_VR_FRAME_RATE_LIMIT` | `unlimited` | Frame-rate cap in VR, same values as `graphics.frame_rate_limit` (also `vr.frame_rate_limit`). With `unlimited` the headset's refresh rate paces frames. |

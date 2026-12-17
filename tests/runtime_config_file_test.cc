@@ -265,6 +265,21 @@ TEST(RuntimeConfigFileTest, VrOptionsMapToTheirVariables) {
                      {"MOCKTAIL_VR_HAND_POSE_SOURCE", "grip"},
                      {"MOCKTAIL_VR_HAND_PITCH_OFFSET", "-35"}}));
 
+  // A custom manifest becomes XR_RUNTIME_JSON; Monado is a runtime choice.
+  const auto manifest = LoadRuntimeConfig(
+      MapEnvironment(),
+      temporary.Write("version: 1\nvr:\n  runtime: monado\n"
+                      "  runtime_manifest: /opt/xr/runtime.json\n"));
+  ASSERT_TRUE(Clean(manifest)) << Why(manifest);
+  EXPECT_EQ(manifest.config.vr_options(),
+            (Options{{"MOCKTAIL_VR_RUNTIME", "monado"},
+                     {"XR_RUNTIME_JSON", "/opt/xr/runtime.json"}}));
+  const auto relative = LoadRuntimeConfig(
+      MapEnvironment(),
+      temporary.Write("version: 1\nvr:\n  runtime_manifest: runtime.json\n"));
+  EXPECT_FALSE(Clean(relative));
+  EXPECT_NE(Why(relative).find("vr.runtime_manifest"), std::string::npos);
+
   // The older name still overrides vr.world_scale.
   const auto old_name = LoadRuntimeConfig(
       MapEnvironment({{"MOCKTAIL_VR_EYE_OFFSET_SCALE", "2"}}),
@@ -274,7 +289,7 @@ TEST(RuntimeConfigFileTest, VrOptionsMapToTheirVariables) {
 
   for (const char* line :
        {"render_scale: 3", "world_scale: 0", "hand_pitch_offset: abc",
-        "hand_pose_source: palm", "keyboard: yes", "runtime: monado"}) {
+        "hand_pose_source: palm", "keyboard: yes", "runtime: varjo"}) {
     const std::string key = std::string("vr.") +
                             std::string(line, std::strchr(line, ':') - line);
     const auto invalid = LoadRuntimeConfig(

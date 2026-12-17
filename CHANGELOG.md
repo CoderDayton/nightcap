@@ -13,6 +13,9 @@ Release notes on GitHub are taken from the matching section here.
 - The VR settings page now also sets the OpenXR runtime, render scale, colour format, desktop mirror,
   in-headset keyboard, hand direction, hand tilt and world scale, which were environment variables.
   Its Play VR button switch adds Play VR next to Play in the launcher.
+- The OpenXR runtime list adds Monado and a custom manifest, marks runtimes that are not installed,
+  and finds SteamVR in the Flatpak Steam. Play VR's tooltip says whether VR is ready, and when no
+  runtime is found or Monado or WiVRn is not running, Play VR says so instead of launching.
 
 ### Roblox
 

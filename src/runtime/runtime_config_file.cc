@@ -201,6 +201,7 @@ bool ValidateAndMap(const ValueMap& yaml, ValueMap* environment,
       "vr.spatial_toolbar",
       "vr.frame_rate_limit",
       "vr.runtime",
+      "vr.runtime_manifest",
       "vr.srgb",
       "vr.render_scale",
       "vr.desktop_mirror",
@@ -436,6 +437,14 @@ bool ValidateAndMap(const ValueMap& yaml, ValueMap* environment,
     }
     (*environment)["MOCKTAIL_VR_FRAME_RATE_LIMIT"] = *frame_rate;
   }
+  if (const auto manifest = value("vr.runtime_manifest");
+      manifest.has_value()) {
+    if (manifest->empty() || !std::filesystem::path(*manifest).is_absolute()) {
+      *error = "vr.runtime_manifest must be an absolute file path";
+      return false;
+    }
+    (*environment)["XR_RUNTIME_JSON"] = *manifest;
+  }
   // Each value in the file, and what its variable gets.
   struct VrChoice {
     std::string_view key;
@@ -448,6 +457,7 @@ bool ValidateAndMap(const ValueMap& yaml, ValueMap* environment,
                     {{"auto", "auto"},
                      {"system", "system"},
                      {"wivrn", "wivrn"},
+                     {"monado", "monado"},
                      {"steamvr", "steamvr"},
                      {"alvr", "alvr"}}},
            {"vr.srgb",

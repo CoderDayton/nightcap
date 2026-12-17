@@ -30,6 +30,12 @@ else()
   set(MOCKTAIL_ENABLE_VR OFF)
 endif()
 
+# Runtime manifest lookup, shared with the settings window.
+add_library(nightcap_vr_manifests STATIC src/vr/runtime_manifests.cc)
+target_include_directories(nightcap_vr_manifests PUBLIC "${CMAKE_SOURCE_DIR}/include")
+target_link_libraries(nightcap_vr_manifests PRIVATE nlohmann_json::nlohmann_json)
+mocktail_apply_compile_options(nightcap_vr_manifests)
+
 add_library(mocktail_vr STATIC
   src/vr/diagnostics.cc
   src/vr/headset_detection.cc
@@ -44,7 +50,8 @@ add_library(mocktail_vr STATIC
 add_library(Mocktail::VR ALIAS mocktail_vr)
 target_include_directories(mocktail_vr PUBLIC "${CMAKE_SOURCE_DIR}/include")
 target_include_directories(mocktail_vr PRIVATE "${CMAKE_SOURCE_DIR}/src")
-target_link_libraries(mocktail_vr PUBLIC Vulkan::Headers PRIVATE nlohmann_json::nlohmann_json)
+target_link_libraries(mocktail_vr PUBLIC Vulkan::Headers nightcap_vr_manifests
+  PRIVATE nlohmann_json::nlohmann_json)
 # shm_open for the desktop eye mirror lives in librt on glibc.
 find_library(MOCKTAIL_RT_LIBRARY rt)
 if(MOCKTAIL_RT_LIBRARY)

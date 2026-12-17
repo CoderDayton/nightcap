@@ -103,6 +103,53 @@ TEST_F(VrRuntimeDetectionTest, RegisteredWiVRnBuildWinsOverNativeFallback) {
   WiVRn(true);
   EXPECT_EQ(Selected(), registered);
 }
+TEST_F(VrRuntimeDetectionTest, PlayVrNeedsTheMonadoServerRunning) {
+  File(root / "config/openxr/1/active_runtime.json",
+       R"({"runtime":{"name":"Monado","library_path":"libopenxr_monado.so"}})");
+  const auto missing = [this](const std::string &preference) {
+    return VrRuntimeMissing(preference, "", (root / "home").string(),
+                            (root / "config").string(),
+                            (root / "etc/xdg").string(),
+                            (root / "run").string(), (root / "proc").string());
+  };
+  const std::string down =
+      "Monado is not running. Start monado-service, then press Play VR again";
+  EXPECT_EQ(missing("auto"), down);
+  EXPECT_EQ(missing("system"), down);
+  const auto path = (root / "run/monado_comp_ipc").string();
+  socket = ::socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+  ASSERT_GE(socket, 0);
+  sockaddr_un address{};
+  address.sun_family = AF_UNIX;
+  std::strcpy(address.sun_path, path.c_str());
+  ASSERT_EQ(
+      bind(socket, reinterpret_cast<sockaddr *>(&address), sizeof(address)),
+      0);
+  EXPECT_EQ(missing("auto"), down);  // A socket file and no server.
+  // Under vpn-run's network namespace the listening socket is missing from
+  // /proc/net/unix; the socket file plus the server process still count.
+  File(root / "proc/300/comm", "monado-service\n");
+  EXPECT_EQ(missing("auto"), "");
+  std::filesystem::remove_all(root / "proc/300");
+  ASSERT_EQ(::listen(socket, 1), 0);
+  EXPECT_EQ(missing("auto"), "");
+  EXPECT_EQ(missing("system"), "");
+}
+TEST_F(VrRuntimeDetectionTest, PlayVrNeedsAListeningWiVRnServer) {
+  const auto manifest = WiVRn(false);
+  std::filesystem::remove_all(root / "proc/200");  // The server has exited.
+  const auto missing = [this, manifest] {
+    return VrRuntimeMissing("wivrn", manifest, (root / "home").string(),
+                            (root / "config").string(),
+                            (root / "etc/xdg").string(),
+                            (root / "run").string(), (root / "proc").string());
+  };
+  EXPECT_EQ(missing(), "WiVRn is not running. Start the WiVRn server, then "
+                       "press Play VR again");
+  std::filesystem::remove(root / "run/wivrn/comp_ipc");
+  WiVRn(true);
+  EXPECT_EQ(missing(), "");
+}
 TEST_F(VrRuntimeDetectionTest, StaleWiVRnSocketDoesNotOverrideSteam) {
   const auto steam = Steam();
   WiVRn(false);

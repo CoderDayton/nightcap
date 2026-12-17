@@ -787,7 +787,7 @@ const std::vector<SettingsPage>& SettingsPages() {
        }},
       {"vr",
        "VR",
-       "view-dual-symbolic",
+       "nightcap-vr-symbolic",
        "Display & input",
        {
            {"Headset",
@@ -813,18 +813,23 @@ const std::vector<SettingsPage>& SettingsPages() {
                  {}},
                 {"vr.runtime",
                  "OpenXR runtime",
-                 "Automatic uses the system's runtime, or one it finds. "
-                 "XR_RUNTIME_JSON overrides this.",
+                 "Automatic uses the running or registered runtime. A "
+                 "custom manifest overrides this.",
                  SettingKind::kChoice,
                  {
                      {"auto", "Automatic"},
                      {"system", "System default"},
                      {"wivrn", "WiVRn"},
+                     {"monado", "Monado"},
                      {"steamvr", "SteamVR"},
                      {"alvr", "ALVR"},
                  },
                  "auto",
                  {}},
+                {"vr.runtime_manifest", "Custom runtime manifest",
+                 "An OpenXR runtime's JSON file, used instead of the runtime "
+                 "above.",
+                 SettingKind::kFile, {}, "", {}},
                 {"vr.anti_aliasing",
                  "Anti-aliasing",
                  "SMAA keeps text sharper than FXAA, for a little more GPU "

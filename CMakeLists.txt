@@ -511,6 +511,7 @@ target_link_libraries(mocktail_settings_model PUBLIC
   Mocktail::Update
   Nightcap::PluginCore
   mocktail_services
+  nightcap_vr_manifests
   PRIVATE PkgConfig::GIO
 )
 mocktail_apply_compile_options(mocktail_settings_model)

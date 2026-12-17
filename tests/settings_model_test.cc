@@ -52,6 +52,7 @@ std::string TextSample(std::string_view key) {
   if (key == "runtime.roblox_library") return "/opt/roblox/libroblox.so";
   if (key == "network.ca_bundle") return "/etc/ssl/custom.pem";
   if (key == "launcher.home_background_image") return "/home/a/dusk.jpg";
+  if (key == "vr.runtime_manifest") return "/opt/xr/runtime.json";
   if (key == "integrations.discord_rpc.application_id") {
     return "123456789012345678";
   }
@@ -204,7 +205,7 @@ TEST_F(SettingsModelTest, EveryConfigKeyHasARow) {
            "integrations.discord_rpc.images.small_text", "updates.automatic",
            "updates.source", "updates.nightcap", "vr.mode", "vr.play_button",
            "vr.anti_aliasing", "vr.frame_rate_limit", "vr.spatial_toolbar",
-           "vr.runtime", "vr.srgb", "vr.render_scale", "vr.desktop_mirror",
+           "vr.runtime", "vr.runtime_manifest", "vr.srgb", "vr.render_scale", "vr.desktop_mirror",
            "vr.keyboard", "vr.world_scale", "vr.hand_pose_source",
            "vr.hand_pitch_offset"}) {
     keys.emplace_back(key, key);

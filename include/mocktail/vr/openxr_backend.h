@@ -15,6 +15,7 @@
 #include <memory>
 
 #include "mocktail/status.h"
+#include "mocktail/vr/runtime_manifests.h"
 #include "mocktail/vr/virtual_keyboard.h"
 #include "mocktail/vr/vr_mirror.h"
 #include "mocktail/vr/xr_actions.h"
@@ -62,26 +63,9 @@ enum class VrBackendMode {
   kXrOutput,
 };
 
-// Explicit XR_RUNTIME_JSON wins. Runtime preference can select SteamVR (ALVR),
-// WiVRn, or the registered OpenXR runtime without changing system registration.
-std::string SelectVrRuntimeManifest(const std::string& explicit_manifest,
-                                   const std::vector<std::string>& candidates);
-std::vector<std::string> VrRuntimeManifestCandidates(
-    const std::string &preference, const std::string &home,
-    const std::string &config_home, const std::string &config_dirs);
 bool PreferSrgbEyeSwapchain(const std::string &setting,
                             const std::string &runtime_name);
-struct VrRuntimeDiscovery {
-  std::vector<std::string> candidates;
-  std::string reason;
-};
-VrRuntimeDiscovery DiscoverVrRuntime(
-    const std::string& preference, const std::string& home,
-    const std::string& config_home, const std::string& config_dirs,
-    const std::string& runtime_dir, const std::string& proc_root = "/proc");
 std::string VrRuntimeUnavailableHint(bool user_selected, const std::string& manifest);
-// SteamVR's OpenXR manifest when this user's vrserver is running, else empty.
-std::string RunningSteamVrManifest(const std::string& proc_root = "/proc");
 VrBackendMode ResolveVrBackendMode(bool vr_enabled);
 const char* VrBackendModeName(VrBackendMode mode);
 

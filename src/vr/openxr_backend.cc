@@ -585,9 +585,10 @@ Status OpenXrBackend::Arm(VrGraphicsApi graphics_api) {
     const auto preference = EnvString("MOCKTAIL_VR_RUNTIME", "auto");
     Require(
         preference == "auto" || preference == "system" ||
-            preference == "wivrn" || preference == "steamvr" ||
-            preference == "alvr",
-        "MOCKTAIL_VR_RUNTIME must be auto, system, wivrn, steamvr, or alvr");
+            preference == "wivrn" || preference == "monado" ||
+            preference == "steamvr" || preference == "alvr",
+        "MOCKTAIL_VR_RUNTIME must be auto, system, wivrn, monado, steamvr, "
+        "or alvr");
     const auto discovery =
         user_manifest_.empty()
             ? DiscoverVrRuntime(
@@ -602,7 +603,7 @@ Status OpenXrBackend::Arm(VrGraphicsApi graphics_api) {
     Log("  [vr-backend] runtime selection: %s\n", discovery.reason.c_str());
     Require(!runtime_manifest_.empty() ||
                 (preference != "steamvr" && preference != "alvr" &&
-                 preference != "wivrn"),
+                 preference != "wivrn" && preference != "monado"),
             "Selected VR runtime was not found. For ALVR, install SteamVR and "
             "set XR_RUNTIME_JSON "
             "to its steamxr_linux64.json if automatic discovery cannot find "

@@ -10,6 +10,7 @@
 #include <cstdlib>
 #include "mocktail/vr/vr_perf.h"
 #include "mocktail/vr/openxr_backend.h"
+#include <filesystem>
 #include <fstream>
 #include <string>
 #include <vector>
@@ -233,6 +234,42 @@ TEST(VrRuntimeSelection, WiVRnAndAutoFindTheFlathubInstall) {
   }
   EXPECT_EQ(VrRuntimeManifestCandidates("wivrn", "/home/test", "", "").front(),
             "/usr/local/share/openxr/1/openxr_wivrn.json");
+}
+TEST(VrRuntimeSelection, MonadoUsesItsInstalledManifest) {
+  EXPECT_EQ(VrRuntimeManifestCandidates("monado", "/home/test", "", ""),
+            (std::vector<std::string>{
+                "/usr/local/share/openxr/1/openxr_monado.json",
+                "/usr/share/openxr/1/openxr_monado.json"}));
+}
+TEST(VrRuntimeSelection, MissingRuntimeNamesWhatToFix) {
+  char root_template[] = "/tmp/nightcap-vr-runtime-XXXXXX";
+  ASSERT_NE(mkdtemp(root_template), nullptr);
+  const std::filesystem::path home(root_template);
+  const std::string proc = home / "proc";  // No servers running.
+  EXPECT_FALSE(VrRuntimeInstalled("steamvr", home, "", ""));
+  EXPECT_EQ(VrRuntimeMissing("steamvr", "", home, "", "", "", proc),
+            "SteamVR is not installed");
+  // Flatpak Steam's SteamVR counts as installed.
+  const auto steam = home / ".var/app/com.valvesoftware.Steam/.local/share/"
+                            "Steam/steamapps/common/SteamVR";
+  std::filesystem::create_directories(steam);
+  std::ofstream(steam / "steamxr_linux64.json") << "{}";
+  EXPECT_TRUE(VrRuntimeInstalled("steamvr", home, "", ""));
+  EXPECT_EQ(VrRuntimeMissing("steamvr", "", home, "", "", "", proc), "");
+  EXPECT_EQ(VrRuntimeMissing("auto", "", home, "", "", "", proc), "");
+  // A custom manifest is checked instead of the runtime choice.
+  EXPECT_EQ(VrRuntimeMissing("steamvr", (home / "none.json").string(), home,
+                             "", "", "", proc),
+            "The custom runtime manifest does not exist");
+  EXPECT_EQ(VrRuntimeMissing("monado",
+                             (steam / "steamxr_linux64.json").string(), home,
+                             "", "", "", proc),
+            "");
+  // System needs a registered runtime.
+  std::filesystem::create_directories(home / ".config/openxr/1");
+  std::ofstream(home / ".config/openxr/1/active_runtime.json") << "{}";
+  EXPECT_EQ(VrRuntimeMissing("system", "", home, "", "", "", proc), "");
+  std::filesystem::remove_all(home);
 }
 TEST(VrRuntimeSelection, SrgbEyesExceptOnSteamVr) {
   EXPECT_TRUE(PreferSrgbEyeSwapchain("auto", "WiVRn"));
