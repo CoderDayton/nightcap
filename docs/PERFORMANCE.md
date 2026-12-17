@@ -290,9 +290,10 @@ Roblox stops the scheduler flag at 240, so `unlimited` and higher values write
 
 In VR, `vr.frame_rate_limit` (`MOCKTAIL_VR_FRAME_RATE_LIMIT`) replaces
 `graphics.frame_rate_limit` and takes the same values. Its default is
-`unlimited`: the scheduler target goes to 240 and `xrWaitFrame` holds each
-frame to the headset's refresh rate. Set `-1` to restore Roblox's own cap, or a
-number such as `90` to pin it.
+`unlimited`: the scheduler target goes to 240 and the headset shows the newest
+frame at each refresh, so frames past the refresh rate cost GPU time without
+being shown. Set `-1` to restore Roblox's own cap, or the headset's refresh
+rate, such as `90`, to pin it there.
 
 `MOCKTAIL_VR_RENDER_SCALE` (default `1.0`, range `0.25`–`2.0`) scales each
 axis of the OpenXR runtime's recommended eye size. SteamVR's recommendation
@@ -300,18 +301,17 @@ already includes its own supersampling, so on a Quest 2 at 90 Hz it is about
 2244x2352 per eye. If a frame misses the 11.1 ms budget, the runtime halves
 the rate to 45 FPS; `0.75` renders about 56% of the pixels.
 
-`MOCKTAIL_VR_UNPACED=1` is a benchmark mode. Roblox no longer waits for the
-headset between frames; each XR frame stays open across several Roblox frames
-and is submitted with the newest eyes once per display period. Pair it with a
-fixed scheduler target above 240 and `MOCKTAIL_VSYNC=off` to find the
-maximum rate:
+By default (`MOCKTAIL_VR_UNPACED=1`) Roblox does not wait for the headset
+between frames. A pacer thread blocks in `xrWaitFrame`; the next present after
+it wakes begins that XR frame and submits the newest eyes at once. Every Roblox
+frame renders with a fresh head pose. `MOCKTAIL_VR_UNPACED=0` makes each Roblox
+frame wait for the headset's next frame slot, so a frame that runs a little
+over one refresh drops to half rate. To find the maximum rate, raise the
+scheduler target and turn vsync off:
 
 ```bash
-MOCKTAIL_VR_UNPACED=1 MOCKTAIL_VR_FRAME_RATE_LIMIT=9999 MOCKTAIL_VSYNC=off mocktail --vr
+MOCKTAIL_VR_FRAME_RATE_LIMIT=9999 MOCKTAIL_VSYNC=off mocktail --vr
 ```
-
-Frames beyond the headset refresh are never displayed, and they all reuse the
-open frame's head pose, so expect judder. Do not play in this mode.
 
 `graphics.vsync` (default `auto`) selects the presentation mode. `auto` and
 `on` both pick the lowest-latency synchronized mode the driver offers, in

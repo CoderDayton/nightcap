@@ -92,6 +92,7 @@ struct OpenXrBackendTestAccess {
   static void ReferenceChange(OpenXrBackend& b, std::int64_t time) { b.HandleReferenceSpaceChange(time); }
   static void FrameAt(OpenXrBackend& b, std::uint64_t time) {
     b.frame_open_ = true; b.frame_views_valid_ = true; b.frame_display_time_ = time;
+    b.views_display_time_ = time;
     b.published_pose_.valid = true;
   }
   static bool Recovering(OpenXrBackend& b) { return b.session_recovery_pending_; }

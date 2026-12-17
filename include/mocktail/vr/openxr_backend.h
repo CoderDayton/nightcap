@@ -5,10 +5,12 @@
 
 #include <array>
 #include <atomic>
+#include <condition_variable>
 #include <cstdint>
 #include <future>
 #include <mutex>
 #include <string>
+#include <thread>
 #include <unordered_map>
 #include <vector>
 
@@ -318,6 +320,13 @@ class OpenXrBackend final {
   // image paired with a pose that no longer describes the same origin.
   void InvalidateInFlightPose(const char* reason);
   void RunFrameCycle(VkQueue queue, VkDevice device);
+  void BeginFrameLocked();
+  void OpenFrameLocked(std::uint64_t display_time, std::uint64_t period,
+                       bool should_render);
+  void EndFrameLocked(VkQueue queue);
+  void StartPacerLocked();
+  void StopPacerLocked();
+  void PublishFramePoseLocked();
   // Returns true when the backend owns this present but ran no XR frame, so
   // the caller paces the guest itself.
   bool NoteHostPresentLocked(VkQueue queue, VkDevice device);
@@ -601,9 +610,20 @@ class OpenXrBackend final {
   VkFormat eye_swapchain_format_ = VK_FORMAT_UNDEFINED;
   VkFormat eye_format_checked_ = VK_FORMAT_UNDEFINED;
   std::uint64_t frame_display_time_ = 0;
-  // MOCKTAIL_VR_UNPACED benchmark mode: guest presents before this monotonic
-  // time leave the open XR frame alone instead of blocking in xrWaitFrame.
-  std::uint64_t frame_due_ns_ = 0;
+  std::uint64_t frame_period_ = 0;
+  // Display time the published views were located for.
+  std::uint64_t views_display_time_ = 0;
+  // MOCKTAIL_VR_UNPACED: a thread blocks in xrWaitFrame so presents never do.
+  std::thread pacer_;
+  std::mutex pacer_mutex_;
+  std::condition_variable pacer_cv_;
+  bool pacer_stop_ = false;
+  bool pacer_ready_ = false;
+  std::int64_t pacer_result_ = 0;
+  std::uint64_t pacer_display_time_ = 0;
+  std::uint64_t pacer_period_ = 0;
+  std::uint64_t pacer_wait_ns_ = 0;
+  bool pacer_should_render_ = false;
   struct ViewState {
     float position[3];
     float orientation[4];

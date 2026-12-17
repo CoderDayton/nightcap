@@ -16,6 +16,8 @@ Release notes on GitHub are taken from the matching section here.
 - The OpenXR runtime list adds Monado and a custom manifest, marks runtimes that are not installed,
   and finds SteamVR in the Flatpak Steam. Play VR's tooltip says whether VR is ready, and when no
   runtime is found or Monado or WiVRn is not running, Play VR says so instead of launching.
+- Roblox no longer waits for the headset between frames, so a frame that runs just over one refresh
+  no longer halves the frame rate. Closing the window after VR no longer hangs.
 
 ### Roblox
 

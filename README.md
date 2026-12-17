@@ -244,8 +244,9 @@ You can also edit the file by hand. Useful options:
 
 - `graphics.frame_rate_limit: display` to unlock FPS to your monitor's rate.
 - `graphics.vsync: off` for the lowest lag, at the cost of tearing.
-- `vr.frame_rate_limit` sets the cap in VR. It defaults to `unlimited`, so the
-  headset's refresh rate paces frames; use `-1` for Roblox's 60 FPS cap.
+- `vr.frame_rate_limit` sets the cap in VR. It defaults to `unlimited`, and the
+  headset shows the newest frame at each refresh; use `-1` for Roblox's 60 FPS
+  cap, or the headset's refresh rate to skip frames it never shows.
 - `graphics.backend: opengl` if Vulkan does not work on your GPU.
 
 ## Building

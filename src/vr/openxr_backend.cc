@@ -1488,6 +1488,7 @@ void OpenXrBackend::DestroySwapchains() {
 }
 
 void OpenXrBackend::TeardownSessionLocked(const char* reason, bool preserve_device) {
+  StopPacerLocked();
   if (xr_session_ != nullptr) {
     const auto session = static_cast<XrSession>(xr_session_);
     if (frame_open_) {
@@ -1535,6 +1536,10 @@ void OpenXrBackend::TeardownSessionLocked(const char* reason, bool preserve_devi
   recording_.store(false, std::memory_order_release);
   eyes_bound_.store(false, std::memory_order_release);
   frame_open_ = false;
+  // The unpaced pose locate reads these before the session's first frame.
+  frame_should_render_ = false;
+  frame_display_time_ = 0;
+  frame_period_ = 0;
   frame_views_valid_ = false;
   visibility_lost_ = false;
   projection_rejection_logged_ = false;
@@ -2142,6 +2147,7 @@ void OpenXrBackend::HandleSessionState(int state) {
     break;
   }
   case XR_SESSION_STATE_STOPPING: {
+    StopPacerLocked();
     if (frame_open_) {
       auto end = XrInfo<XrFrameEndInfo>(XR_TYPE_FRAME_END_INFO);
       end.displayTime = frame_display_time_;
@@ -2150,6 +2156,9 @@ void OpenXrBackend::HandleSessionState(int state) {
       (void)xrEndFrame(static_cast<XrSession>(xr_session_), &end);
       frame_open_ = false;
     }
+    frame_should_render_ = false;
+    frame_display_time_ = 0;
+    frame_period_ = 0;
     if (session_running_.load(std::memory_order_relaxed)) {
       (void)xrEndSession(static_cast<XrSession>(xr_session_));
     }
@@ -2220,8 +2229,9 @@ void OpenXrBackend::HandleReferenceSpaceChange(std::int64_t change_time) {
   // A future event does NOT invalidate an earlier predicted frame. Runtime
   // locates automatically use the new origin for times >= changeTime. Drop
   // only a frame already located when a late notification affects its time.
-  if (frame_open_ && frame_views_valid_ &&
-      static_cast<std::int64_t>(frame_display_time_) >= change_time) {
+  // Unpaced frames close within the present, so check the located views.
+  if (frame_views_valid_ &&
+      static_cast<std::int64_t>(views_display_time_) >= change_time) {
     InvalidateInFlightPose("late reference-space change affects rendered frame");
   }
 }
@@ -2535,21 +2545,54 @@ bool OpenXrBackend::NoteHostPresentLocked(VkQueue queue, VkDevice device) {
 }
 
 void OpenXrBackend::RunFrameCycle(VkQueue queue, VkDevice device) {
-  // Benchmark mode: let Roblox render as fast as it can. The open XR frame
-  // spans several guest frames (all rendered with its pose) and is submitted
-  // with the newest eyes once per display period. Frames beyond the headset
-  // refresh are never shown, so this is for measuring, not for playing.
-  static const bool unpaced = EnvString("MOCKTAIL_VR_UNPACED", "0") == "1";
-  if (unpaced && frame_open_ && perf::NowNs() < frame_due_ns_) {
+  // Unpaced: Roblox never waits on the runtime. The pacer thread blocks in
+  // xrWaitFrame; a present that finds a waited frame begins it and submits
+  // the newest eyes at once (holding a frame open makes the runtime's pacer
+  // back off).
+  static const bool unpaced = EnvString("MOCKTAIL_VR_UNPACED", "1") != "0";
+  if (unpaced) {
+    StartPacerLocked();
+    bool ready = false;
+    std::int64_t result = 0;
+    std::uint64_t display_time = 0, period = 0, wait_ns = 0;
+    bool should_render = false;
+    {
+      std::lock_guard<std::mutex> lock(pacer_mutex_);
+      if (pacer_ready_) {
+        ready = true;
+        result = pacer_result_;
+        display_time = pacer_display_time_;
+        period = pacer_period_;
+        should_render = pacer_should_render_;
+        wait_ns = pacer_wait_ns_;
+      }
+    }
+    if (ready) {
+      const ScopedStageTimer cycle_timer(perf::Stage::kFrameCycle);
+      perf::ProcessCollector().Record(perf::Stage::kXrWaitFrame, wait_ns);
+      CheckXr(static_cast<XrInstance>(xr_instance_),
+              static_cast<XrResult>(result), "xrWaitFrame");
+      OpenFrameLocked(display_time, period, should_render);
+      {
+        std::lock_guard<std::mutex> lock(pacer_mutex_);
+        pacer_ready_ = false;
+      }
+      pacer_cv_.notify_all();
+      EndFrameLocked(queue);
+    }
+    PublishFramePoseLocked();
     return;
   }
   const ScopedStageTimer cycle_timer(perf::Stage::kFrameCycle);
+  if (frame_open_) EndFrameLocked(queue);
+  BeginFrameLocked();
+  PublishFramePoseLocked();
+}
+
+void OpenXrBackend::EndFrameLocked(VkQueue queue) {
   const auto session = static_cast<XrSession>(xr_session_);
   const auto instance = static_cast<XrInstance>(xr_instance_);
-
-  // ---- finish the XR frame whose predicted display time covered the frame
-  // Roblox just rendered (eye images are complete at present time).
-  if (frame_open_) {
+  {
     auto end = XrInfo<XrFrameEndInfo>(XR_TYPE_FRAME_END_INFO);
     end.displayTime = frame_display_time_;
     end.environmentBlendMode =
@@ -2730,8 +2773,13 @@ void OpenXrBackend::RunFrameCycle(VkQueue queue, VkDevice device) {
     }
   }
 
-  // ---- open the XR frame for the Roblox frame that is about to render.
+}
+
+void OpenXrBackend::BeginFrameLocked() {
+  const auto session = static_cast<XrSession>(xr_session_);
+  const auto instance = static_cast<XrInstance>(xr_instance_);
   std::uint64_t predicted_display_time = 0;
+  std::uint64_t period = 0;
   bool should_render = false;
   {
     const ScopedStageTimer wait_timer(perf::Stage::kXrWaitFrame);
@@ -2751,25 +2799,82 @@ void OpenXrBackend::RunFrameCycle(VkQueue queue, VkDevice device) {
       wait_result = xrWaitFrame(session, &wait, &state);
     }
     CheckXr(instance, wait_result, "xrWaitFrame");
-    {
-      const ScopedStageTimer begin_timer(perf::Stage::kXrBeginFrame);
-      auto begin_info = XrInfo<XrFrameBeginInfo>(XR_TYPE_FRAME_BEGIN_INFO);
-      CheckXr(instance, xrBeginFrame(session, &begin_info), "xrBeginFrame");
-    }
     predicted_display_time = state.predictedDisplayTime;
     should_render = state.shouldRender;
-    frame_due_ns_ =
-        perf::NowNs() + static_cast<std::uint64_t>(
-                            std::max<XrDuration>(0, state.predictedDisplayPeriod));
+    period = static_cast<std::uint64_t>(
+        std::max<XrDuration>(0, state.predictedDisplayPeriod));
+  }
+  OpenFrameLocked(predicted_display_time, period, should_render);
+}
+
+void OpenXrBackend::OpenFrameLocked(std::uint64_t display_time,
+                                    std::uint64_t period, bool should_render) {
+  const auto instance = static_cast<XrInstance>(xr_instance_);
+  {
+    const ScopedStageTimer begin_timer(perf::Stage::kXrBeginFrame);
+    auto begin_info = XrInfo<XrFrameBeginInfo>(XR_TYPE_FRAME_BEGIN_INFO);
+    CheckXr(instance,
+            xrBeginFrame(static_cast<XrSession>(xr_session_), &begin_info),
+            "xrBeginFrame");
   }
   frame_open_ = true;
-  frame_display_time_ = predicted_display_time;
+  frame_display_time_ = display_time;
+  frame_period_ = period;
   frame_should_render_ = should_render;
+  perf::ProcessCollector().Count(perf::Counter::kFramesBegun);
+}
+
+void OpenXrBackend::StartPacerLocked() {
+  if (pacer_.joinable()) return;
+  pacer_stop_ = false;
+  pacer_ready_ = false;
+  const auto session = static_cast<XrSession>(xr_session_);
+  pacer_ = std::thread([this, session] {
+    while (true) {
+      {
+        std::unique_lock<std::mutex> lock(pacer_mutex_);
+        // xrWaitFrame again only after the waited frame was begun.
+        pacer_cv_.wait(lock, [this] { return pacer_stop_ || !pacer_ready_; });
+        if (pacer_stop_) return;
+      }
+      auto wait = XrInfo<XrFrameWaitInfo>(XR_TYPE_FRAME_WAIT_INFO);
+      XrFrameState state = XrInfo<XrFrameState>(XR_TYPE_FRAME_STATE);
+      const std::uint64_t start = perf::NowNs();
+      const XrResult result = xrWaitFrame(session, &wait, &state);
+      std::lock_guard<std::mutex> lock(pacer_mutex_);
+      pacer_wait_ns_ = perf::NowNs() - start;
+      pacer_result_ = result;
+      pacer_display_time_ = static_cast<std::uint64_t>(state.predictedDisplayTime);
+      pacer_period_ = static_cast<std::uint64_t>(
+          std::max<XrDuration>(0, state.predictedDisplayPeriod));
+      pacer_should_render_ = state.shouldRender;
+      pacer_ready_ = true;
+    }
+  });
+}
+
+void OpenXrBackend::StopPacerLocked() {
+  if (!pacer_.joinable()) return;
+  {
+    std::lock_guard<std::mutex> lock(pacer_mutex_);
+    pacer_stop_ = true;
+  }
+  pacer_cv_.notify_all();
+  // Never takes mutex_, so joining under it is safe; at most one xrWaitFrame.
+  pacer_.join();
+}
+
+void OpenXrBackend::PublishFramePoseLocked() {
+  const auto session = static_cast<XrSession>(xr_session_);
+  const auto instance = static_cast<XrInstance>(xr_instance_);
+  // Unpaced frames are already submitted; the next one is a period later.
+  const std::uint64_t predicted_display_time =
+      frame_open_ ? frame_display_time_ : frame_display_time_ + frame_period_;
+  views_display_time_ = predicted_display_time;
   applied_poses_.clear();
   frame_views_valid_ = false;
-  perf::ProcessCollector().Count(perf::Counter::kFramesBegun);
 
-  if (should_render) {
+  if (frame_should_render_) {
     auto locate_info = XrInfo<XrViewLocateInfo>(XR_TYPE_VIEW_LOCATE_INFO);
     locate_info.viewConfigurationType =
         XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO;
@@ -2925,13 +3030,15 @@ void OpenXrBackend::RunFrameCycle(VkQueue queue, VkDevice device) {
         }();
         if (xr_frame_counter_ == 1 || xr_frame_counter_ % pose_log_interval == 0) {
           Log("  [vr-backend][evidence] head-pose frame=%llu pos=(%.4f,%.4f,"
-              "%.4f) ori=(%.4f,%.4f,%.4f,%.4f) source=%s predicted=%lld\n",
+              "%.4f) ori=(%.4f,%.4f,%.4f,%.4f) source=%s predicted=%lld "
+              "period=%llu\n",
               static_cast<unsigned long long>(xr_frame_counter_),
               published_pose_.position[0], published_pose_.position[1],
               published_pose_.position[2], published_pose_.orientation[0],
               published_pose_.orientation[1], published_pose_.orientation[2],
               published_pose_.orientation[3], pose_source.c_str(),
-              static_cast<long long>(predicted_display_time));
+              static_cast<long long>(predicted_display_time),
+              static_cast<unsigned long long>(frame_period_));
         }
       }
     }
