@@ -64,6 +64,10 @@ std::string ParseIpInfoPlace(const nlohmann::json& document) {
     return {};
   }
   std::string place = text("city");
+  // Roblox's head office, given for blocks ipinfo cannot place.
+  if (place == "San Mateo" && text("org").rfind("AS22697 ", 0) == 0) {
+    return {};
+  }
   if (place.empty()) {
     place = text("region");
   }

@@ -188,8 +188,9 @@ Needs `server.read`.
 - `ping` is your ping to the server in milliseconds, the same as the server-info
   HUD shows. It's `null` for the first few seconds in a game.
 - `location` is where the server is, such as `"Frankfurt, Hesse, DE"`, or
-  `null` until it's known. Nightcap asks ipinfo.io once per server, only while
-  a plugin with `server.read` is running or the location popup is on.
+  `null` until it's known. Nightcap looks it up in the community server list,
+  or asks ipinfo.io about a server not on it, only while a plugin with
+  `server.read` is running or the location popup is on.
 
 For how many people are on the server, use
 [`roblox.games.servers`](#roblox) and find yours by `game.state().jobId`.

@@ -10,7 +10,9 @@ Release notes on GitHub are taken from the matching section here.
 - **One build for everyone:** updates install the newest Roblox. A failed test launch is logged, not undone.
 - **No waiting on updates at start:** Home shows a newer Roblox or Nightcap with an Update button. Updates
   install at startup only once the installed build can no longer join.
-- **Overlay is back:** server notice, ping and FPS show again. Ping is blank when unmeasured.
+- **Overlay is back:** server notice, ping and FPS show again. Ping is blank when unmeasured. Server
+  locations come from a community list of Roblox servers, and a server nobody has placed no longer
+  shows as San Mateo.
 - **Fleasion and skies are gone:** Fleasion support, the Sky settings and the sky library are removed.
 
 ### Install
