@@ -145,6 +145,10 @@ bool SetSwapInterval(int interval);
 bool HasPresentedFrame();
 std::uint64_t PresentedFrameCount();
 
+// Set once the window closes; graphics teardown then leaves host objects to
+// process exit instead of destroying them.
+void NoteAppExiting();
+
 // Records a real vkQueuePresentKHR; tests must not fabricate readiness.
 void NoteVulkanPresent();
 

@@ -1637,6 +1637,12 @@ bool ReleaseCurrentOnThread() {
 bool IsInitialised() { return g_state.initialised; }
 bool HasPresentedFrame() { return g_real_swap_count.load() > 0; }
 
+namespace {
+std::atomic<bool> g_app_exiting{false};
+}
+
+void NoteAppExiting() { g_app_exiting.store(true, std::memory_order_release); }
+
 std::uint64_t PresentedFrameCount() {
   return static_cast<std::uint64_t>(
       g_real_swap_count.load(std::memory_order_relaxed));
@@ -1952,6 +1958,10 @@ extern "C" bool mocktail_window_release_current() {
 
 extern "C" bool mocktail_window_has_presented_frame() {
   return HasPresentedFrame();
+}
+
+extern "C" bool nightcap_window_app_exiting() {
+  return g_app_exiting.load(std::memory_order_acquire);
 }
 
 extern "C" int mocktail_window_width() {

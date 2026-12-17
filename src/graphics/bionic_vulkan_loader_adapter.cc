@@ -405,6 +405,15 @@ Function ResolveProcessFunction(const char* name) {
   return reinterpret_cast<Function>(dlsym(RTLD_DEFAULT, name));
 }
 
+// After the window closes the process is about to exit: a real destroy then
+// only delays it (13 s for an OpenXR-created device on NVIDIA), so host
+// objects are left to the exit, as kept ones already are.
+bool AppExiting() {
+  static const auto exiting =
+      ResolveProcessFunction<bool (*)()>("nightcap_window_app_exiting");
+  return exiting != nullptr && exiting();
+}
+
 // The guest synchronizes its own queue use. An armed OpenXR backend adds
 // another user of the same queue (eye copies, and the runtime inside
 // xrEndFrame), so only then must every queue call be serialized: queue calls
@@ -2462,11 +2471,21 @@ vkDestroyInstance(VkInstance instance, const VkAllocationCallbacks* allocator) {
     std::fprintf(stderr,
                  "  [vulkan] keeping the old Vulkan instance; destroying it "
                  "after the new one crashes the NVIDIA driver\n");
+  } else if (host_destroy != nullptr && AppExiting()) {
+    std::fprintf(stderr,
+                 "  [vulkan] app exiting; leaving the VkInstance to process "
+                 "exit\n");
   } else if (host_destroy != nullptr) {
+    const std::uint64_t start_ns = MonotonicNanos();
     if (window_surface != VK_NULL_HANDLE) {
       State().android_wsi.DestroySurface(instance, window_surface, nullptr);
     }
     host_destroy(instance, allocator);
+    const std::uint64_t elapsed_ms = (MonotonicNanos() - start_ns) / 1000000;
+    if (elapsed_ms >= 100) {
+      std::fprintf(stderr, "  [vulkan] instance destroy took %llu ms\n",
+                   static_cast<unsigned long long>(elapsed_ms));
+    }
   }
   AdapterState& state = State();
   std::lock_guard<std::mutex> lock(state.mutex);
@@ -3080,7 +3099,12 @@ vkDestroyDevice(VkDevice device, const VkAllocationCallbacks* allocator) {
       // A kept device keeps its held swapchain for the next create.
       PostSwapchainDestroy(Retirement().ReleaseIfDevice(device));
       State().etc2.DropParkedGpuDecoder(device);
-      if (host_destroy != nullptr) {
+      if (host_destroy != nullptr && AppExiting()) {
+        std::fprintf(stderr,
+                     "  [vulkan] app exiting; leaving the VkDevice to process "
+                     "exit\n");
+      } else if (host_destroy != nullptr) {
+        const std::uint64_t start_ns = MonotonicNanos();
         if (Teardown().Busy()) {
           std::fprintf(stderr,
                        "  [vulkan] waiting for background destroys before "
@@ -3088,6 +3112,11 @@ vkDestroyDevice(VkDevice device, const VkAllocationCallbacks* allocator) {
           Teardown().Drain();  // Its swapchains may still be on the worker.
         }
         host_destroy(device, allocator);
+        const std::uint64_t elapsed_ms = (MonotonicNanos() - start_ns) / 1000000;
+        if (elapsed_ms >= 100) {
+          std::fprintf(stderr, "  [vulkan] device destroy took %llu ms\n",
+                       static_cast<unsigned long long>(elapsed_ms));
+        }
       }
     }
     RemoveHostDeviceDispatch(device);

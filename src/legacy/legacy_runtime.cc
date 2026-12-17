@@ -7609,6 +7609,7 @@ int mocktail::legacy::Run(const runtime::CommandLineOptions& options,
       }
     }
     std::cout << "  [main] window closed, shutting down\n" << std::flush;
+    mocktail::window::NoteAppExiting();
     if (const mocktail::Status mute_status = mocktail::audio::MuteSdlPlayback();
         !mute_status.ok()) {
       std::cerr << "  [main] muting audio for shutdown failed: "
