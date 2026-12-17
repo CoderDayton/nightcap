@@ -214,6 +214,13 @@ headerbar.over-banner { background: none; box-shadow: none; }
   min-height: 44px; min-width: 148px; padding: 0 24px; border-radius: 12px;
   font-size: 1.1em; font-weight: 800;
 }
+.launch-play-vr {
+  min-height: 44px; padding: 0 16px; border-radius: 12px; font-weight: 700;
+  background: none; color: var(--accent-color);
+  box-shadow: inset 0 0 0 2px var(--accent-bg-color);
+}
+.launch-play-vr:hover { background-color: alpha(var(--accent-bg-color), 0.15); }
+.launch-play-vr:active { background-color: alpha(var(--accent-bg-color), 0.25); }
 )";
 
 struct SettingsWindow;
@@ -2888,7 +2895,7 @@ gboolean OnGameTimer(gpointer user_data) {
 // Readies the game for Play or a join. `main` execs it once the window is
 // gone, so it takes this process's place: inside Flatpak a detached child
 // would die with the sandbox when the window exits.
-bool StartNightcap(SettingsWindow* window, const std::string& link) {
+bool StartNightcap(SettingsWindow* window, const std::string& link, bool vr) {
   if (window->play_program.empty()) {
     ShowError(window, "Start Nightcap from its menu entry to play.");
     return false;
@@ -2905,14 +2912,16 @@ bool StartNightcap(SettingsWindow* window, const std::string& link) {
     ShowError(window, "Cannot join that server: its link is not valid.");
     return false;
   }
-  window->pending_game =
-      nightcap::launcher::BuildPlayCommand(window->play_program.string(),
-                                           window->game_options, link, environ);
+  std::vector<std::string> options = window->game_options;
+  // Last, so it beats a --no-vr the window was started with.
+  if (vr) options.emplace_back("--vr");
+  window->pending_game = nightcap::launcher::BuildPlayCommand(
+      window->play_program.string(), options, link, environ);
   return true;
 }
 
 // Starts the game, joining `link` when there is one, and closes the window.
-void LaunchGame(SettingsWindow* window, const std::string& link) {
+void LaunchGame(SettingsWindow* window, const std::string& link, bool vr = false) {
   // The game may have opened since the last check. A join while it runs is
   // sent to it by the `mocktail` started below.
   if (UpdateGameRunning(window) && link.empty()) return;
@@ -2931,7 +2940,7 @@ void LaunchGame(SettingsWindow* window, const std::string& link) {
   for (Row& row : window->rows) {
     if (TextEdited(row) && !ApplyText(&row)) return;
   }
-  if (!StartNightcap(window, link)) return;
+  if (!StartNightcap(window, link, vr)) return;
   gtk_window_destroy(GTK_WINDOW(window->widget));
 }
 
@@ -2965,6 +2974,7 @@ void AddLauncherPages(SettingsWindow* window, GtkWidget* stack) {
   };
   host.open_page = [window](std::string_view name) { OpenPage(window, name); };
   host.launch = [window](const std::string& link) { LaunchGame(window, link); };
+  host.play_vr = [window] { LaunchGame(window, "", true); };
   host.toast = [window](const std::string& text) { Toast(window, text); };
   host.logo = [](int size) { return NewLogo(size, "sidebar-logo"); };
   nightcap::ui::LauncherPages pages =

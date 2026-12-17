@@ -45,7 +45,8 @@ std::vector<SettingsPage> MarkLive(std::vector<SettingsPage> pages) {
         }
         setting.applies_here = key == "launcher.home_background" ||
                                key == "launcher.home_background_image" ||
-                               key == "launcher.window_opacity";
+                               key == "launcher.window_opacity" ||
+                               key == "vr.play_button";
       }
     }
   }
@@ -791,6 +792,13 @@ const std::vector<SettingsPage>& SettingsPages() {
        {
            {"Headset",
             {
+                {"vr.play_button",
+                 "Play VR button",
+                 "Adds Play VR next to Play, which starts the game in VR.",
+                 SettingKind::kToggle,
+                 {},
+                 "false",
+                 {}},
                 {kVrModeKey,
                  "Start in VR",
                  "Automatic starts in VR when SteamVR is running with a "

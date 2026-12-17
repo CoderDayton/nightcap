@@ -68,6 +68,8 @@ struct Launcher {
   GtkWidget* servers = nullptr;
   GtkWidget* skip = nullptr;
   GtkWidget* play = nullptr;
+  // Shown while vr.play_button is on.
+  GtkWidget* play_vr = nullptr;
   bool game_running = false;
   bool updating = false;
   bool hovered = false;
@@ -1458,6 +1460,16 @@ void OnPlay(GtkButton*, gpointer user_data) {
   Launch(static_cast<Launcher*>(user_data), "");
 }
 
+void OnPlayVr(GtkButton*, gpointer user_data) {
+  auto* launcher = static_cast<Launcher*>(user_data);
+  if (!launcher->game_running) launcher->host.play_vr();
+}
+
+void FillPlayVr(Launcher* launcher) {
+  gtk_widget_set_visible(launcher->play_vr,
+                         launcher->host.value(kVrPlayButtonKey) == "true");
+}
+
 GtkWidget* BuildBar(Launcher* launcher) {
   GtkWidget* bar = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 14);
   gtk_widget_add_css_class(bar, "launch-bar");
@@ -1488,8 +1500,20 @@ GtkWidget* BuildBar(Launcher* launcher) {
   gtk_widget_set_valign(play, GTK_ALIGN_CENTER);
   g_signal_connect(play, "clicked", G_CALLBACK(OnPlay), launcher);
   launcher->play = play;
+  GtkWidget* play_vr = gtk_button_new();
+  GtkWidget* play_vr_content = adw_button_content_new();
+  adw_button_content_set_icon_name(ADW_BUTTON_CONTENT(play_vr_content),
+                                   "view-dual-symbolic");
+  adw_button_content_set_label(ADW_BUTTON_CONTENT(play_vr_content), "Play VR");
+  gtk_button_set_child(GTK_BUTTON(play_vr), play_vr_content);
+  gtk_widget_add_css_class(play_vr, "launch-play-vr");
+  gtk_widget_set_valign(play_vr, GTK_ALIGN_CENTER);
+  gtk_widget_set_visible(play_vr, FALSE);
+  g_signal_connect(play_vr, "clicked", G_CALLBACK(OnPlayVr), launcher);
+  launcher->play_vr = play_vr;
   gtk_box_append(GTK_BOX(bar), launcher->skip);
   gtk_box_append(GTK_BOX(bar), text);
+  gtk_box_append(GTK_BOX(bar), play_vr);
   gtk_box_append(GTK_BOX(bar), play);
   return bar;
 }
@@ -1501,6 +1525,7 @@ gboolean OnRefreshIdle(gpointer user_data) {
   FillBackground(launcher);
   FillQuick(launcher);
   FillSkip(launcher);
+  FillPlayVr(launcher);
   launcher->filling = false;
   return G_SOURCE_REMOVE;
 }
@@ -1519,6 +1544,7 @@ LauncherPages BuildLauncherPages(LauncherHost host) {
   pages.tile_rows = {launcher->quick};
   launcher->filling = true;
   FillSkip(launcher);
+  FillPlayVr(launcher);
   launcher->filling = false;
   // The bar lives as long as the window, so it owns the state.
   g_object_set_data_full(G_OBJECT(pages.bar), "launcher", launcher,
@@ -1542,12 +1568,13 @@ LauncherPages BuildLauncherPages(LauncherHost host) {
     }
   };
   const auto fill_play = [launcher] {
-    gtk_widget_set_sensitive(launcher->play,
-                             !launcher->game_running && !launcher->updating);
-    gtk_widget_set_tooltip_text(launcher->play,
-                                launcher->game_running ? "Nightcap is already running"
-                                : launcher->updating   ? "Roblox is updating"
-                                                       : nullptr);
+    const char* blocked = launcher->game_running ? "Nightcap is already running"
+                          : launcher->updating   ? "Roblox is updating"
+                                                 : nullptr;
+    for (GtkWidget* button : {launcher->play, launcher->play_vr}) {
+      gtk_widget_set_sensitive(button, blocked == nullptr);
+      gtk_widget_set_tooltip_text(button, blocked);
+    }
   };
   pages.set_game_running = [launcher, fill_play](bool running) {
     if (launcher->game_running == running) return;

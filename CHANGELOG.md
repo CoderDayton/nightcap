@@ -11,6 +11,7 @@ Release notes on GitHub are taken from the matching section here.
   2.749.1427 and follows later updates.
 - The VR settings page now also sets the OpenXR runtime, render scale, colour format, desktop mirror,
   in-headset keyboard, hand direction, hand tilt and world scale, which were environment variables.
+  Its Play VR button switch adds Play VR next to Play in the launcher.
 
 ### Roblox
 

@@ -635,6 +635,20 @@ TEST(RuntimeConfigFileTest, ServerHistoryKeepsTwentyByDefaultAndLoadsFromYaml) {
   }
 }
 
+TEST(RuntimeConfigFileTest, VrPlayButtonTakesTrueOrFalse) {
+  TemporaryDirectory directory;
+  const RuntimeConfigLoadResult loaded = LoadRuntimeConfig(
+      MapEnvironment(), directory.Write("version: 1\nvr:\n  play_button: true\n"));
+  ASSERT_TRUE(loaded) << loaded.error;
+
+  TemporaryDirectory bad;
+  EXPECT_NE(Why(LoadRuntimeConfig(
+                    MapEnvironment(),
+                    bad.Write("version: 1\nvr:\n  play_button: maybe\n")))
+                .find("vr.play_button must be true or false"),
+            std::string::npos);
+}
+
 TEST(RuntimeConfigFileTest, LauncherShowsByDefaultAndTakesQuickSettings) {
   TemporaryDirectory defaulted_directory;
   const RuntimeConfigLoadResult defaulted = LoadRuntimeConfig(

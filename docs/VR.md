@@ -9,6 +9,10 @@ Experimental OpenXR VR is opt-in: launch with `--vr`, or set `vr.mode` in
   headset, ALVR included, and on the desktop otherwise. It never starts
   SteamVR, so start SteamVR and connect the headset first.
 
+To pick per launch instead, turn on **Play VR button** on the VR tab of the
+settings window (`vr.play_button`): the launcher then shows **Play VR** next
+to **Play**, which starts the game with `--vr`.
+
 `--vr` and `--no-vr` override `vr.mode` for one launch. The older
 `vr.enabled: true`/`false` still works as `on`/`off`. Everything here only
 applies while VR is active. The [README](../README.md#experimental-vr) covers

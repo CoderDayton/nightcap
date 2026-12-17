@@ -93,6 +93,7 @@ assets:
   # enabled: true/false still works as on/off; set one or the other.
   # Standalone OpenXR test scene: mocktail-vr-probe --scene.
   # mode: off
+  # play_button: false (true adds Play VR next to Play in the launcher)
   # String (default: fxaa): smooth jagged edges in the headset. Roblox draws
   # the VR eyes without anti-aliasing, so each eye is filtered on its way to
   # the headset. fxaa is the cheapest. smaa finds edges more precisely and

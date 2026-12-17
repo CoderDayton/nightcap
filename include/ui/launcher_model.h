@@ -22,6 +22,7 @@ inline constexpr char kQuickSettingsVariable[] = "NIGHTCAP_QUICK_SETTINGS";
 inline constexpr std::size_t kQuickSettingsMax = 4;
 // The Play bar's "Skip launcher" switch.
 inline constexpr std::string_view kOpenGameDirectlyKey = "launcher.open_game_directly";
+inline constexpr std::string_view kVrPlayButtonKey = "vr.play_button";
 
 inline constexpr std::string_view kHomeBackgroundKey = "launcher.home_background";
 inline constexpr char kHomeBackgroundVariable[] = "NIGHTCAP_HOME_BACKGROUND";

@@ -34,6 +34,8 @@ struct LauncherHost {
   std::function<void(std::string_view page)> open_page;
   // An empty link plays without joining.
   std::function<void(const std::string& link)> launch;
+  // Plays without joining, in VR.
+  std::function<void()> play_vr;
   std::function<void(const std::string& text)> toast;
   // The Nightcap artwork at `size` pixels, or null.
   std::function<GtkWidget*(int size)> logo;

@@ -202,7 +202,7 @@ TEST_F(SettingsModelTest, EveryConfigKeyHasARow) {
            "integrations.discord_rpc.images.large_text",
            "integrations.discord_rpc.images.small",
            "integrations.discord_rpc.images.small_text", "updates.automatic",
-           "updates.source", "updates.nightcap", "vr.mode",
+           "updates.source", "updates.nightcap", "vr.mode", "vr.play_button",
            "vr.anti_aliasing", "vr.frame_rate_limit", "vr.spatial_toolbar",
            "vr.runtime", "vr.srgb", "vr.render_scale", "vr.desktop_mirror",
            "vr.keyboard", "vr.world_scale", "vr.hand_pose_source",
@@ -1290,7 +1290,8 @@ TEST_F(SettingsModelTest, MarksTheSettingsThisWindowAppliesItself) {
   }
   EXPECT_EQ(here, (std::set<std::string_view>{"launcher.home_background",
                                               "launcher.home_background_image",
-                                              "launcher.window_opacity"}));
+                                              "launcher.window_opacity",
+                                              "vr.play_button"}));
 }
 
 TEST_F(SettingsModelTest, MarksTheSettingsThatApplyWithoutARestart) {
