@@ -212,6 +212,7 @@ jobs:
                 -DCMAKE_INSTALL_PREFIX=/usr \
                 -DMOCKTAIL_PACKAGE_NAME=nightcap \
                 -DMOCKTAIL_PACKAGE_VERSION="$MOCKTAIL_PACKAGE_VERSION" \
+                -DMOCKTAIL_ENABLE_VR=ON \
                 -DBUILD_TESTING=OFF
               cmake --build build-deb --parallel 4
               cpack --config build-deb/CPackConfig.cmake \
@@ -278,6 +279,7 @@ jobs:
                 -DCMAKE_INSTALL_LIBDIR=lib \
                 -DMOCKTAIL_PACKAGE_NAME=nightcap \
                 -DMOCKTAIL_PACKAGE_VERSION="$MOCKTAIL_PACKAGE_VERSION" \
+                -DMOCKTAIL_ENABLE_VR=ON \
                 -DBUILD_TESTING=OFF
               cmake --build build-rpm --parallel 4
               cpack --config build-rpm/CPackConfig.cmake \

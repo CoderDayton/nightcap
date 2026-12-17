@@ -65,19 +65,18 @@ std::vector<std::string> VrRuntimeManifestCandidates(
     paths.insert(paths.end(), standard.begin(), standard.end());
     return paths;
   }
-  const std::vector<std::string> wivrn = {
+  // Flathub WiVRn last: it is the only WiVRn the Nightcap Flatpak can load.
+  const std::string flathub =
+      "/app/io.github.wivrn.wivrn/current/active/files/share/openxr/1/"
+      "openxr_wivrn.json";
+  std::vector<std::string> wivrn = {
       "/usr/local/share/openxr/1/openxr_wivrn.json",
       "/usr/share/openxr/1/openxr_wivrn.json"};
-  if (preference == "wivrn") {
-    const std::string flathub =
-        "/app/io.github.wivrn.wivrn/current/active/files/share/openxr/1/"
-        "openxr_wivrn.json";
-    std::vector<std::string> paths = wivrn;
-    if (!home.empty())
-      paths.push_back(home + "/.local/share/flatpak" + flathub);
-    paths.push_back("/var/lib/flatpak" + flathub);
-    return paths;
-  }
+  if (!home.empty())
+    wivrn.push_back(home + "/.local/share/flatpak" + flathub);
+  wivrn.push_back("/var/lib/flatpak" + flathub);
+  if (preference == "wivrn")
+    return wivrn;
   if (preference == "system")
     return {}; // Use the loader's full discovery rules.
   std::vector<std::string> candidates;

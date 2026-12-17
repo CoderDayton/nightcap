@@ -22,7 +22,10 @@
     "--filesystem=xdg-run/discord-ipc-6:rw",
     "--filesystem=xdg-run/discord-ipc-7:rw",
     "--filesystem=xdg-run/discord-ipc-8:rw",
-    "--filesystem=xdg-run/discord-ipc-9:rw"
+    "--filesystem=xdg-run/discord-ipc-9:rw",
+    "--filesystem=xdg-run/wivrn:ro",
+    "--filesystem=xdg-data/flatpak/app/io.github.wivrn.wivrn:ro",
+    "--filesystem=/var/lib/flatpak/app/io.github.wivrn.wivrn:ro"
   ],
   "build-options": {
     "strip": true,
@@ -180,6 +183,7 @@
         "-DMOCKTAIL_DEFAULT_COMPATIBILITY_MANIFEST=/app/share/mocktail/metadata/roblox_compatibility.json",
         "-DMOCKTAIL_DEFAULT_SIGNING_TRUST_MANIFEST=/app/share/mocktail/metadata/roblox_signing_certificates.json",
         "-DMOCKTAIL_BUILD_FREEBSD_SOCKET_HELPER=OFF",
+        "-DMOCKTAIL_ENABLE_VR=ON",
         "-DBUILD_TESTING=OFF"
       ],
       "sources": [

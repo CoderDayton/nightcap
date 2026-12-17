@@ -932,6 +932,24 @@ install(FILES third_party/quickjs-ng/LICENSE
   DESTINATION "${MOCKTAIL_INSTALL_DATA_DIR}/licenses"
   RENAME quickjs-ng.txt
 )
+if(MOCKTAIL_ENABLE_VR)
+  # The VR renderer embeds SMAA's MIT-licensed lookup textures.
+  install(FILES third_party/smaa/LICENSE.txt
+    DESTINATION "${MOCKTAIL_INSTALL_DATA_DIR}/licenses"
+    RENAME smaa.txt
+  )
+  if(NOT MOCKTAIL_USE_SYSTEM_OPENXR)
+    # The OpenXR loader and its bundled jsoncpp are linked statically.
+    install(FILES third_party/OpenXR-SDK/LICENSE
+      DESTINATION "${MOCKTAIL_INSTALL_DATA_DIR}/licenses"
+      RENAME openxr-sdk.txt
+    )
+    install(FILES third_party/OpenXR-SDK/src/external/jsoncpp/LICENSE
+      DESTINATION "${MOCKTAIL_INSTALL_DATA_DIR}/licenses"
+      RENAME jsoncpp.txt
+    )
+  endif()
+endif()
 # The installed desktop entry names the binary by its install path, so it
 # launches from sessions whose PATH lacks the install prefix. Uses the prefix
 # given at install time, not the configure-time one.

@@ -91,8 +91,7 @@ jobs:
           - arch: aarch64
             runner: ubuntu-26.04-arm
             vr: 'ON'
-          # Packaging recipes build without the OpenXR submodule; keep the
-          # non-VR configuration compiling and passing on its own.
+          # Keep the non-VR configuration compiling and passing on its own.
           - arch: x86_64
             runner: ubuntu-26.04
             vr: 'OFF'

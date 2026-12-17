@@ -7,6 +7,7 @@ Release notes on GitHub are taken from the matching section here.
 
 ### VR
 
+- Every release package now includes VR. The Flatpak can use the Flathub WiVRn.
 - VR finds Roblox's VR addresses at start-up instead of using a list per build, so it works on
   2.749.1427 and follows later updates.
 - The VR settings page now also sets the OpenXR runtime, render scale, colour format, desktop mirror,

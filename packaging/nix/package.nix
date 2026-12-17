@@ -2,6 +2,7 @@
   lib,
   stdenv,
   fetchFromGitHub,
+  fetchurl,
 
   cmake,
   git,
@@ -32,6 +33,7 @@
   minizip,
   nlohmann_json,
   openssl,
+  openxr-loader,
   sdl3,
   sdl3-ttf,
   vulkan-loader,
@@ -47,6 +49,17 @@ let
     rev = "d277a0a3cda9c682708c93279f0c72cd6b0ae3f3";
     hash = "sha256-TovDv0Aj7HI5FtTFfGuLmjlMt79djZsuyKpGG2lsaoU=";
   };
+
+  # The VR renderer needs only SMAA's lookup textures and licence.
+  smaaFile =
+    path: hash:
+    fetchurl {
+      url = "https://raw.githubusercontent.com/iryoku/smaa/71c806a838bdd7d517df19192a20f0c61b3ca29d/${path}";
+      inherit hash;
+    };
+  smaaAreaTex = smaaFile "Textures/AreaTex.h" "sha256-GTO/Q86GunH37V8PqUsUhhDGNNwzlbm8Z6gX1R7nOvI=";
+  smaaSearchTex = smaaFile "Textures/SearchTex.h" "sha256-H6wxWrX4e2AIPJuDh68X8FYgTT0b8hUA8qzFs+jBo3o=";
+  smaaLicense = smaaFile "LICENSE.txt" "sha256-K4SLZ7pQrEC1PhHPHM2u4qGQyoO0ZSy6aVpfHOgfUq4=";
 
   src = ../..;
 
@@ -98,6 +111,7 @@ stdenv.mkDerivation (finalAttrs: {
     minizip
     nlohmann_json
     openssl
+    openxr-loader
     sdl3
     sdl3-ttf
     vulkan-loader
@@ -108,6 +122,9 @@ stdenv.mkDerivation (finalAttrs: {
   preConfigure = ''
     rm -rf third_party/Vulkan-Headers
     cp -r --no-preserve=mode ${vulkanHeadersSrc} third_party/Vulkan-Headers
+    install -Dm644 ${smaaAreaTex} third_party/smaa/Textures/AreaTex.h
+    install -Dm644 ${smaaSearchTex} third_party/smaa/Textures/SearchTex.h
+    install -Dm644 ${smaaLicense} third_party/smaa/LICENSE.txt
   '';
 
   # nixpkgs installs the header we need under include/libutf8proc
@@ -118,6 +135,8 @@ stdenv.mkDerivation (finalAttrs: {
     "-DCMAKE_INSTALL_LIBDIR=lib"
     "-DMOCKTAIL_DEFAULT_COMPATIBILITY_MANIFEST=${placeholder "out"}/share/mocktail/metadata/roblox_compatibility.json"
     "-DMOCKTAIL_DEFAULT_SIGNING_TRUST_MANIFEST=${placeholder "out"}/share/mocktail/metadata/roblox_signing_certificates.json"
+    "-DMOCKTAIL_ENABLE_VR=ON"
+    "-DMOCKTAIL_USE_SYSTEM_OPENXR=ON"
     "-DBUILD_TESTING=OFF"
   ];
 

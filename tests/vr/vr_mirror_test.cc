@@ -218,18 +218,21 @@ TEST(VrRuntimeSelection, AlvrSelectsSteamVrWithoutFallingBackToWiVRn) {
   EXPECT_EQ(SelectVrRuntimeManifest("/custom/steamxr_linux64.json", alvr),
             "/custom/steamxr_linux64.json");
 }
-TEST(VrRuntimeSelection, ExplicitWiVRnFindsTheFlathubInstall) {
-  const auto paths =
-      VrRuntimeManifestCandidates("wivrn", "/home/test", "", "");
+TEST(VrRuntimeSelection, WiVRnAndAutoFindTheFlathubInstall) {
   const std::string share =
       "/app/io.github.wivrn.wivrn/current/active/files/share/openxr/1/"
       "openxr_wivrn.json";
-  EXPECT_NE(std::find(paths.begin(), paths.end(),
-                      "/home/test/.local/share/flatpak" + share),
-            paths.end());
-  EXPECT_NE(std::find(paths.begin(), paths.end(), "/var/lib/flatpak" + share),
-            paths.end());
-  EXPECT_EQ(paths.front(), "/usr/local/share/openxr/1/openxr_wivrn.json");
+  for (const char *preference : {"wivrn", "auto"}) {
+    SCOPED_TRACE(preference);
+    const auto paths =
+        VrRuntimeManifestCandidates(preference, "/home/test", "", "");
+    EXPECT_NE(std::find(paths.begin(), paths.end(),
+                        "/home/test/.local/share/flatpak" + share),
+              paths.end());
+    EXPECT_EQ(paths.back(), "/var/lib/flatpak" + share);
+  }
+  EXPECT_EQ(VrRuntimeManifestCandidates("wivrn", "/home/test", "", "").front(),
+            "/usr/local/share/openxr/1/openxr_wivrn.json");
 }
 TEST(VrRuntimeSelection, SrgbEyesExceptOnSteamVr) {
   EXPECT_TRUE(PreferSrgbEyeSwapchain("auto", "WiVRn"));
@@ -245,7 +248,10 @@ TEST(VrRuntimeSelection, RegisteredRuntimePrecedesInstalledWiVRn) {
   EXPECT_EQ(paths[0], "/private/config/openxr/1/active_runtime.x86_64.json");
   EXPECT_EQ(paths[1], "/private/config/openxr/1/active_runtime.json");
   EXPECT_EQ(paths[2], "/opt/xdg/openxr/1/active_runtime.x86_64.json");
-  EXPECT_EQ(paths.back(), "/usr/share/openxr/1/openxr_wivrn.json");
+  const auto native = std::find(paths.begin(), paths.end(),
+                                "/usr/share/openxr/1/openxr_wivrn.json");
+  ASSERT_NE(native, paths.end());
+  EXPECT_GT(native - paths.begin(), 3);
 }
 } // namespace mocktail::vr
 

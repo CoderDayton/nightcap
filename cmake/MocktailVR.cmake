@@ -9,14 +9,19 @@ include_guard(GLOBAL)
 set(MOCKTAIL_ENABLE_VR "AUTO" CACHE STRING
   "Build experimental OpenXR support: AUTO, ON or OFF")
 set_property(CACHE MOCKTAIL_ENABLE_VR PROPERTY STRINGS AUTO ON OFF)
+# Distro packages link the system OpenXR loader instead of the submodule.
+option(MOCKTAIL_USE_SYSTEM_OPENXR "Link the system OpenXR loader" OFF)
 set(_mocktail_openxr_sdk "${CMAKE_SOURCE_DIR}/third_party/OpenXR-SDK/CMakeLists.txt")
 string(TOUPPER "${MOCKTAIL_ENABLE_VR}" _mocktail_vr_request)
 if(_mocktail_vr_request STREQUAL "AUTO")
-  if(EXISTS "${_mocktail_openxr_sdk}" AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  if((MOCKTAIL_USE_SYSTEM_OPENXR OR EXISTS "${_mocktail_openxr_sdk}")
+      AND EXISTS "${CMAKE_SOURCE_DIR}/third_party/smaa/Textures/AreaTex.h"
+      AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
     set(MOCKTAIL_ENABLE_VR ON)
   else()
-    message(STATUS "OpenXR SDK submodule not found; building without VR "
-      "(git submodule update --init third_party/OpenXR-SDK to enable it)")
+    message(STATUS "OpenXR SDK or SMAA submodule not found; building without "
+      "VR (git submodule update --init third_party/OpenXR-SDK third_party/smaa "
+      "to enable it)")
     set(MOCKTAIL_ENABLE_VR OFF)
   endif()
 elseif(MOCKTAIL_ENABLE_VR)
@@ -51,7 +56,9 @@ if(MOCKTAIL_ENABLE_VR)
   if(NOT CMAKE_SYSTEM_NAME STREQUAL "Linux")
     message(FATAL_ERROR "Mocktail OpenXR support currently targets Linux")
   endif()
-  if(NOT EXISTS "${_mocktail_openxr_sdk}")
+  if(MOCKTAIL_USE_SYSTEM_OPENXR)
+    find_package(OpenXR CONFIG REQUIRED)
+  elseif(NOT EXISTS "${_mocktail_openxr_sdk}")
     message(FATAL_ERROR
       "Initialize OpenXR: git submodule update --init third_party/OpenXR-SDK")
   endif()
@@ -70,7 +77,9 @@ if(MOCKTAIL_ENABLE_VR)
     add_subdirectory("${CMAKE_SOURCE_DIR}/third_party/OpenXR-SDK"
       "${CMAKE_BINARY_DIR}/third_party/OpenXR-SDK" EXCLUDE_FROM_ALL)
   endfunction()
-  mocktail_add_openxr_sdk()
+  if(NOT MOCKTAIL_USE_SYSTEM_OPENXR)
+    mocktail_add_openxr_sdk()
+  endif()
   target_sources(mocktail_vr PRIVATE src/vr/openxr_probe.cc src/vr/openxr_preview.cc
     src/vr/openxr_backend.cc src/vr/gles_transport.cc src/vr/xr_actions.cc
     src/vr/virtual_keyboard_raster.cc)

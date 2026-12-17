@@ -94,6 +94,16 @@ for aur_pkgbuild in "${AUR_STABLE_PKGBUILD}" "${AUR_PKGBUILD}"; do
     Fail "AUR package downloads build-only submodules: ${aur_pkgbuild}"
   fi
 done
+# Every package ships VR; ON fails the build instead of dropping it.
+for recipe in "${PKGBUILD}" "${AUR_STABLE_PKGBUILD}" "${AUR_PKGBUILD}"; do
+  grep -Fq -- '-DMOCKTAIL_ENABLE_VR=ON' "${recipe}" ||
+    Fail "package can build without VR: ${recipe}"
+done
+for aur_pkgbuild in "${AUR_STABLE_PKGBUILD}" "${AUR_PKGBUILD}"; do
+  grep -Fq -- '-DMOCKTAIL_USE_SYSTEM_OPENXR=ON' "${aur_pkgbuild}" &&
+    grep -Fq "'openxr'" "${aur_pkgbuild}" ||
+    Fail "AUR package does not use the packaged OpenXR loader: ${aur_pkgbuild}"
+done
 # 0.5.1 and older still build upstream libjnivm unless it is turned off.
 grep -Fq -- '-DMOCKTAIL_ENABLE_UPSTREAM_JNIVM=OFF' "${AUR_STABLE_PKGBUILD}" ||
   Fail "AUR package enables the unused upstream JNI test library"
@@ -178,6 +188,7 @@ for expected in \
     'makepkg --dir' \
     '-DMOCKTAIL_PACKAGE_NAME=nightcap' \
     '-DMOCKTAIL_PACKAGE_VERSION=' \
+    '-DMOCKTAIL_ENABLE_VR=ON' \
     'package_version.sh --nightly'; do
   grep -Fq -- "${expected}" "${BUILD_WORKFLOW}" ||
     Fail "package build workflow is missing: ${expected}"

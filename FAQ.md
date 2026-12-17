@@ -189,24 +189,15 @@ after Roblox added measures against running multiple clients.
 
 ## Can I play in VR?
 
-Yes, as an experiment. VR lives on Nightcap's `vr` branch and is not in the
-releases yet. It works on the Roblox build Nightcap installs.
-Install the [build dependencies](README.md#building), then switch to that
-branch and build:
+Yes, as an experiment, in every release package. Start WiVRn or SteamVR/ALVR,
+connect your headset, then run:
 
 ```bash
-git fetch origin
-git switch vr
-git submodule update --init --recursive
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DMOCKTAIL_ENABLE_VR=ON
-cmake --build build -j4
+mocktail --vr
 ```
 
-Start WiVRn or SteamVR/ALVR, connect your headset, then run:
-
-```bash
-./build/mocktail --vr
-```
+Or turn on **Play VR button** on the VR tab of the settings window and press
+**Play VR**. The Flatpak works only with the Flathub WiVRn.
 
 The [README](README.md#experimental-vr) and [docs/VR.md](docs/VR.md) have the
 details, including how to try it without a headset.

@@ -343,38 +343,36 @@ VR finds the Roblox addresses it needs at start-up, so it follows Roblox
 updates without a new Nightcap. If they can't be found, `--vr` stops with the
 reason and `vr.mode: auto` starts on the desktop.
 
-### Build with VR
-
-VR support is compiled in when the OpenXR SDK submodule is checked out
-(`MOCKTAIL_ENABLE_VR` defaults to `AUTO`). Without the submodule the build
-skips VR. Pass `-DMOCKTAIL_ENABLE_VR=ON` to make a missing submodule an error,
-or `OFF` to leave VR out:
-
-```bash
-git submodule update --init third_party/OpenXR-SDK
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
-cmake --build build -j4
-```
-
-VR stays off at runtime until you pass `--vr` or set `vr.mode: on` in
-`config.yaml`. `vr.mode: auto` starts in VR only when SteamVR is running with a
-headset connected.
+Every release package includes VR. The Flatpak can only use the Flathub
+WiVRn (`io.github.wivrn.wivrn`).
 
 ### Run
 
 Start WiVRn or SteamVR/ALVR and connect your headset first:
 
 ```bash
-./build/mocktail --vr
+mocktail --vr
 ```
+
+The VR tab of the settings window can instead start every launch in VR, or add
+a **Play VR** button next to **Play**. `vr.mode: auto` starts in VR only when
+SteamVR is running with a headset connected.
 
 The OpenXR runtime is detected automatically. To pick one manually:
 
 ```bash
-MOCKTAIL_VR_RUNTIME=wivrn ./build/mocktail --vr
+MOCKTAIL_VR_RUNTIME=wivrn mocktail --vr
 # or
-MOCKTAIL_VR_RUNTIME=alvr MOCKTAIL_GRAPHICS_BACKEND=direct-vulkan ./build/mocktail --vr
+MOCKTAIL_VR_RUNTIME=alvr MOCKTAIL_GRAPHICS_BACKEND=direct-vulkan mocktail --vr
 ```
+
+### Build with VR
+
+Source builds compile VR when the `third_party/OpenXR-SDK` and
+`third_party/smaa` submodules are checked out (`MOCKTAIL_ENABLE_VR` defaults
+to `AUTO`). `-DMOCKTAIL_ENABLE_VR=ON` makes a missing submodule an error, `OFF`
+leaves VR out, and `-DMOCKTAIL_USE_SYSTEM_OPENXR=ON` links the system OpenXR
+loader instead of the submodule.
 
 If you previously set `XR_RUNTIME_JSON`, unset it before switching runtimes.
 Use `--no-vr` for desktop mode.
