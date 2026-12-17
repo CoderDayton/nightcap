@@ -4,6 +4,7 @@
 /build-test/
 /build_*/
 /build-flatpak/
+/build-vr/
 /build-anylinux*/
 /.flatpak-builder/
 /cmake-build-*/
