@@ -6,6 +6,7 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <optional>
@@ -244,6 +245,44 @@ TEST(RuntimeConfigFileTest, VrSpatialToolbarDefaultsOnAndParsesBoolean) {
       temporary.Write("version: 1\nvr:\n  spatial_toolbar: sometimes\n"));
   EXPECT_FALSE(Clean(invalid));
   EXPECT_NE(Why(invalid).find("vr.spatial_toolbar"), std::string::npos);
+}
+
+TEST(RuntimeConfigFileTest, VrOptionsMapToTheirVariables) {
+  TemporaryDirectory temporary;
+  const auto loaded = LoadRuntimeConfig(
+      MapEnvironment({{"MOCKTAIL_VR_RUNTIME", "wivrn"}}),
+      temporary.Write("version: 1\nvr:\n  runtime: steamvr\n  srgb: false\n"
+                      "  render_scale: 0.75\n  keyboard: false\n"
+                      "  hand_pose_source: grip\n  hand_pitch_offset: -35\n"));
+  ASSERT_TRUE(Clean(loaded)) << Why(loaded);
+  // The environment wins over the file; unset options stay unset.
+  using Options = std::vector<std::pair<std::string, std::string>>;
+  EXPECT_EQ(loaded.config.vr_options(),
+            (Options{{"MOCKTAIL_VR_RUNTIME", "wivrn"},
+                     {"MOCKTAIL_VR_SRGB", "0"},
+                     {"MOCKTAIL_VR_RENDER_SCALE", "0.75"},
+                     {"MOCKTAIL_VR_KEYBOARD", "0"},
+                     {"MOCKTAIL_VR_HAND_POSE_SOURCE", "grip"},
+                     {"MOCKTAIL_VR_HAND_PITCH_OFFSET", "-35"}}));
+
+  // The older name still overrides vr.world_scale.
+  const auto old_name = LoadRuntimeConfig(
+      MapEnvironment({{"MOCKTAIL_VR_EYE_OFFSET_SCALE", "2"}}),
+      temporary.Write("version: 1\nvr:\n  world_scale: 1.5\n"));
+  ASSERT_TRUE(Clean(old_name)) << Why(old_name);
+  EXPECT_TRUE(old_name.config.vr_options().empty());
+
+  for (const char* line :
+       {"render_scale: 3", "world_scale: 0", "hand_pitch_offset: abc",
+        "hand_pose_source: palm", "keyboard: yes", "runtime: monado"}) {
+    const std::string key = std::string("vr.") +
+                            std::string(line, std::strchr(line, ':') - line);
+    const auto invalid = LoadRuntimeConfig(
+        MapEnvironment(),
+        temporary.Write(std::string("version: 1\nvr:\n  ") + line + "\n"));
+    EXPECT_FALSE(Clean(invalid)) << line;
+    EXPECT_EQ(Why(invalid).rfind(key + " must be", 0), 0U) << Why(invalid);
+  }
 }
 
 TEST(RuntimeConfigFileTest, VrFrameRateLimitIsSeparateFromDesktopLimit) {

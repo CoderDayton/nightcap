@@ -75,6 +75,21 @@ enum class OverlayPosition {
 
 inline constexpr int kMaximumOverlayLocationOffset = 200;
 
+// Ranges config.yaml accepts for the numeric vr.* keys.
+inline constexpr double kMinimumVrRenderScale = 0.25;
+inline constexpr double kMaximumVrRenderScale = 2.0;
+inline constexpr double kMinimumVrWorldScale = 0.1;
+inline constexpr double kMaximumVrWorldScale = 10.0;
+inline constexpr double kMaximumVrHandPitchOffset = 90.0;
+
+// Variables the VR code reads itself. vr.* keys in config.yaml set them.
+inline constexpr std::string_view kVrOptionVariables[] = {
+    "MOCKTAIL_VR_RUNTIME",          "MOCKTAIL_VR_SRGB",
+    "MOCKTAIL_VR_RENDER_SCALE",     "MOCKTAIL_VR_DESKTOP_MIRROR",
+    "MOCKTAIL_VR_KEYBOARD",         "MOCKTAIL_VR_WORLD_SCALE",
+    "MOCKTAIL_VR_HAND_POSE_SOURCE", "MOCKTAIL_VR_HAND_PITCH_OFFSET",
+};
+
 struct OverlayConfig {
   bool location = false;
   int location_offset = 12;
@@ -195,6 +210,9 @@ class RuntimeConfig {
   const std::string& vr_anti_aliasing() const { return vr_anti_aliasing_; }
   // vr.spatial_toolbar: use Quest's floating in-game toolbar in VR.
   bool vr_spatial_toolbar() const { return vr_spatial_toolbar_; }
+  const std::vector<std::pair<std::string, std::string>>& vr_options() const {
+    return vr_options_;
+  }
   const FrameRatePolicy& active_frame_rate() const {
     return vr_enabled_ ? vr_frame_rate_ : frame_rate_;
   }
@@ -264,6 +282,7 @@ class RuntimeConfig {
   FrameRatePolicy vr_frame_rate_{FrameRateLimitMode::kUnlimited, 0};
   std::string vr_anti_aliasing_ = "fxaa";
   bool vr_spatial_toolbar_ = true;
+  std::vector<std::pair<std::string, std::string>> vr_options_;
   std::string vsync_mode_ = "auto";
   bool texture_compression_ = true;
   bool smooth_texture_loading_ = true;

@@ -452,6 +452,11 @@ RuntimeConfig RuntimeConfig::FromEnvironment(const Environment& environment) {
       spatial_toolbar.has_value()) {
     config.vr_spatial_toolbar_ = *spatial_toolbar;
   }
+  for (const std::string_view name : kVrOptionVariables) {
+    if (std::optional<std::string> value = environment.Get(name)) {
+      config.vr_options_.emplace_back(name, std::move(*value));
+    }
+  }
   config.vsync_mode_ = environment.GetOr("MOCKTAIL_VSYNC", "auto");
   config.texture_compression_ =
       environment.GetOr("MOCKTAIL_ETC2_BC_TRANSCODE", "1") != "0";

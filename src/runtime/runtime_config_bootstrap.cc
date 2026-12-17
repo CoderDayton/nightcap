@@ -128,6 +128,20 @@ assets:
   # which you can drag, instead of the older bottom bar. A value for its
   # FFlags in fflags.json still wins.
   # spatial_toolbar: true
+  # runtime: auto (or system, wivrn, steamvr, alvr; XR_RUNTIME_JSON wins)
+  # Number (default: 1.0): scales each side of the eye size the runtime asks
+  # for, from 0.25 to 2.0. Lower is faster and blurrier.
+  # render_scale: 1.0
+  # Boolean (default: true): copy the left eye to the desktop window.
+  # desktop_mirror: true
+  # Number (default: 1.0): scales head, hand and eye offsets, from 0.1 to 10.
+  # world_scale: 1.0
+  # String (default: aim): aim points hands where the controller points; grip
+  # follows how it is held.
+  # hand_pose_source: aim
+  # Number (default: -20): degrees added to Roblox's own hand pitch, from -90
+  # to 90.
+  # hand_pitch_offset: -20
 
 performance:
   # Boolean (default: false): size Roblox scheduler/render queues from every

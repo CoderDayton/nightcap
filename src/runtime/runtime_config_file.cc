@@ -9,6 +9,7 @@
 #include <array>
 #include <cerrno>
 #include <charconv>
+#include <cstdio>
 #include <cstdlib>
 #include <optional>
 #include <string>
@@ -143,6 +144,29 @@ bool ParsePositiveInt(std::string_view value, int* parsed) {
   return result.ec == std::errc() && result.ptr == end && *parsed > 0;
 }
 
+bool IsNumberInRange(std::string_view value, double minimum, double maximum) {
+  double parsed = 0;
+  const char* end = value.data() + value.size();
+  const auto result = std::from_chars(value.data(), end, parsed);
+  return result.ec == std::errc() && result.ptr == end && parsed >= minimum &&
+         parsed <= maximum;
+}
+
+// "a or b", or "a, b, or c".
+std::string ListOfChoices(
+    const std::vector<std::pair<std::string_view, std::string_view>>& values) {
+  std::string text;
+  for (std::size_t index = 0; index < values.size(); ++index) {
+    if (index > 0) {
+      text += index + 1 < values.size() ? ", "
+              : values.size() > 2       ? ", or "
+                                        : " or ";
+    }
+    text += values[index].first;
+  }
+  return text;
+}
+
 bool ValidateAndMap(const ValueMap& yaml, ValueMap* environment,
                     std::string* error) {
   const auto value =
@@ -175,6 +199,14 @@ bool ValidateAndMap(const ValueMap& yaml, ValueMap* environment,
       "vr.anti_aliasing",
       "vr.spatial_toolbar",
       "vr.frame_rate_limit",
+      "vr.runtime",
+      "vr.srgb",
+      "vr.render_scale",
+      "vr.desktop_mirror",
+      "vr.keyboard",
+      "vr.world_scale",
+      "vr.hand_pose_source",
+      "vr.hand_pitch_offset",
       "launcher.server_history",
       "launcher.open_game_directly",
       "launcher.quick_settings",
@@ -402,6 +434,74 @@ bool ValidateAndMap(const ValueMap& yaml, ValueMap* environment,
       return false;
     }
     (*environment)["MOCKTAIL_VR_FRAME_RATE_LIMIT"] = *frame_rate;
+  }
+  // Each value in the file, and what its variable gets.
+  struct VrChoice {
+    std::string_view key;
+    std::string_view variable;
+    std::vector<std::pair<std::string_view, std::string_view>> values;
+  };
+  for (const VrChoice& option : {
+           VrChoice{"vr.runtime",
+                    "MOCKTAIL_VR_RUNTIME",
+                    {{"auto", "auto"},
+                     {"system", "system"},
+                     {"wivrn", "wivrn"},
+                     {"steamvr", "steamvr"},
+                     {"alvr", "alvr"}}},
+           {"vr.srgb",
+            "MOCKTAIL_VR_SRGB",
+            {{"auto", "auto"}, {"true", "1"}, {"false", "0"}}},
+           {"vr.desktop_mirror",
+            "MOCKTAIL_VR_DESKTOP_MIRROR",
+            {{"true", "1"}, {"false", "0"}}},
+           {"vr.keyboard",
+            "MOCKTAIL_VR_KEYBOARD",
+            {{"true", "1"}, {"false", "0"}}},
+           {"vr.hand_pose_source",
+            "MOCKTAIL_VR_HAND_POSE_SOURCE",
+            {{"aim", "aim"}, {"grip", "grip"}}},
+       }) {
+    const std::optional<std::string> configured = value(option.key);
+    if (!configured.has_value()) {
+      continue;
+    }
+    const auto match =
+        std::find_if(option.values.begin(), option.values.end(),
+                     [&](const auto& pair) { return pair.first == *configured; });
+    if (match == option.values.end()) {
+      *error = std::string(option.key) + " must be " +
+               ListOfChoices(option.values);
+      return false;
+    }
+    (*environment)[std::string(option.variable)] = std::string(match->second);
+  }
+  struct VrNumber {
+    std::string_view key;
+    std::string_view variable;
+    double minimum;
+    double maximum;
+  };
+  for (const VrNumber& option : {
+           VrNumber{"vr.render_scale", "MOCKTAIL_VR_RENDER_SCALE",
+                    kMinimumVrRenderScale, kMaximumVrRenderScale},
+           {"vr.world_scale", "MOCKTAIL_VR_WORLD_SCALE", kMinimumVrWorldScale,
+            kMaximumVrWorldScale},
+           {"vr.hand_pitch_offset", "MOCKTAIL_VR_HAND_PITCH_OFFSET",
+            -kMaximumVrHandPitchOffset, kMaximumVrHandPitchOffset},
+       }) {
+    const std::optional<std::string> configured = value(option.key);
+    if (!configured.has_value()) {
+      continue;
+    }
+    if (!IsNumberInRange(*configured, option.minimum, option.maximum)) {
+      char range[64];
+      std::snprintf(range, sizeof(range), " must be a number from %g to %g",
+                    option.minimum, option.maximum);
+      *error = std::string(option.key) + range;
+      return false;
+    }
+    (*environment)[std::string(option.variable)] = *configured;
   }
   if (const auto legacy = value("overlay.server_info"); legacy.has_value()) {
     if (*legacy != "off" && *legacy != "notice" && *legacy != "always") {
@@ -1062,6 +1162,11 @@ RuntimeConfigLoadResult Resolve(const Environment& environment, ValueMap yaml,
     fallback.clear();
     error.clear();
   }
+  // The older name for MOCKTAIL_VR_WORLD_SCALE overrides vr.world_scale too.
+  if (environment.Get("MOCKTAIL_VR_EYE_OFFSET_SCALE").has_value() &&
+      !environment.Get("MOCKTAIL_VR_WORLD_SCALE").has_value()) {
+    fallback.erase("MOCKTAIL_VR_WORLD_SCALE");
+  }
   const LayeredEnvironment layered(environment, std::move(fallback));
   result.config = RuntimeConfig::FromEnvironment(layered);
   if (!result.config.frame_rate().valid()) {
@@ -1349,6 +1454,11 @@ bool ExportRuntimeConfigEnvironment(const RuntimeConfig& config,
                           config.discord_rpc().images.small_text, error);
   if (!base_exported) {
     return false;
+  }
+  for (const auto& [name, value] : config.vr_options()) {
+    if (!SetEnvironmentValue(name.c_str(), value, error)) {
+      return false;
+    }
   }
   if (config.mangohud() && !SetEnvironmentValue("MANGOHUD", "1", error)) {
     return false;

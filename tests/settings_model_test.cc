@@ -203,7 +203,10 @@ TEST_F(SettingsModelTest, EveryConfigKeyHasARow) {
            "integrations.discord_rpc.images.small",
            "integrations.discord_rpc.images.small_text", "updates.automatic",
            "updates.source", "updates.nightcap", "vr.mode",
-           "vr.anti_aliasing", "vr.frame_rate_limit", "vr.spatial_toolbar"}) {
+           "vr.anti_aliasing", "vr.frame_rate_limit", "vr.spatial_toolbar",
+           "vr.runtime", "vr.srgb", "vr.render_scale", "vr.desktop_mirror",
+           "vr.keyboard", "vr.world_scale", "vr.hand_pose_source",
+           "vr.hand_pitch_offset"}) {
     keys.emplace_back(key, key);
   }
   for (const auto& [key, row] : keys) {
@@ -398,7 +401,8 @@ TEST_F(SettingsModelTest, EveryValueTheWindowOffersSavesAndLoads) {
         // Nightcap loads.
         std::vector<std::string> values;
         if (setting.kind == SettingKind::kNumber) {
-          values = {NumberValue(std::min(4096.0, setting.maximum)),
+          values = {NumberValue(std::min(4096.0, setting.maximum),
+                                setting.step),
                     std::string(setting.default_value)};
         } else if (setting.kind == SettingKind::kToggle) {
           const bool on = setting.default_value == "true";
@@ -813,11 +817,15 @@ TEST_F(SettingsModelTest, ATextThatMustNotBeEmptyIsNotSavedEmpty) {
   EXPECT_FALSE(document.IsSet(key));
 }
 
-TEST_F(SettingsModelTest, NumberValueIsAWholeNumberThatIsNotNegative) {
+TEST_F(SettingsModelTest, NumberValueRoundsToTheStep) {
   EXPECT_EQ(NumberValue(0), "0");
   EXPECT_EQ(NumberValue(4096), "4096");
   EXPECT_EQ(NumberValue(4095.6), "4096");
-  EXPECT_EQ(NumberValue(-3), "0");
+  EXPECT_EQ(NumberValue(-20), "-20");
+  EXPECT_EQ(NumberValue(-0.2), "0");
+  EXPECT_EQ(NumberValue(0.7500001, 0.05), "0.75");
+  EXPECT_EQ(NumberValue(1.0000001, 0.05), "1");
+  EXPECT_EQ(NumberValue(1.25, 0.05), "1.25");
 }
 
 TEST_F(SettingsModelTest, AHandEditMadeMeanwhileIsKeptAndShown) {
@@ -1485,7 +1493,8 @@ std::optional<std::string> ChangedSample(const Setting& setting) {
       const double value = std::stod(std::string(setting.default_value));
       return NumberValue(value + setting.step <= setting.maximum
                              ? value + setting.step
-                             : value - setting.step);
+                             : value - setting.step,
+                         setting.step);
     }
     case SettingKind::kText:
     case SettingKind::kFile:

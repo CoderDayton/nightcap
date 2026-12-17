@@ -871,7 +871,7 @@ void ShowSaved(Row* row, std::size_t before, bool saved,
 std::string SteppedValue(const Row& row) {
   if (row.setting->kind == SettingKind::kNumber) {
     return mocktail::ui::NumberValue(
-        gtk_spin_button_get_value(SpinOf(row.widget)));
+        gtk_spin_button_get_value(SpinOf(row.widget)), row.setting->step);
   }
   FrameRate rate;
   rate.mode = static_cast<FrameRateMode>(
