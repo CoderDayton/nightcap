@@ -11,8 +11,11 @@
 
 #include "compat/bionic_socket_runtime.h"
 #include "mocktail/platform/android_log_observer.h"
+#include "runtime/environment.h"
 #include "runtime/https_json.h"
+#include "runtime/runtime_paths.h"
 #include "runtime/server_info.h"
+#include "runtime/server_locations.h"
 #include "window/window.h"
 
 namespace mocktail::runtime {
@@ -115,7 +118,20 @@ void ObserveDatagram(bool outgoing, const sockaddr* peer, socklen_t peer_length,
   if (!outgoing) Packet(false, MonotonicMicros());
 }
 
+nightcap::servers::ServerLocationList& ServerLocations() {
+  static auto* list = new nightcap::servers::ServerLocationList(
+      RuntimePaths::FromEnvironment(ProcessEnvironment()).cache_root() /
+          "server-locations.json",
+      [](const std::string& url, const std::atomic<bool>* cancel) {
+        return GetHttpsBytes(url, nightcap::servers::kMaximumListBytes, cancel);
+      },
+      [] { return static_cast<std::int64_t>(::time(nullptr)); });
+  return *list;
+}
+
 std::string LookupPlace(const std::string& address, const std::atomic<bool>* cancel) {
+  std::string listed = ServerLocations().Find(address, cancel);
+  if (!listed.empty()) return listed;
   const std::optional<nlohmann::json> reply =
       GetHttpsJson("https://ipinfo.io/" + address + "/json", cancel);
   return reply.has_value() ? ParseIpInfoPlace(*reply) : std::string();

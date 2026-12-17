@@ -31,7 +31,8 @@ struct ServerSnapshot {
   std::string location;
 };
 
-// The server's location is looked up at ipinfo.io, and the ping measured with
+// The server's location is looked up in the community server list, else at
+// ipinfo.io, and the ping measured with
 // STUN requests to Roblox, only while someone wants each.
 class ServerMonitor final {
  public:

@@ -64,8 +64,11 @@ that.
 
 ## Where does the server location come from?
 
-When the server location popup is on, Nightcap looks up the game server's
-address at ipinfo.io once per new server. Only the server's address is sent.
+When the server location popup is on, Nightcap downloads the community
+[list of Roblox servers](https://github.com/Maneetbal/roblox-server-locations)
+at most once a week and finds the server in it, so no address is sent. For a
+server not on the list, it looks the address up at ipinfo.io, once per new
+server.
 With the popup off, nothing is looked up, even with the frame rate or ping
 shown.
 

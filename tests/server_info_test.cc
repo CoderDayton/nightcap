@@ -1,4 +1,5 @@
 #include "runtime/server_info.h"
+#include "runtime/server_locations.h"
 
 #include <gtest/gtest.h>
 #include <nlohmann/json.hpp>
@@ -49,6 +50,77 @@ TEST(ServerInfoTest, NamesThePlaceByCityAndCountry) {
   EXPECT_EQ(place(R"({"city":7,"country":"US"})"), "US");
   EXPECT_EQ(place("not json"), "");
   EXPECT_EQ(place("[1,2]"), "");
+  EXPECT_EQ(place(R"({"city":"San Mateo","region":"California","country":"US",)"
+                  R"("org":"AS22697 Roblox"})"),
+            "")
+      << "Roblox's head office stands in for blocks ipinfo cannot place";
+  EXPECT_EQ(place(R"({"city":"San Mateo","country":"US","org":"AS7922 Comcast"})"),
+            "San Mateo, US");
+}
+
+TEST(ServerLocationsTest, ReadsTheCommunityListInItsPublishedForm) {
+  const std::vector<nightcap::servers::ServerRange> ranges =
+      nightcap::servers::ParseServerLocationList(R"(
+{ "cdir": "128.116.51.0/24", "city": "Sydney", "country": "Australia", "org": "Roblox" }
+{ "cdir": "128.116.0.0/17", "city": "Somewhere", "country": "Nowhere" }
+{ "cdir": "15.220.120.0/21", "city": "", "region": "Buenos Aires", "country": "Argentina" }
+{ "cdir": "0.0.0.0/0", "city": "Everywhere", "country": "United States" }
+{ "cdir": "2001:db8::/32", "city": "V6", "country": "Japan" }
+{ "cdir": "128.116.9.0/24", "city": "Line\nBreak {}", "country": "Japan" }
+{ broken }
+)");
+  ASSERT_EQ(ranges.size(), 4U);
+  using nightcap::servers::FindServerPlace;
+  EXPECT_EQ(FindServerPlace(ranges, "128.116.51.33"), "Sydney, AU");
+  EXPECT_EQ(FindServerPlace(ranges, "128.116.33.33"), "Somewhere, Nowhere");
+  EXPECT_EQ(FindServerPlace(ranges, "15.220.127.1"), "Buenos Aires, AR");
+  EXPECT_EQ(FindServerPlace(ranges, "128.116.9.1"), "LineBreak {}, JP");
+  EXPECT_EQ(FindServerPlace(ranges, "1.1.1.1"), "");
+  EXPECT_EQ(FindServerPlace(ranges, "not an address"), "");
+
+  const auto array = nightcap::servers::ParseServerLocationList(
+      R"([{"cidr":"128.116.2.0/24","city":"Atlanta","country":"United States"}])");
+  EXPECT_EQ(FindServerPlace(array, "128.116.2.33"), "Atlanta, US");
+}
+
+TEST(ServerLocationsTest, DownloadsWeeklyAndKeepsTheLastCopy) {
+  char pattern[] = "/tmp/nightcap_server_locations_XXXXXX";
+  const std::filesystem::path directory = mkdtemp(pattern);
+  const std::filesystem::path cache = directory / "cache" / "server-locations.json";
+  std::int64_t now = 1000;
+  int fetches = 0;
+  std::optional<std::string> answer =
+      R"({"cdir":"128.116.2.0/24","city":"Atlanta","country":"United States"})";
+  const auto fetch = [&](const std::string& url, const std::atomic<bool>*) {
+    ++fetches;
+    EXPECT_EQ(url, nightcap::servers::kServerLocationListUrl);
+    return answer;
+  };
+  const auto clock = [&] { return now; };
+  {
+    nightcap::servers::ServerLocationList list(cache, fetch, clock);
+    EXPECT_EQ(list.Find("128.116.2.33", nullptr), "Atlanta, US");
+    EXPECT_EQ(list.Find("128.116.2.34", nullptr), "Atlanta, US");
+    EXPECT_EQ(fetches, 1);
+  }
+  answer.reset();
+  now += 6 * 24 * 3600;
+  {
+    nightcap::servers::ServerLocationList list(cache, fetch, clock);
+    EXPECT_EQ(list.Find("128.116.2.33", nullptr), "Atlanta, US") << "read from disk";
+    EXPECT_EQ(fetches, 1);
+    now += 2 * 24 * 3600;
+    EXPECT_EQ(list.Find("128.116.2.33", nullptr), "Atlanta, US")
+        << "a failed refresh keeps the last copy";
+    EXPECT_EQ(fetches, 2);
+    EXPECT_EQ(list.Find("128.116.2.33", nullptr), "Atlanta, US");
+    EXPECT_EQ(fetches, 2) << "retried at most hourly";
+    answer = R"({"cdir":"128.116.2.0/24","city":"Ashburn","country":"United States"})";
+    now += 3600;
+    EXPECT_EQ(list.Find("128.116.2.33", nullptr), "Ashburn, US");
+    EXPECT_EQ(fetches, 3);
+  }
+  std::filesystem::remove_all(directory);
 }
 
 TEST(ServerInfoTest, TheStatsCardShowsOnlyWithSomethingToShow) {
