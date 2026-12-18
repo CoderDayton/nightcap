@@ -52,7 +52,8 @@ Release notes on GitHub are taken from the matching section here.
 
 - **lsfg-vk:** enabling its frame generation no longer leaves Roblox with no window.
 - **Fewer texture stutters:** streamed textures no longer stall frames on the CPU decode, and
-  texture bursts no longer stall frames making or freeing upload memory.
+  texture bursts no longer stall frames making or freeing upload memory. Making textures and
+  reusing command buffers no longer wait for earlier texture decodes, such as on a level restart.
 
 ## [0.6.1] - 2026-12-08
 
