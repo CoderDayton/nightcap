@@ -24,8 +24,8 @@ struct Fakes {
     options.hook = false;
     options.look_up = [this](const std::string& address, const std::atomic<bool>*) {
       ++lookups;
-      return address == "128.116.1.2" ? std::string("Frankfurt, Hesse, DE")
-                                       : std::string();
+      return address == "128.116.1.2" ? ServerPlace{"Frankfurt, Hesse, DE", "nightcap"}
+                                       : ServerPlace{};
     };
     options.frames = [this] { return frames.load(); };
     return options;
@@ -76,6 +76,35 @@ TEST(ServerMonitorTest, LooksUpTheLocationOnlyWhileSomeoneWantsIt) {
   for (int i = 0; i < 5; ++i) monitor.Tick(now += 1000);
   EXPECT_EQ(monitor.Snapshot().location, "");
   EXPECT_EQ(fakes.lookups.load(), 1);
+}
+
+std::size_t Count(const std::string& text, const std::string& line) {
+  std::size_t count = 0;
+  for (std::size_t at = text.find(line); at != std::string::npos;
+       at = text.find(line, at + 1)) {
+    ++count;
+  }
+  return count;
+}
+
+TEST(ServerMonitorTest, LogsEachJoinAndWhereItsLocationCameFrom) {
+  Fakes fakes;
+  ServerMonitor monitor(fakes.Options());
+  monitor.WantLocation(ServerMonitor::Wanter::kOverlay, true);
+  std::int64_t now = 10 * kSecond;
+  testing::internal::CaptureStderr();
+  monitor.NoteJoin("128.116.1.2", 50000, 26620);
+  LocationAfterTicks(&monitor, &now);
+  monitor.NoteJoin("128.116.1.2", 50000);
+  monitor.Tick(now += 1000);
+  const std::string log = testing::internal::GetCapturedStderr();
+  EXPECT_EQ(Count(log, "[server-info] joined server=128.116.1.2:50000 datacenter=26620\n"), 1u);
+  EXPECT_EQ(Count(log, "[server-info] joined server=128.116.1.2:50000 datacenter=unknown\n"),
+            1u);
+  EXPECT_EQ(Count(log, "[server-info] server=128.116.1.2 source=nightcap location=Frankfurt, "
+                       "Hesse, DE\n"),
+            2u)
+      << "a rejoin from the cache is logged too";
 }
 
 TEST(ServerMonitorTest, TellsTheListenerEachSecondAndOnceWhenTheGameIsLeft) {
@@ -213,6 +242,38 @@ TEST(ServerMonitorTest, GivesUpOnABlockWithNoStunServer) {
     monitor.Tick(now);
   }
   EXPECT_EQ(sends, 3 * 15);
+}
+
+TEST(ServerMonitorTest, TimesABlockWithoutStunThroughASameCityOne) {
+  Fakes fakes;
+  ServerMonitor::Options options = fakes.Options();
+  const std::uint32_t sibling = htonl(0x80743500u);  // 128.116.53.0
+  options.look_up = [&](const std::string&, const std::atomic<bool>*) {
+    ServerPlace place{"Ashburn, US", "nightcap"};
+    place.stun_block = sibling;
+    return place;
+  };
+  std::vector<PingReply> waiting;
+  options.ping_send = [&](std::uint32_t address,
+                          std::uint16_t sequence) -> std::optional<std::int64_t> {
+    if (address == htonl(0x80743548u)) {  // 128.116.53.72
+      waiting.push_back({address, sequence, 1000 * kSecond + 24000});
+    }
+    return 1000 * kSecond;
+  };
+  options.ping_drain = [&] { return std::exchange(waiting, {}); };
+  ServerMonitor monitor(options);
+  monitor.WantLocation(ServerMonitor::Wanter::kOverlay, true);
+  monitor.WantPing(ServerMonitor::Wanter::kOverlay, true);
+  std::int64_t now = 10 * kSecond;
+  monitor.NoteJoin("128.116.56.33", 50000);
+  EXPECT_EQ(LocationAfterTicks(&monitor, &now), "Ashburn, US");
+  for (int tick = 0; tick < 12; ++tick) {
+    now += kSecond / 4;
+    monitor.NotePacket(false, now);
+    monitor.Tick(now);
+  }
+  EXPECT_EQ(monitor.Snapshot().ping_ms, 24);
 }
 
 TEST(ServerMonitorTest, StopsPingingOnceTheGameIsLeft) {

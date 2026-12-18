@@ -190,8 +190,9 @@ input:
 
 overlay:
   # Boolean (default: false): show the game server's location for a few
-  # seconds after each join, at the top center. Looks the server up at
-  # ipinfo.io only while this is on.
+  # seconds after each join, at the top center. Downloads the community
+  # server list, and asks ipinfo.io about servers not on it, only while
+  # this is on.
   location: false
   # Integer (default: 12, 0-200): the location popup's distance from the top,
   # in pixels. 12 lines it up with Roblox's top bar.

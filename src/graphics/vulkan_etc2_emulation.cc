@@ -750,6 +750,8 @@ struct PendingUpload {
   // Place among the uploads and block copies of its submit, which replay in
   // that order because each may read kept blocks another writes.
   std::uint64_t order = 0;
+  // The batch it was queued in; 0 when decoded on the submitting thread.
+  std::uint64_t ticket = 0;
 };
 
 template <typename Region>
@@ -852,8 +854,9 @@ struct BlockCopy {
   std::uint32_t keep_y = 0;
   std::uint32_t keep_blocks_wide = 0;
   std::uint32_t keep_blocks_high = 0;
-  // As PendingUpload::order.
+  // As PendingUpload::order and PendingUpload::ticket.
   std::uint64_t order = 0;
+  std::uint64_t ticket = 0;
 };
 
 void KeepIn(BlockCopy* copy, VkImage destination, const ImageRecord& record,
@@ -1513,8 +1516,7 @@ struct VulkanEtc2Emulation::State {
   ParkedGpuDecoder parked_gpu;
   std::unordered_map<VkImage, ImageRecord> images;
   // Destroyed images a queued batch may still look up, by that batch's
-  // ticket. A new image that reuses the handle waits for it first, so it
-  // never takes the old image's kept blocks or override.
+  // ticket; see FindBatchImage.
   std::unordered_map<VkImage, std::uint64_t> retired_images;
   // Sum over `images`; guarded by `mutex`.
   EmulatedTextureBytes texture_bytes;
@@ -1897,6 +1899,15 @@ struct VulkanEtc2Emulation::State {
   };
   std::unordered_map<VkQueue, QueueFamily> queue_families;
   std::atomic<bool> has_commands{false};
+  // Staging and decode commands of command buffers released before their
+  // batch finished; a later release frees them once it has. Under `mutex`.
+  struct ParkedRelease {
+    std::uint64_t ticket = 0;
+    std::vector<Staging> staging;
+    std::vector<DecodeCommands> decode_commands;
+  };
+  std::vector<ParkedRelease> parked_releases;
+  std::atomic<bool> has_parked_releases{false};
   std::optional<std::chrono::milliseconds> encoder_build_wait;
   std::atomic<int> encoders_pending{0};
   std::mutex pool_mutex;
@@ -2210,13 +2221,13 @@ struct VulkanEtc2Emulation::State {
     if (upload.mip_level == 0) {
       replacement = LookupOverride(upload, compressed, decoded);
       std::lock_guard<std::mutex> lock(mutex);
-      const auto record = images.find(upload.image);
+      const auto record = FindBatchImage(upload.image, upload.ticket);
       if (record != images.end()) {
         record->second.override_image = replacement;
       }
     } else {
       std::lock_guard<std::mutex> lock(mutex);
-      const auto record = images.find(upload.image);
+      const auto record = FindBatchImage(upload.image, upload.ticket);
       if (record != images.end()) {
         replacement = record->second.override_image;
       }
@@ -2324,7 +2335,7 @@ struct VulkanEtc2Emulation::State {
     ImageRecord record;
     {
       std::lock_guard<std::mutex> lock(mutex);
-      const auto found = images.find(upload.image);
+      const auto found = FindBatchImage(upload.image, upload.ticket);
       if (found != images.end()) {
         // PatchKeptBlocks reads only the extent.
         record.width = found->second.width;
@@ -2375,7 +2386,7 @@ struct VulkanEtc2Emulation::State {
       auto blocks = std::make_shared<const std::vector<std::uint8_t>>(
           compressed, compressed + upload.compressed);
       std::lock_guard<std::mutex> lock(mutex);
-      const auto record = images.find(upload.image);
+      const auto record = FindBatchImage(upload.image, upload.ticket);
       if (record != images.end()) {
         std::vector<std::shared_ptr<const std::vector<std::uint8_t>>>& mips =
             record->second.blocks;
@@ -2388,7 +2399,7 @@ struct VulkanEtc2Emulation::State {
       // Dropped when there is nothing to patch, so no copy reads stale
       // texels.
       std::lock_guard<std::mutex> lock(mutex);
-      const auto record = images.find(upload.image);
+      const auto record = FindBatchImage(upload.image, upload.ticket);
       if (record != images.end() &&
           upload.mip_level < record->second.blocks.size()) {
         std::shared_ptr<const std::vector<std::uint8_t>>& kept =
@@ -2487,7 +2498,8 @@ struct VulkanEtc2Emulation::State {
         &picks, threads);
     std::lock_guard<std::mutex> lock(mutex);
     for (const EmitJob* job : picks.jobs) {
-      const auto record = images.find(job->upload->image);
+      const auto record =
+          FindBatchImage(job->upload->image, job->upload->ticket);
       if (record != images.end()) {
         record->second.override_image = job->replacement;
       }
@@ -3586,6 +3598,21 @@ struct VulkanEtc2Emulation::State {
     return true;
   }
 
+  // `images.find` for batch work, with `mutex` held. A batch queued before a
+  // reused handle's old image was destroyed finds nothing, so it never
+  // writes that image's blocks or override into the new one.
+  std::unordered_map<VkImage, ImageRecord>::iterator FindBatchImage(
+      VkImage image, std::uint64_t ticket) {
+    const auto found = images.find(image);
+    if (found == images.end() || ticket == 0) {
+      return found;
+    }
+    const auto retired = retired_images.find(image);
+    return retired != retired_images.end() && ticket <= retired->second
+               ? images.end()
+               : found;
+  }
+
   void Record(VkCommandBuffer command_buffer,
               std::vector<PendingUpload> uploads, const Staging& staging) {
     std::lock_guard<std::mutex> lock(mutex);
@@ -3634,6 +3661,12 @@ struct VulkanEtc2Emulation::State {
     std::lock_guard<std::mutex> lock(queue_mutex);
     batch->ticket = ++issued_ticket;
     const std::uint64_t ticket = batch->ticket;
+    for (PendingUpload& upload : batch->uploads) {
+      upload.ticket = ticket;
+    }
+    for (BlockCopy& copy : batch->block_copies) {
+      copy.ticket = ticket;
+    }
     queue.push_back(std::move(batch));
     queue_ready.notify_one();
     return ticket;
@@ -3850,7 +3883,7 @@ struct VulkanEtc2Emulation::State {
                        copy.wide == copy.keep_blocks_wide &&
                        copy.high == copy.keep_blocks_high;
     std::lock_guard<std::mutex> lock(mutex);
-    const auto record = images.find(copy.keep);
+    const auto record = FindBatchImage(copy.keep, copy.ticket);
     if (record == images.end()) {
       return;
     }
@@ -3937,7 +3970,7 @@ struct VulkanEtc2Emulation::State {
     bool found = false;
     {
       std::lock_guard<std::mutex> lock(mutex);
-      const auto record = images.find(copy.image);
+      const auto record = FindBatchImage(copy.image, copy.ticket);
       if (record != images.end()) {
         found = true;
         // Only what the log names; the blocks and override stay behind.
@@ -4378,6 +4411,25 @@ void VulkanEtc2Emulation::DestroyDevice(VkDevice device,
           });
       it = owned ? state_->commands.erase(it) : std::next(it);
     }
+    // Their blocks and pools go below; DrainDecodes finished their batches.
+    auto& parked = state_->parked_releases;
+    parked.erase(
+        std::remove_if(
+            parked.begin(), parked.end(),
+            [device](const State::ParkedRelease& entry) {
+              return std::any_of(entry.staging.begin(), entry.staging.end(),
+                                 [device](const Staging& staging) {
+                                   return staging.block->device == device;
+                                 }) ||
+                     std::any_of(entry.decode_commands.begin(),
+                                 entry.decode_commands.end(),
+                                 [device](const DecodeCommands& decode) {
+                                   return decode.device == device;
+                                 });
+            }),
+        parked.end());
+    state_->has_parked_releases.store(!parked.empty(),
+                                      std::memory_order_release);
     auto& blocks = state_->staging_blocks;
     for (auto it = blocks.begin(); it != blocks.end();) {
       if ((*it)->device == device) {
@@ -4585,16 +4637,6 @@ VkResult VulkanEtc2Emulation::CreateImage(VkDevice device,
     result = dev->create_image(device, &host_info, allocator, image);
   }
   if (result == VK_SUCCESS && image != nullptr) {
-    std::uint64_t retired_ticket = 0;
-    {
-      std::lock_guard<std::mutex> lock(state_->mutex);
-      const auto retired = state_->retired_images.find(*image);
-      if (retired != state_->retired_images.end()) {
-        retired_ticket = retired->second;
-        state_->retired_images.erase(retired);
-      }
-    }
-    state_->WaitForTicket(retired_ticket);
     EmulatedTextureBytes bytes;
     if (!Etc2ImageByteCounts(format.etc_format, create_info->extent,
                              create_info->mipLevels, create_info->arrayLayers,
@@ -4679,9 +4721,8 @@ void VulkanEtc2Emulation::DestroyImage(VkDevice device, VkImage image,
     return;
   }
   if (dev->emulated) {
-    // A batch the GPU does not wait for may still keep this image's blocks.
-    // It finds no record and drops them; CreateImage waits for it only when
-    // the driver reuses the handle, so destroying never blocks on it.
+    // A batch the GPU does not wait for may still keep this image's blocks;
+    // FindBatchImage drops them, so destroying never waits on it.
     const std::uint64_t completed = state_->CompletedTicket();
     EmulatedTextureBytes totals;
     std::uint64_t now = 0;
@@ -6706,52 +6747,59 @@ Etc2SubmitWait VulkanEtc2Emulation::PrepareSubmit(
 }
 
 bool VulkanEtc2Emulation::HasCommands() const {
-  return state_->has_commands.load(std::memory_order_acquire);
+  return state_->has_commands.load(std::memory_order_acquire) ||
+         state_->has_parked_releases.load(std::memory_order_acquire);
 }
 
 void VulkanEtc2Emulation::ReleaseCommandBuffer(VkCommandBuffer command_buffer) {
-  if (!state_->has_commands.load(std::memory_order_acquire)) {
+  if (!state_->has_commands.load(std::memory_order_acquire) &&
+      !state_->has_parked_releases.load(std::memory_order_acquire)) {
     return;
   }
-  std::uint64_t ticket = 0;
-  {
-    std::lock_guard<std::mutex> lock(state_->mutex);
-    const auto record = state_->commands.find(command_buffer);
-    if (record == state_->commands.end()) {
-      return;
-    }
-    ticket = record->second.last_ticket;
-  }
-  // Waited on without holding the state lock, which the decode itself takes.
-  // Only waits long enough to matter are traced; this runs for every
-  // command buffer the application resets.
-  ChromeTraceWriter* const trace = ActiveProfileTrace();
-  const std::uint64_t wait_start_ns = trace != nullptr ? TraceClockNanos() : 0;
-  state_->WaitForTicket(ticket);
-  if (trace != nullptr) {
-    const std::uint64_t wait_end_ns = TraceClockNanos();
-    if (wait_end_ns - wait_start_ns >= 100'000) {
-      trace->Slice("etc2 release wait", "texture", wait_start_ns, wait_end_ns,
-                   {{"ticket", static_cast<std::int64_t>(ticket)}});
-    }
-  }
-
+  // A batch still decoding writes this staging and these command buffers,
+  // so they are parked, not waited for: this runs on every reset.
   std::vector<Staging> doomed;
   std::vector<DecodeCommands> decode_commands;
+  bool released = false;
   {
     std::lock_guard<std::mutex> lock(state_->mutex);
-    const auto record = state_->commands.find(command_buffer);
-    if (record == state_->commands.end()) {
-      return;
+    const std::uint64_t completed = state_->CompletedTicket();
+    const auto take = [&](std::vector<Staging>* staging,
+                          std::vector<DecodeCommands>* decode) {
+      doomed.insert(doomed.end(), staging->begin(), staging->end());
+      decode_commands.insert(decode_commands.end(), decode->begin(),
+                             decode->end());
+      released = true;
+    };
+    auto& parked = state_->parked_releases;
+    for (auto it = parked.begin(); it != parked.end();) {
+      if (it->ticket > completed) {
+        ++it;
+        continue;
+      }
+      take(&it->staging, &it->decode_commands);
+      it = parked.erase(it);
     }
-    doomed = std::move(record->second.staging);
-    decode_commands = std::move(record->second.decode_commands);
-    state_->commands.erase(record);
-    state_->has_commands.store(!state_->commands.empty(),
-                               std::memory_order_release);
+    const auto record = state_->commands.find(command_buffer);
+    if (record != state_->commands.end()) {
+      CommandRecord& command = record->second;
+      if (command.last_ticket > completed) {
+        parked.push_back({command.last_ticket, std::move(command.staging),
+                          std::move(command.decode_commands)});
+      } else {
+        take(&command.staging, &command.decode_commands);
+      }
+      state_->commands.erase(record);
+      state_->has_commands.store(!state_->commands.empty(),
+                                 std::memory_order_release);
+    }
+    state_->has_parked_releases.store(!parked.empty(),
+                                      std::memory_order_release);
   }
-  state_->FreeDecodeCommands(decode_commands);
-  state_->ReleaseStaging(std::move(doomed));
+  if (released) {
+    state_->FreeDecodeCommands(decode_commands);
+    state_->ReleaseStaging(doomed);
+  }
 }
 
 }  // namespace mocktail::graphics

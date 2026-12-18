@@ -8,11 +8,15 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <utility>
 
 #include "compat/bionic_socket_runtime.h"
 #include "mocktail/platform/android_log_observer.h"
+#include "runtime/environment.h"
 #include "runtime/https_json.h"
+#include "runtime/runtime_paths.h"
 #include "runtime/server_info.h"
+#include "runtime/server_locations.h"
 #include "window/window.h"
 
 namespace mocktail::runtime {
@@ -45,6 +49,8 @@ struct Shared {
   std::string join_address;
   std::uint16_t join_port = 0;
   std::uint64_t join_generation = 0;
+  // From the log line just before the join line.
+  std::atomic<std::uint32_t> pending_datacenter{0};
 };
 
 Shared& State() {
@@ -56,7 +62,11 @@ std::uint64_t TargetKey(std::uint32_t network_address, std::uint16_t port) {
   return (static_cast<std::uint64_t>(network_address) << 16) | port;
 }
 
-void Join(const std::string& text_address, std::uint16_t port, std::uint32_t key_address) {
+void Join(const std::string& text_address, std::uint16_t port, std::uint32_t key_address,
+          std::uint32_t datacenter) {
+  std::fprintf(stderr, "  [server-info] joined server=%s:%u datacenter=%s\n", text_address.c_str(),
+               static_cast<unsigned>(port),
+               datacenter != 0 ? std::to_string(datacenter).c_str() : "unknown");
   Shared& shared = State();
   shared.last_packet_us.store(0, std::memory_order_relaxed);
   shared.told_sent.store(false, std::memory_order_relaxed);
@@ -90,11 +100,18 @@ void SetBit(std::atomic<unsigned>& bits, ServerMonitor::Wanter who, bool wanted)
 
 void ObserveLog(int, const char*, const char* message) {
   if (message == nullptr) return;
-  const std::optional<GameServerEndpoint> endpoint = ParseGameServerLog(message);
+  const std::string_view line(message);
+  std::atomic<std::uint32_t>& pending = State().pending_datacenter;
+  if (const std::optional<std::uint32_t> datacenter = ParseDatacenterIdLog(line)) {
+    pending.store(*datacenter, std::memory_order_relaxed);
+    return;
+  }
+  const std::optional<GameServerEndpoint> endpoint = ParseGameServerLog(line);
   if (!endpoint.has_value()) return;
   in_addr address{};
   if (inet_pton(AF_INET, endpoint->address.c_str(), &address) != 1) return;
-  Join(endpoint->address, endpoint->port, address.s_addr);
+  Join(endpoint->address, endpoint->port, address.s_addr,
+       pending.exchange(0, std::memory_order_relaxed));
 }
 
 void ObserveDatagram(bool outgoing, const sockaddr* peer, socklen_t peer_length,
@@ -115,10 +132,42 @@ void ObserveDatagram(bool outgoing, const sockaddr* peer, socklen_t peer_length,
   if (!outgoing) Packet(false, MonotonicMicros());
 }
 
-std::string LookupPlace(const std::string& address, const std::atomic<bool>* cancel) {
+nightcap::servers::ServerLocationList* NewServerList(
+    const nightcap::servers::ServerListSource& source) {
+  return new nightcap::servers::ServerLocationList(
+      source,
+      RuntimePaths::FromEnvironment(ProcessEnvironment()).cache_root() /
+          std::string(source.cache_file),
+      [](const std::string& url, const std::atomic<bool>* cancel) {
+        return GetHttpsBytes(url, nightcap::servers::kMaximumListBytes, cancel);
+      },
+      [] { return static_cast<std::int64_t>(::time(nullptr)); });
+}
+
+ServerPlace LookupPlace(const std::string& address, const std::atomic<bool>* cancel) {
+  // In lookup order.
+  static nightcap::servers::ServerLocationList* const lists[] = {
+      NewServerList(nightcap::servers::kNightcapServerList),
+      NewServerList(nightcap::servers::kCommunityServerList)};
+  for (nightcap::servers::ServerLocationList* list : lists) {
+    std::string listed = list->Find(address, cancel);
+    if (listed.empty()) continue;
+    ServerPlace place{std::move(listed), std::string(list->source().tag)};
+    if (const std::optional<std::uint32_t> block = list->StunBlockFor(address)) {
+      place.stun_block = htonl(*block);
+    }
+    return place;
+  }
   const std::optional<nlohmann::json> reply =
       GetHttpsJson("https://ipinfo.io/" + address + "/json", cancel);
-  return reply.has_value() ? ParseIpInfoPlace(*reply) : std::string();
+  std::string found = reply.has_value() ? ParseIpInfoPlace(*reply) : std::string();
+  if (found.empty()) return {};
+  return {std::move(found), "ipinfo"};
+}
+
+void LogPlace(const std::string& address, const ServerPlace& place) {
+  std::fprintf(stderr, "  [server-info] server=%s source=%s location=%s\n", address.c_str(),
+               place.source.c_str(), place.name.empty() ? "unknown" : place.name.c_str());
 }
 
 }  // namespace
@@ -197,9 +246,11 @@ void ServerMonitor::SetListener(Listener listener) {
   listener_ = std::move(listener);
 }
 
-void ServerMonitor::NoteJoin(const std::string& address, std::uint16_t port) {
+void ServerMonitor::NoteJoin(const std::string& address, std::uint16_t port,
+                             std::uint32_t datacenter) {
   in_addr parsed{};
-  Join(address, port, inet_pton(AF_INET, address.c_str(), &parsed) == 1 ? parsed.s_addr : 0);
+  Join(address, port, inet_pton(AF_INET, address.c_str(), &parsed) == 1 ? parsed.s_addr : 0,
+       datacenter);
 }
 
 void ServerMonitor::NotePacket(bool outgoing, std::int64_t now_us) {
@@ -223,19 +274,31 @@ void ServerMonitor::Tick(std::int64_t now) {
           inet_pton(AF_INET, next.address.c_str(), &parsed) == 1 ? parsed.s_addr : 0;
       ping_.Reset();
       responder_ = 0;
+      stun_block_ = 0;
       searched_at_ = 0;
       searches_ = 0;
       joined_at_ = now;
     }
   }
+  // A same-city STUN server found after the search gave up gets a fresh search.
+  const auto use_stun_block = [this](std::uint32_t block) {
+    if (block == 0 || block == stun_block_) return;
+    stun_block_ = block;
+    if (responder_ == 0) {
+      searched_at_ = 0;
+      searches_ = 0;
+    }
+  };
   if (lookup_.valid() &&
       lookup_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
-    const std::string found = lookup_.get();
+    const ServerPlace found = lookup_.get();
     if (!cancel_lookup_.load(std::memory_order_relaxed)) {
-      if (!found.empty()) places_.emplace(lookup_address_, found);
-      std::fprintf(stderr, "  [server-info] server=%s location=%s\n",
-                   lookup_address_.c_str(), found.empty() ? "unknown" : found.c_str());
-      if (lookup_address_ == next.address) next.location = found;
+      if (!found.name.empty()) places_.emplace(lookup_address_, found);
+      LogPlace(lookup_address_, found);
+      if (lookup_address_ == next.address) {
+        next.location = found.name;
+        use_stun_block(found.stun_block);
+      }
     }
   }
   const bool wanted = wanted_.load(std::memory_order_relaxed) != 0;
@@ -243,7 +306,9 @@ void ServerMonitor::Tick(std::int64_t now) {
     looked_up_ = true;
     const auto cached = places_.find(next.address);
     if (cached != places_.end()) {
-      next.location = cached->second;
+      next.location = cached->second.name;
+      use_stun_block(cached->second.stun_block);
+      LogPlace(next.address, cached->second);
     } else {
       lookup_address_ = next.address;
       lookup_ = std::async(std::launch::async, options_.look_up, next.address,
@@ -265,7 +330,7 @@ void ServerMonitor::Tick(std::int64_t now) {
   const std::int64_t last_packet = shared.last_packet_us.load(std::memory_order_relaxed);
   next.in_game = last_packet != 0 && now - last_packet < kInGameSilenceUs;
   Ping(now, next.in_game);
-  // A server without a STUN server beside it shows no ping.
+  // No ping without a STUN server in the server's block or a same-city one.
   next.ping_ms = ping_.EstimateMs(now);
   if (next.in_game && now - logged_at_ >= kStatsLogUs) {
     logged_at_ = now;
@@ -288,7 +353,8 @@ void ServerMonitor::Ping(std::int64_t now, bool in_game) {
   if (!options_.ping_send || server_address_ == 0) return;
   for (const PingReply& reply : options_.ping_drain()) {
     if (responder_ != 0 ? reply.from != responder_
-                        : !IsStunHostBeside(server_address_, reply.from)) {
+                        : !IsStunHostBeside(server_address_, reply.from) &&
+                              (stun_block_ == 0 || !IsStunHostBeside(stun_block_, reply.from))) {
       continue;
     }
     if (!ping_.OnReply(reply.sequence, reply.arrived_us, now)) continue;
@@ -320,13 +386,18 @@ void ServerMonitor::Ping(std::int64_t now, bool in_game) {
   if (responder_ != 0) {
     first = options_.ping_send(responder_, *sequence);
   } else {
-    // One request to each STUN server in the block; the first to answer is kept.
+    // One request to each STUN server in the block (and the same-city one);
+    // the first to answer is kept.
     searched_at_ = now;
     ++searches_;
-    const std::uint32_t block = ntohl(server_address_) & 0xFFFFFF00u;
-    for (unsigned host = StunSocket::kFirstHost; host <= StunSocket::kLastHost; ++host) {
-      const std::optional<std::int64_t> sent = options_.ping_send(htonl(block | host), *sequence);
-      if (!first.has_value()) first = sent;
+    for (const std::uint32_t base : {server_address_, stun_block_}) {
+      if (base == 0) continue;
+      const std::uint32_t block = ntohl(base) & 0xFFFFFF00u;
+      for (unsigned host = StunSocket::kFirstHost; host <= StunSocket::kLastHost; ++host) {
+        const std::optional<std::int64_t> sent =
+            options_.ping_send(htonl(block | host), *sequence);
+        if (!first.has_value()) first = sent;
+      }
     }
   }
   if (first.has_value()) ping_.OnSent(*sequence, *first);

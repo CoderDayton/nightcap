@@ -24,7 +24,11 @@ Release notes on GitHub are taken from the matching section here.
 - **One build for everyone:** updates install the newest Roblox. A failed test launch is logged, not undone.
 - **No waiting on updates at start:** Home shows a newer Roblox or Nightcap with an Update button. Updates
   install at startup only once the installed build can no longer join.
-- **Overlay is back:** server notice, ping and FPS show again. Ping is blank when unmeasured.
+- **Overlay is back:** server notice, ping and FPS show again. Ping is blank when unmeasured, and a
+  server with no STUN server in its block is timed through one in the same city. Server
+  locations come from Nightcap's own measured list, then a community list, and a server nobody has
+  placed no longer shows as San Mateo. Session logs record each server, its datacenter and where its
+  location came from.
 - **Fleasion and skies are gone:** Fleasion support, the Sky settings and the sky library are removed.
 
 ### Install
@@ -62,7 +66,8 @@ Release notes on GitHub are taken from the matching section here.
 
 - **lsfg-vk:** enabling its frame generation no longer leaves Roblox with no window.
 - **Fewer texture stutters:** streamed textures no longer stall frames on the CPU decode, and
-  texture bursts no longer stall frames making or freeing upload memory.
+  texture bursts no longer stall frames making or freeing upload memory. Making textures and
+  reusing command buffers no longer wait for earlier texture decodes, such as on a level restart.
 
 ## [0.6.1] - 2026-12-08
 

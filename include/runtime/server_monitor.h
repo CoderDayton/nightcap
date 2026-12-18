@@ -31,15 +31,23 @@ struct ServerSnapshot {
   std::string location;
 };
 
-// The server's location is looked up at ipinfo.io, and the ping measured with
+struct ServerPlace {
+  std::string name;  // Empty if unknown.
+  std::string source = "none";
+  // Network byte order: a same-city block whose STUN server times the ping
+  // when the server's own block has none; 0 if not needed or unknown.
+  std::uint32_t stun_block = 0;
+};
+
+// The server's location is looked up in Nightcap's server list, the community
+// server list, else at ipinfo.io, and the ping measured with
 // STUN requests to Roblox, only while someone wants each.
 class ServerMonitor final {
  public:
   enum class Wanter : unsigned { kOverlay = 1, kPlugins = 2 };
   using Listener = std::function<void(const ServerSnapshot&)>;
   struct Options {
-    std::function<std::string(const std::string& address,
-                              const std::atomic<bool>* cancel)>
+    std::function<ServerPlace(const std::string& address, const std::atomic<bool>* cancel)>
         look_up;
     std::function<std::uint64_t()> frames;
     // A StunSocket when hooked and these are unset.
@@ -66,7 +74,7 @@ class ServerMonitor final {
   // once when the game is left.
   void SetListener(Listener listener);
 
-  void NoteJoin(const std::string& address, std::uint16_t port);
+  void NoteJoin(const std::string& address, std::uint16_t port, std::uint32_t datacenter = 0);
   void NotePacket(bool outgoing, std::int64_t now_us);
   void Tick(std::int64_t now_us);
 
@@ -89,8 +97,8 @@ class ServerMonitor final {
   // Tick's own state; only Tick touches it.
   std::uint64_t seen_join_ = 0;
   bool looked_up_ = false;
-  std::map<std::string, std::string> places_;
-  std::future<std::string> lookup_;
+  std::map<std::string, ServerPlace> places_;
+  std::future<ServerPlace> lookup_;
   std::string lookup_address_;
   std::uint64_t frames_before_ = 0;
   std::int64_t frames_at_ = 0;
@@ -100,6 +108,7 @@ class ServerMonitor final {
   // Network byte order; the joined server, and the STUN server that answered.
   std::uint32_t server_address_ = 0;
   std::uint32_t responder_ = 0;
+  std::uint32_t stun_block_ = 0;  // From the lookup; see ServerPlace.
   std::int64_t joined_at_ = 0;
   std::int64_t searched_at_ = 0;
   int searches_ = 0;
