@@ -2,6 +2,7 @@
 
 #define JSON_NOEXCEPTION 1
 #include <algorithm>
+#include <charconv>
 #include <cmath>
 #include <nlohmann/json.hpp>
 #include <optional>
@@ -44,7 +45,8 @@ std::vector<SettingsPage> MarkLive(std::vector<SettingsPage> pages) {
         }
         setting.applies_here = key == "launcher.home_background" ||
                                key == "launcher.home_background_image" ||
-                               key == "launcher.window_opacity";
+                               key == "launcher.window_opacity" ||
+                               key == "vr.play_button";
       }
     }
   }
@@ -71,6 +73,8 @@ constexpr std::string_view kDeviceTypeKey = "device.type";
 // device.
 constexpr std::string_view kPlayabilityKey =
     "compatibility.desktop_playability";
+constexpr std::string_view kVrModeKey = "vr.mode";
+constexpr std::string_view kVrEnabledKey = "vr.enabled";
 constexpr std::string_view kProxyKey = "network.proxy";
 constexpr std::string_view kProxyHostKey = "network.proxy_host";
 constexpr std::string_view kProxyPortKey = "network.proxy_port";
@@ -250,6 +254,29 @@ runtime::RuntimeConfigEdit SetDevicePreset(std::string_view text,
   return Then(std::move(edit), [key, value](std::string_view current) {
     return runtime::SetRuntimeConfigString(current, key, value);
   });
+}
+
+std::string VrMode(const Reader& file) {
+  if (const runtime::RuntimeConfigValue& mode = file.Get(kVrModeKey);
+      mode.found) {
+    return mode.value;
+  }
+  if (const runtime::RuntimeConfigValue& enabled = file.Get(kVrEnabledKey);
+      enabled.found) {
+    return enabled.value == "true" ? "on" : "off";
+  }
+  return {};
+}
+
+runtime::RuntimeConfigEdit SetVrMode(std::string_view text,
+                                     std::string_view value) {
+  return Then(UnsetIfSet(text, kVrEnabledKey),
+              [value](std::string_view current) {
+                return value.empty()
+                           ? UnsetIfSet(current, kVrModeKey)
+                           : runtime::SetRuntimeConfigString(
+                                 current, kVrModeKey, value);
+              });
 }
 
 std::string ProxyValue(const Reader& file) {
@@ -756,6 +783,166 @@ const std::vector<SettingsPage>& SettingsPages() {
                 {kKeyboardKey, "Keyboard",
                  "Off hides the keyboard from Roblox.", SettingKind::kToggle,
                  {}, "true", {}},
+            }},
+       }},
+      {"vr",
+       "VR",
+       "nightcap-vr-symbolic",
+       "Display & input",
+       {
+           {"Headset",
+            {
+                {"vr.play_button",
+                 "Play VR button",
+                 "Adds Play VR next to Play, which starts the game in VR.",
+                 SettingKind::kToggle,
+                 {},
+                 "false",
+                 {}},
+                {kVrModeKey,
+                 "Start in VR",
+                 "Automatic starts in VR when SteamVR is running with a "
+                 "headset. --vr and --no-vr override this.",
+                 SettingKind::kChoice,
+                 {
+                     {"off", "Off"},
+                     {"auto", "Automatic"},
+                     {"on", "Always"},
+                 },
+                 "off",
+                 {}},
+                {"vr.runtime",
+                 "OpenXR runtime",
+                 "Automatic uses the running or registered runtime. A "
+                 "custom manifest overrides this.",
+                 SettingKind::kChoice,
+                 {
+                     {"auto", "Automatic"},
+                     {"system", "System default"},
+                     {"wivrn", "WiVRn"},
+                     {"monado", "Monado"},
+                     {"steamvr", "SteamVR"},
+                     {"alvr", "ALVR"},
+                 },
+                 "auto",
+                 {}},
+                {"vr.runtime_manifest", "Custom runtime manifest",
+                 "An OpenXR runtime's JSON file, used instead of the runtime "
+                 "above.",
+                 SettingKind::kFile, {}, "", {}},
+                {"vr.anti_aliasing",
+                 "Anti-aliasing",
+                 "SMAA keeps text sharper than FXAA, for a little more GPU "
+                 "time.",
+                 SettingKind::kChoice,
+                 {
+                     {"fxaa", "FXAA"},
+                     {"smaa", "SMAA"},
+                     {"off", "Off"},
+                 },
+                 "fxaa",
+                 {}},
+                {"vr.frame_rate_limit",
+                 "Frame rate limit",
+                 "Unlimited lets the headset set the pace.",
+                 SettingKind::kFrameRate,
+                 {
+                     {"-1", "Roblox setting"},
+                     {"display", "Match display"},
+                     {"unlimited", "Unlimited"},
+                     {"custom", "Custom"},
+                 },
+                 "unlimited",
+                 {}},
+            }},
+           {"Picture",
+            {
+                {"vr.render_scale",
+                 "Render scale",
+                 "Size of each eye, against what the headset asks for. "
+                 "Lower is faster and blurrier.",
+                 SettingKind::kNumber,
+                 {},
+                 "1",
+                 {},
+                 runtime::kMinimumVrRenderScale,
+                 runtime::kMaximumVrRenderScale,
+                 0.05},
+                {"vr.srgb",
+                 "Colour format",
+                 "Change it if the headset looks too dark or washed out. "
+                 "Automatic uses sRGB, except on SteamVR.",
+                 SettingKind::kChoice,
+                 {
+                     {"auto", "Automatic"},
+                     {"true", "sRGB"},
+                     {"false", "Linear"},
+                 },
+                 "auto",
+                 {}},
+                {"vr.desktop_mirror",
+                 "Show on desktop",
+                 "Copy the left eye to the Nightcap window. Off saves a "
+                 "little GPU time.",
+                 SettingKind::kToggle,
+                 {},
+                 "true",
+                 {}},
+            }},
+           {"Hands",
+            {
+                {"vr.hand_pose_source",
+                 "Hand direction",
+                 "Pointer follows where the controller points. Grip follows "
+                 "how you hold it.",
+                 SettingKind::kChoice,
+                 {
+                     {"aim", "Pointer"},
+                     {"grip", "Grip"},
+                 },
+                 "aim",
+                 {}},
+                {"vr.hand_pitch_offset",
+                 "Hand tilt",
+                 "Degrees added to Roblox's own hand tilt. Negative tilts "
+                 "the hands down.",
+                 SettingKind::kNumber,
+                 {},
+                 "-20",
+                 {},
+                 -runtime::kMaximumVrHandPitchOffset,
+                 runtime::kMaximumVrHandPitchOffset,
+                 1},
+                {"vr.world_scale",
+                 "World scale",
+                 "Scales how far your head and hands move. Above 1 makes the "
+                 "world feel smaller.",
+                 SettingKind::kNumber,
+                 {},
+                 "1",
+                 {},
+                 runtime::kMinimumVrWorldScale,
+                 runtime::kMaximumVrWorldScale,
+                 0.05},
+            }},
+           {"In game",
+            {
+                {"vr.spatial_toolbar",
+                 "Floating toolbar",
+                 "Use the Quest app's toolbar, which you can drag. Off keeps "
+                 "the older bottom bar.",
+                 SettingKind::kToggle,
+                 {},
+                 "true",
+                 {}},
+                {"vr.keyboard",
+                 "Keyboard",
+                 "Show a keyboard in the headset when a text box is "
+                 "selected.",
+                 SettingKind::kToggle,
+                 {},
+                 "true",
+                 {}},
             }},
        }},
       {"appearance",
@@ -1282,8 +1469,28 @@ const std::vector<SettingsPage>& SettingsPages() {
   return pages;
 }
 
-std::string NumberValue(double number) {
-  return std::to_string(number > 0 ? std::llround(number) : 0LL);
+std::string NumberValue(double number, double step) {
+  // The decimals GtkSpinButton shows for this step.
+  const int decimals =
+      step > 0 && step < 1
+          ? std::min(3, static_cast<int>(-std::floor(std::log10(step))))
+          : 0;
+  const double scale = std::pow(10.0, decimals);
+  double rounded = std::round(number * scale) / scale;
+  if (rounded == 0) {
+    rounded = 0;  // Not -0.
+  }
+  char text[64];
+  const auto result = std::to_chars(text, text + sizeof(text), rounded,
+                                    std::chars_format::fixed, decimals);
+  std::string value(text, result.ptr);
+  if (decimals > 0) {
+    value.erase(value.find_last_not_of('0') + 1);
+    if (value.back() == '.') {
+      value.pop_back();
+    }
+  }
+  return value;
 }
 
 std::size_t ChoiceIndex(const Setting& setting, std::string_view value) {
@@ -1399,6 +1606,20 @@ std::string FrameRateValue(const FrameRate& rate) {
   return {};
 }
 
+FrameRate FrameRateSettingState(const Setting& setting,
+                                std::string_view value) {
+  return ParseFrameRate(value.empty() ? setting.default_value : value);
+}
+
+std::string FrameRateSettingValue(const Setting& setting,
+                                  const FrameRate& rate) {
+  std::string value = FrameRateValue(rate);
+  if (value.empty() && !setting.default_value.empty()) {
+    return "-1";
+  }
+  return value;
+}
+
 SettingsDocument::SettingsDocument(std::filesystem::path config_file)
     : config_file_(std::move(config_file)) {}
 
@@ -1438,6 +1659,9 @@ std::string SettingsDocument::Value(std::string_view key) const {
   }
   if (key == kDeviceKey) {
     return DevicePreset(file);
+  }
+  if (key == kVrModeKey) {
+    return VrMode(file);
   }
   if (key == kProxyKey) {
     return ProxyValue(file);
@@ -1562,9 +1786,15 @@ bool SettingsDocument::IsChanged(const Setting& setting) const {
       return now.mode != then.mode ||
              (now.mode == FrameRateMode::kCustom && now.custom != then.custom);
     }
-    case SettingKind::kNumber:
-      return std::strtod(value.c_str(), nullptr) !=
-             std::strtod(fallback.c_str(), nullptr);
+    case SettingKind::kNumber: {
+      // from_chars, unlike strtod, ignores the locale's decimal separator.
+      const auto number = [](const std::string& text) {
+        double parsed = 0;
+        std::from_chars(text.data(), text.data() + text.size(), parsed);
+        return parsed;
+      };
+      return number(value) != number(fallback);
+    }
     case SettingKind::kText:
     case SettingKind::kPassword:
     case SettingKind::kFile:
@@ -1615,6 +1845,9 @@ runtime::RuntimeConfigEdit SettingsDocument::Edit(std::string_view key,
   }
   if (key == kProxyKey) {
     return SetProxy(text, value);
+  }
+  if (key == kVrModeKey) {
+    return SetVrMode(text, value);
   }
   if (key == kProxyUsernameKey) {
     return SetProxyLogin(text, value);

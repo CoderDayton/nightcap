@@ -5,6 +5,20 @@ Release notes on GitHub are taken from the matching section here.
 
 ## [Unreleased]
 
+### VR
+
+- Every release package now includes VR. The Flatpak can use the Flathub WiVRn.
+- VR finds Roblox's VR addresses at start-up instead of using a list per build, so it works on
+  2.749.1427 and follows later updates.
+- The VR settings page now also sets the OpenXR runtime, render scale, colour format, desktop mirror,
+  in-headset keyboard, hand direction, hand tilt and world scale, which were environment variables.
+  Its Play VR button switch adds Play VR next to Play in the launcher.
+- The OpenXR runtime list adds Monado and a custom manifest, marks runtimes that are not installed,
+  and finds SteamVR in the Flatpak Steam. Play VR's tooltip says whether VR is ready, and when no
+  runtime is found or Monado or WiVRn is not running, Play VR says so instead of launching.
+- Roblox no longer waits for the headset between frames, so a frame that runs just over one refresh
+  no longer halves the frame rate. Closing the window after VR no longer hangs.
+
 ### Roblox
 
 - **One build for everyone:** updates install the newest Roblox. A failed test launch is logged, not undone.
@@ -267,6 +281,11 @@ Release notes on GitHub are taken from the matching section here.
 - The sign-in captcha puzzle no longer gets covered by a load error when one of its answers is rejected.
 - Joining a game right after launch no longer freezes for seconds while the BC7 encoder is compiling.
 - Session logs no longer include the join ticket from Roblox's teleport log line.
+- VR turns Roblox's own VR setting back on, so its VR menus and laser pointer load after a desktop session.
+- VR colours with Vulkan are no longer washed out on WiVRn and other runtimes besides SteamVR.
+- `MOCKTAIL_VR_RUNTIME=wivrn` now finds WiVRn installed from Flathub.
+- The left VR menu button toggles Roblox's VR bar, and the right one opens the in-game menu. Before,
+  neither reached Roblox, so on Quest controllers the bar could not be opened.
 - Closing the window stops the game's sound right away, and quitting no longer stalls for 12 seconds.
 - Nintendo Switch Pro Controllers and Joy-Con pairs send A, B, X and Y as printed on the buttons.
 - Controller sticks respond from 5% of their travel instead of 20%, so small aim corrections register.
@@ -286,6 +305,8 @@ Release notes on GitHub are taken from the matching section here.
 
 ### Added
 
+- VR works on Roblox 2.746.1266 (build 20836). It no longer supports 2.736.1408 or 2.738.1397, which
+  Roblox no longer lets join games.
 - The AppImage offers to add Nightcap to the app menu the first time it runs, with Settings and Roblox
   links. The entry hides once the AppImage is deleted and is removed on the next Nightcap start.
 - When Nightcap or Roblox crashes, the session log now shows where: the signal, the thread and a
@@ -533,8 +554,8 @@ Release notes on GitHub are taken from the matching section here.
   not save a value Nightcap could not start with. Changes apply the next time Nightcap starts. If Nightcap
   is open when you change something, the window offers to restart it for you, with the same options and
   environment it was started with. It opens on the main menu. Every `config.yaml` setting has a row,
-  including the device, the window size, the proxy, Fleasion and the update source. A setting you changed
-  from its default gets a button that resets it.
+  including the device, the window size, the proxy, Fleasion, VR and the update source. A setting you
+  changed from its default gets a button that resets it.
 - An asset overlay folder, `~/.local/share/mocktail/asset_overlay`. A file there replaces the file Roblox
   ships at the same path, such as a cursor, a font or a sky texture, and it stays in place when Roblox
   updates. The layout matches Sober's `asset_overlay` folder. `MOCKTAIL_ASSET_OVERLAY_DIR` moves it. Thanks to
@@ -555,6 +576,12 @@ Release notes on GitHub are taken from the matching section here.
 - `MOCKTAIL_ASSET_TRACE=1` now also prints the files Roblox asks for and does not get, as `[asset] miss`.
 - Arch Linux: `nightcap-git` is on the AUR and builds the current `main` branch. Thanks to @dim-ghub, who
   maintains it.
+- `vr.mode` in `config.yaml`: `off` starts on the desktop, `on` starts in VR, and `auto` starts in VR only
+  when SteamVR is already running with a connected headset. `auto` never starts SteamVR. `vr.enabled` still
+  works.
+- Anti-aliasing in VR. Roblox draws the VR eyes without it, so edges were jagged in the headset. Each eye is
+  now filtered on its way to the headset. `vr.anti_aliasing` picks `fxaa` (the default), `smaa`, which finds
+  edges more precisely and keeps text sharper for a little more GPU time, or `off`.
 - The nightly `continuous` prerelease now has a `.deb`, `.rpm` and pacman package next to the AppImage,
   each with a `.sha256`. They are versioned after the last release, such as `0.3.4+r29.g112f5ab`, so they
   upgrade over it and over each other. The notes list the commits since the last nightly.
@@ -590,6 +617,11 @@ Release notes on GitHub are taken from the matching section here.
   `FFlagDebugLuauCodegenAll` in `fflags.json` to choose it yourself.
 - Nightcap answers Roblox's Java calls with less work per call, and the audio thread no longer allocates
   memory for each block of sound it plays.
+- VR on Vulkan no longer makes the CPU wait for the GPU each frame. The eye copies, the desktop mirror and
+  the `MOCKTAIL_VR_MIRROR_SHM` readback are ordered on the GPU, so Roblox prepares the next frame while the
+  last one renders. On a simulated 120 Hz headset this removed 2 to 5 ms of waiting per frame and steadied
+  the frame rate. The shared-memory mirror now shows each frame one frame later.
+- `MOCKTAIL_VR_PERF` also reports `desktop_mirror`, `present_prepare` and `present_interval`.
 - Less hitching while textures load in. Freeing GPU memory no longer waits for texture decodes that do not
   read it. In Blade Ball the worst `vkFreeMemory` fell from 31ms to 3ms.
 - Nightcap starts about 0.2s faster. It no longer re-hashes an unchanged Roblox library twice on every

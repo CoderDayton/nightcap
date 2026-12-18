@@ -146,14 +146,18 @@ struct FrameRate {
 inline constexpr int kDefaultCustomFrameRate = 120;
 inline constexpr int kMaximumCustomFrameRate = 9999;
 
-// The file's value for what a number row holds.
-std::string NumberValue(double number);
+// The file's value for what a number row holds, rounded to its step.
+std::string NumberValue(double number, double step = 1);
 
 // Reads graphics.frame_rate_limit. Empty, "-1", and anything that is not a
 // limit mean Roblox's own setting decides.
 FrameRate ParseFrameRate(std::string_view value);
 // The file's value for `rate`. Empty means the key is left unset.
 std::string FrameRateValue(const FrameRate& rate);
+
+FrameRate FrameRateSettingState(const Setting& setting, std::string_view value);
+std::string FrameRateSettingValue(const Setting& setting,
+                                  const FrameRate& rate);
 
 // The config file as the window edits it. Every change is saved at once.
 class SettingsDocument {

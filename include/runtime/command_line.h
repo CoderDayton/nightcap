@@ -2,6 +2,7 @@
 #define MOCKTAIL_RUNTIME_COMMAND_LINE_H_
 
 #include <functional>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -28,6 +29,7 @@ enum class WindowMode {
 struct CommandLineOptions {
   CommandMode mode = CommandMode::kRun;
   WindowMode window_mode = WindowMode::kUnspecified;
+  std::optional<bool> vr_enabled;
   std::string program_name = "mocktail";
   std::string roblox_library_path;
   std::string graphics_backend;

@@ -30,6 +30,7 @@
 #include "runtime/server_history.h"
 #include "ui/launcher_model.h"
 #include "ui/settings_model.h"
+#include "mocktail/vr/runtime_manifests.h"
 
 namespace nightcap::ui {
 
@@ -68,8 +69,13 @@ struct Launcher {
   GtkWidget* servers = nullptr;
   GtkWidget* skip = nullptr;
   GtkWidget* play = nullptr;
+  // Shown while vr.play_button is on.
+  GtkWidget* play_vr = nullptr;
   bool game_running = false;
   bool updating = false;
+  // Why Play VR cannot find a runtime, or empty.
+  std::string vr_tooltip;
+  gint64 vr_tooltip_time = 0;
   bool hovered = false;
   bool filling = false;
   guint refresh_source = 0;
@@ -1458,6 +1464,88 @@ void OnPlay(GtkButton*, gpointer user_data) {
   Launch(static_cast<Launcher*>(user_data), "");
 }
 
+std::string Env(const char* name) {
+  const char* value = std::getenv(name);
+  return value != nullptr ? value : "";
+}
+
+mocktail::vr::VrRuntimeCheck CheckVr(Launcher* launcher) {
+  const auto setting = [launcher](std::string_view key) {
+    return launcher->host.active(key) ? launcher->host.value(key)
+                                      : std::string();
+  };
+  std::string runtime = setting("vr.runtime");
+  if (runtime.empty()) runtime = "auto";
+  // The variable wins over the file, as it does at launch.
+  std::string manifest = Env("XR_RUNTIME_JSON");
+  if (manifest.empty()) manifest = setting("vr.runtime_manifest");
+  return mocktail::vr::CheckVrRuntime(
+      runtime, manifest, Env("HOME"), Env("XDG_CONFIG_HOME"),
+      Env("XDG_CONFIG_DIRS"), Env("XDG_RUNTIME_DIR"));
+}
+
+void OnVrMissingResponse(AdwAlertDialog*, const char* response,
+                         gpointer user_data) {
+  if (g_strcmp0(response, "settings") == 0) {
+    static_cast<Launcher*>(user_data)->host.open_page("vr");
+  }
+}
+
+void OnPlayVr(GtkButton* button, gpointer user_data) {
+  auto* launcher = static_cast<Launcher*>(user_data);
+  if (launcher->game_running) return;
+  const std::string missing = CheckVr(launcher).missing;
+  if (missing.empty()) {
+    launcher->host.play_vr();
+    return;
+  }
+  AdwDialog* dialog =
+      adw_alert_dialog_new("VR can't start", (missing + ".").c_str());
+  auto* alert = ADW_ALERT_DIALOG(dialog);
+  adw_alert_dialog_add_responses(alert, "close", "Close", "settings",
+                                 "VR settings", nullptr);
+  adw_alert_dialog_set_response_appearance(alert, "settings",
+                                           ADW_RESPONSE_SUGGESTED);
+  adw_alert_dialog_set_default_response(alert, "settings");
+  adw_alert_dialog_set_close_response(alert, "close");
+  g_signal_connect(dialog, "response", G_CALLBACK(OnVrMissingResponse),
+                   launcher);
+  adw_dialog_present(dialog, GTK_WIDGET(button));
+}
+
+// Asked on hover, so it follows a runtime starting or stopping. GTK asks again
+// on every pointer move; the check scans /proc, so reuse it for a second.
+gboolean OnPlayVrTooltip(GtkWidget*, int, int, gboolean, GtkTooltip* tooltip,
+                         gpointer user_data) {
+  auto* launcher = static_cast<Launcher*>(user_data);
+  if (launcher->game_running || launcher->updating) {
+    gtk_tooltip_set_text(tooltip, launcher->game_running
+                                      ? "Nightcap is already running"
+                                      : "Roblox is updating");
+    return TRUE;
+  }
+  const gint64 now = g_get_monotonic_time();
+  if (now - launcher->vr_tooltip_time > G_USEC_PER_SEC) {
+    const auto check = CheckVr(launcher);
+    launcher->vr_tooltip = check.missing.empty()
+                               ? "Ready to play in VR with " + check.runtime
+                               : check.missing + ".";
+    launcher->vr_tooltip_time = now;
+  }
+  gtk_tooltip_set_text(tooltip, launcher->vr_tooltip.c_str());
+  return TRUE;
+}
+
+void FillPlayVr(Launcher* launcher) {
+  const bool shown = launcher->host.value(kVrPlayButtonKey) == "true";
+  gtk_widget_set_visible(launcher->play_vr, shown);
+  if (shown) {
+    gtk_widget_add_css_class(launcher->play, "with-vr");
+  } else {
+    gtk_widget_remove_css_class(launcher->play, "with-vr");
+  }
+}
+
 GtkWidget* BuildBar(Launcher* launcher) {
   GtkWidget* bar = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 14);
   gtk_widget_add_css_class(bar, "launch-bar");
@@ -1488,9 +1576,28 @@ GtkWidget* BuildBar(Launcher* launcher) {
   gtk_widget_set_valign(play, GTK_ALIGN_CENTER);
   g_signal_connect(play, "clicked", G_CALLBACK(OnPlay), launcher);
   launcher->play = play;
+  GtkWidget* play_vr = gtk_button_new();
+  GtkWidget* play_vr_content = adw_button_content_new();
+  adw_button_content_set_icon_name(ADW_BUTTON_CONTENT(play_vr_content),
+                                   "nightcap-vr-symbolic");
+  adw_button_content_set_label(ADW_BUTTON_CONTENT(play_vr_content), "Play VR");
+  gtk_button_set_child(GTK_BUTTON(play_vr), play_vr_content);
+  gtk_widget_add_css_class(play_vr, "launch-play-vr");
+  gtk_widget_set_valign(play_vr, GTK_ALIGN_CENTER);
+  gtk_widget_set_visible(play_vr, FALSE);
+  g_signal_connect(play_vr, "clicked", G_CALLBACK(OnPlayVr), launcher);
+  gtk_widget_set_has_tooltip(play_vr, TRUE);
+  g_signal_connect(play_vr, "query-tooltip", G_CALLBACK(OnPlayVrTooltip),
+                   launcher);
+  launcher->play_vr = play_vr;
   gtk_box_append(GTK_BOX(bar), launcher->skip);
   gtk_box_append(GTK_BOX(bar), text);
-  gtk_box_append(GTK_BOX(bar), play);
+  // Play VR and Play are one group of launch actions.
+  GtkWidget* actions = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+  gtk_widget_set_valign(actions, GTK_ALIGN_CENTER);
+  gtk_box_append(GTK_BOX(actions), play_vr);
+  gtk_box_append(GTK_BOX(actions), play);
+  gtk_box_append(GTK_BOX(bar), actions);
   return bar;
 }
 
@@ -1501,6 +1608,7 @@ gboolean OnRefreshIdle(gpointer user_data) {
   FillBackground(launcher);
   FillQuick(launcher);
   FillSkip(launcher);
+  FillPlayVr(launcher);
   launcher->filling = false;
   return G_SOURCE_REMOVE;
 }
@@ -1519,6 +1627,7 @@ LauncherPages BuildLauncherPages(LauncherHost host) {
   pages.tile_rows = {launcher->quick};
   launcher->filling = true;
   FillSkip(launcher);
+  FillPlayVr(launcher);
   launcher->filling = false;
   // The bar lives as long as the window, so it owns the state.
   g_object_set_data_full(G_OBJECT(pages.bar), "launcher", launcher,
@@ -1542,12 +1651,13 @@ LauncherPages BuildLauncherPages(LauncherHost host) {
     }
   };
   const auto fill_play = [launcher] {
-    gtk_widget_set_sensitive(launcher->play,
-                             !launcher->game_running && !launcher->updating);
-    gtk_widget_set_tooltip_text(launcher->play,
-                                launcher->game_running ? "Nightcap is already running"
-                                : launcher->updating   ? "Roblox is updating"
-                                                       : nullptr);
+    const char* blocked = launcher->game_running ? "Nightcap is already running"
+                          : launcher->updating   ? "Roblox is updating"
+                                                 : nullptr;
+    for (GtkWidget* button : {launcher->play, launcher->play_vr}) {
+      gtk_widget_set_sensitive(button, blocked == nullptr);
+    }
+    gtk_widget_set_tooltip_text(launcher->play, blocked);
   };
   pages.set_game_running = [launcher, fill_play](bool running) {
     if (launcher->game_running == running) return;

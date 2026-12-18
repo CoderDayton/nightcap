@@ -244,6 +244,9 @@ You can also edit the file by hand. Useful options:
 
 - `graphics.frame_rate_limit: display` to unlock FPS to your monitor's rate.
 - `graphics.vsync: off` for the lowest lag, at the cost of tearing.
+- `vr.frame_rate_limit` sets the cap in VR. It defaults to `unlimited`, and the
+  headset shows the newest frame at each refresh; use `-1` for Roblox's 60 FPS
+  cap, or the headset's refresh rate to skip frames it never shows.
 - `graphics.backend: opengl` if Vulkan does not work on your GPU.
 
 ## Building
@@ -332,6 +335,52 @@ To run the same checks as CI before each commit and push, install
 ```bash
 lefthook install
 ```
+
+## Experimental VR
+
+Experimental OpenXR VR support on Linux `x86_64` using WiVRn or SteamVR/ALVR.
+
+VR finds the Roblox addresses it needs at start-up, so it follows Roblox
+updates without a new Nightcap. If they can't be found, `--vr` stops with the
+reason and `vr.mode: auto` starts on the desktop.
+
+Every release package includes VR. The Flatpak can only use the Flathub
+WiVRn (`io.github.wivrn.wivrn`).
+
+### Run
+
+Start WiVRn or SteamVR/ALVR and connect your headset first:
+
+```bash
+mocktail --vr
+```
+
+The VR tab of the settings window can instead start every launch in VR, or add
+a **Play VR** button next to **Play**. `vr.mode: auto` starts in VR only when
+SteamVR is running with a headset connected.
+
+The OpenXR runtime is detected automatically. To pick one manually:
+
+```bash
+MOCKTAIL_VR_RUNTIME=wivrn mocktail --vr
+# or
+MOCKTAIL_VR_RUNTIME=alvr MOCKTAIL_GRAPHICS_BACKEND=direct-vulkan mocktail --vr
+```
+
+### Build with VR
+
+Source builds compile VR when the `third_party/OpenXR-SDK` and
+`third_party/smaa` submodules are checked out (`MOCKTAIL_ENABLE_VR` defaults
+to `AUTO`). `-DMOCKTAIL_ENABLE_VR=ON` makes a missing submodule an error, `OFF`
+leaves VR out, and `-DMOCKTAIL_USE_SYSTEM_OPENXR=ON` links the system OpenXR
+loader instead of the submodule.
+
+If you previously set `XR_RUNTIME_JSON`, unset it before switching runtimes.
+Use `--no-vr` for desktop mode.
+
+A keyboard opens in the headset when a text box takes focus. The rest is in
+[docs/VR.md](docs/VR.md): menus and typing, every VR environment variable,
+adding a Roblox build, and testing without a headset.
 
 ## License
 

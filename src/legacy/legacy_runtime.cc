@@ -65,6 +65,7 @@
 #include "mocktail/audio/sdl_audio_sink.h"
 #include "mocktail/graphics/bionic_egl_bridge.h"
 #include "mocktail/graphics/chrome_trace_writer.h"
+#include "mocktail/vr/roblox_vr_device_bridge.h"
 #include "runtime/engine_pump_rest.h"
 #include "runtime/device_memory_profile.h"
 #include "runtime/display_size.h"
@@ -88,6 +89,7 @@
 #include "runtime/roblox_platform_web_symbols.h"
 #include "runtime/roblox_store_purchase.h"
 #include "runtime/roblox_experience_composition.h"
+#include "runtime/roblox_haptic_protocol_bridge.h"
 #include "runtime/roblox_game_session_native_adapter.h"
 #include "runtime/roblox_lua_app_restart.h"
 #include "runtime/roblox_mouse_behavior_query.h"
@@ -190,6 +192,7 @@ using NativeSendGameLoadedFn = void (*)(JNIEnv*, jclass, jstring, jstring,
 using NativePassSupportedRefreshRatesFn = void (*)(JNIEnv*, jclass,
                                                    jfloatArray);
 using NativePassCurrentDisplayRefreshRateFn = void (*)(JNIEnv*, jclass, jfloat);
+using NativeUpdateMobileHapticsStateFn = void (*)(JNIEnv*, jclass, jboolean, jstring);
 using NativeSetStringParamFn = void (*)(JNIEnv*, jclass, jstring);
 using NativeSetBaseUrlFn = void (*)(JNIEnv*, jclass, jstring, jstring);
 using NativeSetTaskSchedulerBackgroundModeFn = void (*)(JNIEnv*, jclass,
@@ -366,6 +369,7 @@ struct EngineStartupContext {
   NativePassSupportedRefreshRatesFn native_pass_supported_refresh_rates;
   NativePassCurrentDisplayRefreshRateFn native_pass_current_display_refresh_rate;
   NativeNoArgFn native_start_lua_app_dm;
+  NativeUpdateMobileHapticsStateFn native_update_mobile_haptics_state;
 };
 
 
@@ -2777,7 +2781,8 @@ jobject BuildAppBridgeInitParams(JNIEnv* env, jstring client_settings,
   SetStringField(env, params, "userAgent", user_agent.c_str());
   SetBooleanField(env, params, "isTablet", JNI_FALSE);
   SetBooleanField(env, params, "isPotato", JNI_FALSE);
-  SetBooleanField(env, params, "isVrDevice", JNI_FALSE);
+  SetBooleanField(env, params, "isVrDevice",
+                  IsEnabled("MOCKTAIL_VR_ENABLED") ? JNI_TRUE : JNI_FALSE);
   SetStringField(env, params, "buildVariant", "googleProdRelease");
   SetObjectField(env, params, "vrContext", "Landroid/app/Activity;",
                  activity);
@@ -4443,6 +4448,23 @@ std::cerr << "  [engine] nativeAppBridgeV2InitWithParams recovered\n"
     std::cout << "  [engine] updateAppUISizes returned\n" << std::flush;
   }
 
+  if (context->native_update_mobile_haptics_state) {
+    env = ensure_env();
+    std::cout << "  [engine] NativeGLInterface.nativeUpdateMobileHapticsState\n"
+              << std::flush;
+    const std::string motors_json =
+        mocktail::runtime::RobloxHapticProtocolBridge::GetMotorsJson();
+    jstring motors_str = env->NewStringUTF(motors_json.c_str());
+    if (motors_str != nullptr) {
+      context->native_update_mobile_haptics_state(env, native_gl_class,
+                                                  JNI_TRUE, motors_str);
+      env->DeleteLocalRef(motors_str);
+    }
+    std::cout
+        << "  [engine] NativeGLInterface.nativeUpdateMobileHapticsState returned\n"
+        << std::flush;
+  }
+
   int init_delay_ms = GetEnvInt("MOCKTAIL_APPBRIDGE_INIT_DELAY_MS", 0);
   if (init_delay_ms > 0) {
     std::cout << "  [engine] wait after AppBridge init: " << init_delay_ms
@@ -4705,6 +4727,16 @@ std::cerr << "  [engine] nativeAppBridgeV2InitWithParams recovered\n"
     std::cout
         << "  [engine] nativeAppBridgeV2SendAppEventOnGameLoaded returned\n"
         << std::flush;
+    if (context->native_update_mobile_haptics_state) {
+      const std::string motors_json =
+          mocktail::runtime::RobloxHapticProtocolBridge::GetMotorsJson();
+      jstring motors_str = env->NewStringUTF(motors_json.c_str());
+      if (motors_str != nullptr) {
+        context->native_update_mobile_haptics_state(env, native_gl_class,
+                                                    JNI_TRUE, motors_str);
+        env->DeleteLocalRef(motors_str);
+      }
+    }
   }
 
   int keepalive_ms = GetEnvInt("MOCKTAIL_KEEPALIVE_MS", 0);
@@ -4826,6 +4858,11 @@ int mocktail::legacy::Run(const runtime::CommandLineOptions& options,
       runtime_config.input_capabilities();
   if (!runtime_config.frame_rate().valid()) {
     std::cerr << "[FATAL] Invalid MOCKTAIL_FRAME_RATE_LIMIT; expected "
+                 "-1, display, unlimited, or a positive integer\n";
+    return EXIT_FAILURE;
+  }
+  if (!runtime_config.vr_frame_rate().valid()) {
+    std::cerr << "[FATAL] Invalid MOCKTAIL_VR_FRAME_RATE_LIMIT; expected "
                  "-1, display, unlimited, or a positive integer\n";
     return EXIT_FAILURE;
   }
@@ -6050,6 +6087,21 @@ int mocktail::legacy::Run(const runtime::CommandLineOptions& options,
   std::cout << "  [linker] Bionic unwind metadata validated for libroblox\n"
             << std::flush;
 
+  // The experimental VR bridge (armed only once main() has checked this
+  // library's VR addresses) resolves them again from the loaded image and
+  // interposes the DebugDeviceVR vtable slots after relocations and before
+  // guest startup can create the object. A no-op success while no bridge is
+  // armed.
+  if (const mocktail::Status vr_activation =
+          mocktail::vr::NotifyRobloxVrImageLoaded(
+              linker::FindLoadedAndroidLibraryBase("libroblox"));
+      !vr_activation.ok()) {
+    std::cerr << "\n[FATAL] Experimental Roblox VR bridge activation "
+                 "failed: "
+              << vr_activation.message() << '\n';
+    return EXIT_FAILURE;
+  }
+
   // The pre-constructor hook owns installation; repeating arena setup here is
   // not idempotent.
   if (HostAbiExperimentRequested() &&
@@ -6230,6 +6282,8 @@ int mocktail::legacy::Run(const runtime::CommandLineOptions& options,
       eager_permissions_bridge;
   std::unique_ptr<mocktail::runtime::RobloxCallProtocolBridge>
       eager_call_protocol_bridge;
+  std::unique_ptr<mocktail::runtime::RobloxHapticProtocolBridge>
+      eager_haptic_protocol_bridge;
   std::shared_ptr<ExperienceLifecycleTarget> experience_lifecycle_target;
   std::shared_ptr<mocktail::runtime::RobloxWindowInputRuntime>
       window_input_runtime;
@@ -6532,6 +6586,14 @@ int mocktail::legacy::Run(const runtime::CommandLineOptions& options,
             roblox_handle,
             "Java_com_roblox_engine_jni_NativeGLInterface_"
             "nativeAppBridgeV2SendAppEventOnGameLoaded"));
+    auto* native_update_mobile_haptics_state =
+        mocktail::runtime::RobloxHapticProtocolBridge::EnabledForThisSession()
+            ? reinterpret_cast<NativeUpdateMobileHapticsStateFn>(
+                  linker::ResolveSymbol(
+                      roblox_handle,
+                      "Java_com_roblox_engine_jni_NativeGLInterface_"
+                      "nativeUpdateMobileHapticsState"))
+            : nullptr;
     auto* native_set_asset_path =
         reinterpret_cast<NativeSetStringParamFn>(linker::ResolveSymbol(
             roblox_handle,
@@ -6616,6 +6678,10 @@ int mocktail::legacy::Run(const runtime::CommandLineOptions& options,
               << reinterpret_cast<const void*>(native_send_app_ready) << '\n'
               << "    native_send_game_loaded="
               << reinterpret_cast<const void*>(native_send_game_loaded) << '\n'
+              << "    native_update_mobile_haptics_state="
+              << reinterpret_cast<const void*>(
+                     native_update_mobile_haptics_state)
+              << '\n'
               << "    native_start_lua_app_dm="
               << reinterpret_cast<const void*>(native_start_lua_app_dm) << '\n'
               << "    native_call_messages_from_main_thread="
@@ -6956,9 +7022,17 @@ int mocktail::legacy::Run(const runtime::CommandLineOptions& options,
       eager_call_protocol_bridge =
           std::make_unique<mocktail::runtime::RobloxCallProtocolBridge>(
               environment, symbols.permissions, objects);
+      if (mocktail::runtime::RobloxHapticProtocolBridge::
+              EnabledForThisSession()) {
+        eager_haptic_protocol_bridge =
+            std::make_unique<mocktail::runtime::RobloxHapticProtocolBridge>(
+                environment, symbols.permissions, objects);
+      }
       status = eager_permissions_bridge->Initialize();
       if (status.ok())
         status = eager_call_protocol_bridge->Initialize();
+      if (status.ok() && eager_haptic_protocol_bridge != nullptr)
+        status = eager_haptic_protocol_bridge->Initialize();
       env->DeleteLocalRef(bus);
       if (!status.ok()) {
         std::cerr << "[FATAL] GAME platform protocols did not initialize: "
@@ -7127,7 +7201,8 @@ int mocktail::legacy::Run(const runtime::CommandLineOptions& options,
         native_on_fragment_start,
         native_pass_supported_refresh_rates,
         native_pass_current_display_refresh_rate,
-        native_start_lua_app_dm};
+        native_start_lua_app_dm,
+        native_update_mobile_haptics_state};
     if (game_session_runtime != nullptr) {
       if (!game_present_observer.Register(
               &mocktail::runtime::RobloxGameSessionRuntime::
@@ -7421,6 +7496,12 @@ int mocktail::legacy::Run(const runtime::CommandLineOptions& options,
         }
       }
       const bool keep_window_open = mocktail::window::PumpEvents();
+      // Deliver XR tracked-controller input on the same thread and through the
+      // same router as SDL input, once per loop iteration after the SDL pump.
+      // Inert in non-VR builds or while no OpenXR controller layer is active.
+      if (window_input_runtime != nullptr) {
+        window_input_runtime->DrainXrControllers();
+      }
       game_surface_events_completed = drain_game_surface_events();
       const uint64_t fps_after_sdl_ns = fps_trace ? MonotonicNanos() : 0;
       if (!game_surface_events_completed || !keep_window_open) {
@@ -7528,6 +7609,7 @@ int mocktail::legacy::Run(const runtime::CommandLineOptions& options,
       }
     }
     std::cout << "  [main] window closed, shutting down\n" << std::flush;
+    mocktail::window::NoteAppExiting();
     if (const mocktail::Status mute_status = mocktail::audio::MuteSdlPlayback();
         !mute_status.ok()) {
       std::cerr << "  [main] muting audio for shutdown failed: "
@@ -7540,6 +7622,10 @@ int mocktail::legacy::Run(const runtime::CommandLineOptions& options,
     if (window_input_runtime != nullptr) {
       input_shutdown_completed = window_input_runtime->Shutdown().ok() &&
                                  input_shutdown_completed;
+    }
+    if (eager_haptic_protocol_bridge != nullptr) {
+      (void)eager_haptic_protocol_bridge->Shutdown();
+      eager_haptic_protocol_bridge.reset();
     }
     if (eager_call_protocol_bridge != nullptr) {
       (void)eager_call_protocol_bridge->Shutdown();

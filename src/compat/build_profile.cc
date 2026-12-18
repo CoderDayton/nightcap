@@ -148,6 +148,7 @@ bool ParseOptionalFmodOutputDeviceBridge(
   return input_fields_present == 0 || input_fields_present == 4;
 }
 
+
 }  // namespace
 
 std::string_view BuildStatusName(BuildStatus status) noexcept {
@@ -279,6 +280,7 @@ ProfileLookupResult FindBuildProfile(const std::string& manifest_path,
         allow_host_constructor_replay->get<bool>(),
         fullscreen_setter_rva,
         fmod_output_device_bridge,
+        std::nullopt,
         reason->get_ref<const std::string&>(),
     };
   }

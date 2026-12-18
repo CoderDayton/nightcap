@@ -52,6 +52,7 @@ std::string TextSample(std::string_view key) {
   if (key == "runtime.roblox_library") return "/opt/roblox/libroblox.so";
   if (key == "network.ca_bundle") return "/etc/ssl/custom.pem";
   if (key == "launcher.home_background_image") return "/home/a/dusk.jpg";
+  if (key == "vr.runtime_manifest") return "/opt/xr/runtime.json";
   if (key == "integrations.discord_rpc.application_id") {
     return "123456789012345678";
   }
@@ -120,7 +121,8 @@ TEST_F(SettingsModelTest, PagesListEverySettingOnce) {
     }
   }
   EXPECT_EQ(titles, (std::vector<std::string_view>{
-                        "Graphics", "Input", "Appearance", "Sounds", "Files",
+                        "Graphics", "Input", "VR", "Appearance", "Sounds",
+                        "Files",
                         "Performance", "Audio",
                         "Network", "Discord", "Plugins", "Advanced",
                         "About"}));
@@ -156,6 +158,7 @@ TEST_F(SettingsModelTest, EveryConfigKeyHasARow) {
       {"input.touch_enabled", "device.touch"},
       {"network.proxy_host", "network.proxy"},
       {"network.proxy_port", "network.proxy"},
+      {"vr.enabled", "vr.mode"},
   };
   for (const std::string_view key : {
            "device.platform", "device.name", "device.manufacturer",
@@ -200,7 +203,11 @@ TEST_F(SettingsModelTest, EveryConfigKeyHasARow) {
            "integrations.discord_rpc.images.large_text",
            "integrations.discord_rpc.images.small",
            "integrations.discord_rpc.images.small_text", "updates.automatic",
-           "updates.source", "updates.nightcap"}) {
+           "updates.source", "updates.nightcap", "vr.mode", "vr.play_button",
+           "vr.anti_aliasing", "vr.frame_rate_limit", "vr.spatial_toolbar",
+           "vr.runtime", "vr.runtime_manifest", "vr.srgb", "vr.render_scale", "vr.desktop_mirror",
+           "vr.keyboard", "vr.world_scale", "vr.hand_pose_source",
+           "vr.hand_pitch_offset"}) {
     keys.emplace_back(key, key);
   }
   for (const auto& [key, row] : keys) {
@@ -395,7 +402,8 @@ TEST_F(SettingsModelTest, EveryValueTheWindowOffersSavesAndLoads) {
         // Nightcap loads.
         std::vector<std::string> values;
         if (setting.kind == SettingKind::kNumber) {
-          values = {NumberValue(std::min(4096.0, setting.maximum)),
+          values = {NumberValue(std::min(4096.0, setting.maximum),
+                                setting.step),
                     std::string(setting.default_value)};
         } else if (setting.kind == SettingKind::kToggle) {
           const bool on = setting.default_value == "true";
@@ -404,7 +412,7 @@ TEST_F(SettingsModelTest, EveryValueTheWindowOffersSavesAndLoads) {
           for (const FrameRateMode mode :
                {FrameRateMode::kDisplay, FrameRateMode::kUnlimited,
                 FrameRateMode::kCustom, FrameRateMode::kRoblox}) {
-            values.push_back(FrameRateValue({mode, 144}));
+            values.push_back(FrameRateSettingValue(setting, {mode, 144}));
           }
         } else {
           for (const SettingChoice& choice : setting.choices) {
@@ -447,6 +455,62 @@ TEST_F(SettingsModelTest, SavedValuesReachTheLoadedConfig) {
   EXPECT_EQ(loaded.config.vsync_mode(), "on");
   EXPECT_TRUE(loaded.config.window().high_dpi);
   EXPECT_TRUE(loaded.config.input_capabilities().raw_mouse);
+}
+
+TEST_F(SettingsModelTest, VrValuesReachTheLoadedConfig) {
+  SettingsDocument document(file_);
+  std::string error;
+  ASSERT_TRUE(document.Load(&error)) << error;
+  ASSERT_TRUE(document.Set("vr.mode", "auto", &error)) << error;
+  ASSERT_TRUE(document.Set("vr.anti_aliasing", "smaa", &error)) << error;
+  ASSERT_TRUE(document.Set("vr.spatial_toolbar", "false", &error)) << error;
+  ASSERT_TRUE(document.Set(
+      "vr.frame_rate_limit",
+      FrameRateSettingValue(Find("vr.frame_rate_limit"),
+                            {FrameRateMode::kRoblox, 0}),
+      &error))
+      << error;
+
+  const runtime::RuntimeConfigLoadResult loaded = LoadFile();
+  ASSERT_TRUE(loaded) << loaded.error;
+  EXPECT_EQ(loaded.config.vr_mode(), runtime::VrMode::kAuto);
+  EXPECT_EQ(loaded.config.vr_anti_aliasing(), "smaa");
+  EXPECT_FALSE(loaded.config.vr_spatial_toolbar());
+  EXPECT_EQ(loaded.config.vr_frame_rate().mode,
+            runtime::FrameRateLimitMode::kUnmanaged);
+}
+
+TEST_F(SettingsModelTest, TheOldVrSwitchShowsAsAModeAndMakesWayForOne) {
+  Write("vr:\n  enabled: true\n");
+  SettingsDocument document(file_);
+  std::string error;
+  ASSERT_TRUE(document.Load(&error)) << error;
+  EXPECT_EQ(document.Value("vr.mode"), "on");
+  EXPECT_TRUE(document.IsChanged(Find("vr.mode")));
+
+  ASSERT_TRUE(document.Set("vr.mode", "auto", &error)) << error;
+  EXPECT_EQ(Read().find("\n  enabled:"), std::string::npos) << Read();
+  const runtime::RuntimeConfigLoadResult loaded = LoadFile();
+  ASSERT_TRUE(loaded) << loaded.error;
+  EXPECT_EQ(loaded.config.vr_mode(), runtime::VrMode::kAuto);
+
+  Write("vr:\n  enabled: false\n");
+  ASSERT_TRUE(document.Load(&error)) << error;
+  ASSERT_TRUE(document.Reset(Find("vr.mode"), &error)) << error;
+  ASSERT_TRUE(LoadFile()) << Read();
+  EXPECT_EQ(document.Value("vr.mode"), "");
+  EXPECT_FALSE(document.IsChanged(Find("vr.mode")));
+}
+
+TEST_F(SettingsModelTest, AFrameRateRowStartsFromItsOwnDefault) {
+  const Setting& vr = Find("vr.frame_rate_limit");
+  const Setting& graphics = Find("graphics.frame_rate_limit");
+  EXPECT_EQ(FrameRateSettingState(vr, "").mode, FrameRateMode::kUnlimited);
+  EXPECT_EQ(FrameRateSettingState(graphics, "").mode, FrameRateMode::kRoblox);
+  EXPECT_EQ(FrameRateSettingValue(vr, {FrameRateMode::kRoblox, 0}), "-1");
+  EXPECT_EQ(FrameRateSettingValue(graphics, {FrameRateMode::kRoblox, 0}), "");
+  EXPECT_EQ(FrameRateSettingValue(vr, {FrameRateMode::kDisplay, 0}),
+            "display");
 }
 
 std::vector<std::string> Values(const std::vector<DeviceChoice>& choices) {
@@ -754,11 +818,15 @@ TEST_F(SettingsModelTest, ATextThatMustNotBeEmptyIsNotSavedEmpty) {
   EXPECT_FALSE(document.IsSet(key));
 }
 
-TEST_F(SettingsModelTest, NumberValueIsAWholeNumberThatIsNotNegative) {
+TEST_F(SettingsModelTest, NumberValueRoundsToTheStep) {
   EXPECT_EQ(NumberValue(0), "0");
   EXPECT_EQ(NumberValue(4096), "4096");
   EXPECT_EQ(NumberValue(4095.6), "4096");
-  EXPECT_EQ(NumberValue(-3), "0");
+  EXPECT_EQ(NumberValue(-20), "-20");
+  EXPECT_EQ(NumberValue(-0.2), "0");
+  EXPECT_EQ(NumberValue(0.7500001, 0.05), "0.75");
+  EXPECT_EQ(NumberValue(1.0000001, 0.05), "1");
+  EXPECT_EQ(NumberValue(1.25, 0.05), "1.25");
 }
 
 TEST_F(SettingsModelTest, AHandEditMadeMeanwhileIsKeptAndShown) {
@@ -1223,7 +1291,8 @@ TEST_F(SettingsModelTest, MarksTheSettingsThisWindowAppliesItself) {
   }
   EXPECT_EQ(here, (std::set<std::string_view>{"launcher.home_background",
                                               "launcher.home_background_image",
-                                              "launcher.window_opacity"}));
+                                              "launcher.window_opacity",
+                                              "vr.play_button"}));
 }
 
 TEST_F(SettingsModelTest, MarksTheSettingsThatApplyWithoutARestart) {
@@ -1426,7 +1495,8 @@ std::optional<std::string> ChangedSample(const Setting& setting) {
       const double value = std::stod(std::string(setting.default_value));
       return NumberValue(value + setting.step <= setting.maximum
                              ? value + setting.step
-                             : value - setting.step);
+                             : value - setting.step,
+                         setting.step);
     }
     case SettingKind::kText:
     case SettingKind::kFile:

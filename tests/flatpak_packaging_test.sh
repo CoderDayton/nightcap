@@ -41,6 +41,10 @@ required_permissions = {
     "--socket=pulseaudio",
     "--device=dri",
     "--filesystem=xdg-run/discord-ipc-0:rw",
+    # Flathub WiVRn is the only OpenXR runtime the sandbox can load.
+    "--filesystem=xdg-run/wivrn:ro",
+    "--filesystem=xdg-data/flatpak/app/io.github.wivrn.wivrn:ro",
+    "--filesystem=/var/lib/flatpak/app/io.github.wivrn.wivrn:ro",
 }
 assert required_permissions <= finish_args
 # X11 is only a fallback; Wayland sessions get no X11 socket.
@@ -102,6 +106,7 @@ assert project_sources == [
 mocktail_options = set(modules["mocktail"]["config-opts"])
 assert "-DBUILD_TESTING=OFF" in mocktail_options
 assert "-DMOCKTAIL_BUILD_FREEBSD_SOCKET_HELPER=OFF" in mocktail_options
+assert "-DMOCKTAIL_ENABLE_VR=ON" in mocktail_options
 assert "-DCMAKE_INSTALL_LIBDIR=lib" in mocktail_options
 assert (
     "-DMOCKTAIL_DEFAULT_COMPATIBILITY_MANIFEST="
