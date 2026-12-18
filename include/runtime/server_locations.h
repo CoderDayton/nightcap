@@ -43,6 +43,7 @@ struct ServerRange {
   std::uint32_t network = 0;  // Host byte order.
   int prefix = 0;
   std::string place;
+  bool stun = false;  // A Roblox STUN server sits in the block (the list gave its PoP).
 };
 
 // Accepts a JSON array of {cdir|cidr, city, country} objects, or the same
@@ -50,6 +51,10 @@ struct ServerRange {
 std::vector<ServerRange> ParseServerLocationList(std::string_view text);
 std::string FindServerPlace(const std::vector<ServerRange>& ranges,
                             std::string_view address);
+// When the address's block has no STUN server, a block in the same place that
+// has one (host byte order).
+std::optional<std::uint32_t> FindStunBlock(const std::vector<ServerRange>& ranges,
+                                           std::string_view address);
 // "United States" becomes "US"; a name it does not know stays as it is.
 std::string CountryCode(std::string_view country);
 
@@ -63,6 +68,7 @@ class ServerLocationList {
                      Clock clock);
 
   std::string Find(std::string_view address, const std::atomic<bool>* cancel);
+  std::optional<std::uint32_t> StunBlockFor(std::string_view address);
   const ServerListSource& source() const { return source_; }
 
  private:

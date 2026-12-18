@@ -34,6 +34,9 @@ struct ServerSnapshot {
 struct ServerPlace {
   std::string name;  // Empty if unknown.
   std::string source = "none";
+  // Network byte order: a same-city block whose STUN server times the ping
+  // when the server's own block has none; 0 if not needed or unknown.
+  std::uint32_t stun_block = 0;
 };
 
 // The server's location is looked up in Nightcap's server list, the community
@@ -105,6 +108,7 @@ class ServerMonitor final {
   // Network byte order; the joined server, and the STUN server that answered.
   std::uint32_t server_address_ = 0;
   std::uint32_t responder_ = 0;
+  std::uint32_t stun_block_ = 0;  // From the lookup; see ServerPlace.
   std::int64_t joined_at_ = 0;
   std::int64_t searched_at_ = 0;
   int searches_ = 0;
