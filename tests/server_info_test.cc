@@ -36,6 +36,18 @@ TEST(ServerInfoTest, IgnoresOtherLinesAndMalformedAddresses) {
   EXPECT_FALSE(ParseGameServerLog("UDMUX Address = 1.2.3.4"));
 }
 
+TEST(ServerInfoTest, ReadsTheDatacenterFromRobloxsTransportLine) {
+  EXPECT_EQ(ParseDatacenterIdLog(
+                "2026-12-17T22:49:45.215Z,15.215641,253426c0,6,Info [DFLog::NetworkClient] "
+                "Transport selection: useRbxTransportEnabled=true, selectedTransport="
+                "RbxTransport, rccPort=62941, DatacenterId=26620"),
+            26620u);
+  EXPECT_FALSE(ParseDatacenterIdLog("Transport selection: rccPort=62941"));
+  EXPECT_FALSE(ParseDatacenterIdLog("DatacenterId="));
+  EXPECT_FALSE(ParseDatacenterIdLog("DatacenterId=0"));
+  EXPECT_FALSE(ParseDatacenterIdLog("DatacenterId=99999999999"));
+}
+
 TEST(ServerInfoTest, NamesThePlaceByCityAndCountry) {
   const auto place = [](const char* text) {
     return ParseIpInfoPlace(nlohmann::json::parse(text, nullptr, false));
@@ -93,12 +105,13 @@ TEST(ServerLocationsTest, DownloadsWeeklyAndKeepsTheLastCopy) {
       R"({"cdir":"128.116.2.0/24","city":"Atlanta","country":"United States"})";
   const auto fetch = [&](const std::string& url, const std::atomic<bool>*) {
     ++fetches;
-    EXPECT_EQ(url, nightcap::servers::kServerLocationListUrl);
+    EXPECT_EQ(url, nightcap::servers::kCommunityServerListUrl);
     return answer;
   };
   const auto clock = [&] { return now; };
   {
-    nightcap::servers::ServerLocationList list(cache, fetch, clock);
+    nightcap::servers::ServerLocationList list(nightcap::servers::kCommunityServerList, cache,
+                                               fetch, clock);
     EXPECT_EQ(list.Find("128.116.2.33", nullptr), "Atlanta, US");
     EXPECT_EQ(list.Find("128.116.2.34", nullptr), "Atlanta, US");
     EXPECT_EQ(fetches, 1);
@@ -106,7 +119,8 @@ TEST(ServerLocationsTest, DownloadsWeeklyAndKeepsTheLastCopy) {
   answer.reset();
   now += 6 * 24 * 3600;
   {
-    nightcap::servers::ServerLocationList list(cache, fetch, clock);
+    nightcap::servers::ServerLocationList list(nightcap::servers::kCommunityServerList, cache,
+                                               fetch, clock);
     EXPECT_EQ(list.Find("128.116.2.33", nullptr), "Atlanta, US") << "read from disk";
     EXPECT_EQ(fetches, 1);
     now += 2 * 24 * 3600;
@@ -121,6 +135,28 @@ TEST(ServerLocationsTest, DownloadsWeeklyAndKeepsTheLastCopy) {
     EXPECT_EQ(fetches, 3);
   }
   std::filesystem::remove_all(directory);
+}
+
+TEST(ServerLocationsTest, NightcapsListComesFromItsOwnUrlAndRefreshesDaily) {
+  std::int64_t now = 1000;
+  std::string fetched_url;
+  int fetches = 0;
+  const auto fetch = [&](const std::string& url, const std::atomic<bool>*) {
+    ++fetches;
+    fetched_url = url;
+    return std::optional<std::string>(
+        R"([{"cidr":"128.116.33.0/24","city":"Manila","country":"Philippines"}])");
+  };
+  nightcap::servers::ServerLocationList list(nightcap::servers::kNightcapServerList, {}, fetch,
+                                             [&] { return now; });
+  EXPECT_EQ(list.Find("128.116.33.33", nullptr), "Manila, PH");
+  EXPECT_EQ(fetched_url, nightcap::servers::kNightcapServerListUrl);
+  now += 23 * 3600;
+  EXPECT_EQ(list.Find("128.116.33.33", nullptr), "Manila, PH");
+  EXPECT_EQ(fetches, 1);
+  now += 3600;
+  EXPECT_EQ(list.Find("128.116.33.33", nullptr), "Manila, PH");
+  EXPECT_EQ(fetches, 2);
 }
 
 TEST(ServerInfoTest, TheStatsCardShowsOnlyWithSomethingToShow) {
