@@ -13,14 +13,31 @@
 
 namespace nightcap::servers {
 
-// The community list of Roblox server blocks and where each one is, matched
-// locally so no address leaves the machine.
-inline constexpr std::string_view kServerLocationListUrl =
+// Server block lists, matched locally so no address leaves the machine.
+// Nightcap's list holds measured blocks; the community list covers the rest.
+inline constexpr std::string_view kNightcapServerListUrl =
+    "https://gist.githubusercontent.com/CoderDayton/74581a0fcf4ef7c20823161e1d7a43ef/raw/"
+    "server-locations.json";
+inline constexpr std::string_view kCommunityServerListUrl =
     "https://raw.githubusercontent.com/Maneetbal/roblox-server-locations/main/database.json";
 inline constexpr std::size_t kMaximumListBytes = 4U << 20;
 inline constexpr std::size_t kMaximumRanges = 50000;
-inline constexpr std::int64_t kListRefreshSeconds = 7 * 24 * 3600;
 inline constexpr std::int64_t kListRetrySeconds = 3600;
+
+struct ServerListSource {
+  std::string_view url;
+  std::string_view name;  // For the log, such as "community server list".
+  std::string_view tag;   // A found place's source, such as "community".
+  std::string_view cache_file;
+  std::int64_t refresh_seconds = 0;
+};
+
+inline constexpr ServerListSource kNightcapServerList{
+    kNightcapServerListUrl, "nightcap server list", "nightcap", "nightcap-server-locations.json",
+    24 * 3600};
+inline constexpr ServerListSource kCommunityServerList{
+    kCommunityServerListUrl, "community server list", "community", "server-locations.json",
+    7 * 24 * 3600};
 
 struct ServerRange {
   std::uint32_t network = 0;  // Host byte order.
@@ -42,14 +59,17 @@ class ServerLocationList {
       const std::string& url, const std::atomic<bool>* cancel)>;
   using Clock = std::function<std::int64_t()>;
 
-  ServerLocationList(std::filesystem::path cache_file, Fetch fetch, Clock clock);
+  ServerLocationList(ServerListSource source, std::filesystem::path cache_file, Fetch fetch,
+                     Clock clock);
 
   std::string Find(std::string_view address, const std::atomic<bool>* cancel);
+  const ServerListSource& source() const { return source_; }
 
  private:
   void Load();
   void Refresh(std::int64_t now, const std::atomic<bool>* cancel);
 
+  ServerListSource source_;
   std::filesystem::path cache_file_;
   Fetch fetch_;
   Clock clock_;

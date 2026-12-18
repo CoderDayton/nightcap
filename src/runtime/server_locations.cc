@@ -165,9 +165,11 @@ std::string FindServerPlace(const std::vector<ServerRange>& ranges,
   return best != nullptr ? best->place : std::string();
 }
 
-ServerLocationList::ServerLocationList(std::filesystem::path cache_file, Fetch fetch,
+ServerLocationList::ServerLocationList(ServerListSource source,
+                                       std::filesystem::path cache_file, Fetch fetch,
                                        Clock clock)
-    : cache_file_(std::move(cache_file)),
+    : source_(source),
+      cache_file_(std::move(cache_file)),
       fetch_(std::move(fetch)),
       clock_(std::move(clock)) {}
 
@@ -183,7 +185,7 @@ void ServerLocationList::Load() {
   loaded_ = true;
   if (cache_file_.empty()) return;
   const mocktail::runtime::JsonFileReadResult read =
-      mocktail::runtime::ReadJsonObjectFile(cache_file_, "server location list");
+      mocktail::runtime::ReadJsonObjectFile(cache_file_, source_.name);
   if (read.status != mocktail::runtime::JsonFileStatus::kReady) return;
   const auto fetched = read.value.find("fetched");
   const auto ranges = read.value.find("ranges");
@@ -208,24 +210,25 @@ void ServerLocationList::Load() {
 
 void ServerLocationList::Refresh(std::int64_t now, const std::atomic<bool>* cancel) {
   const bool stale = ranges_.empty() || fetched_at_ > now ||
-                     now - fetched_at_ >= kListRefreshSeconds;
+                     now - fetched_at_ >= source_.refresh_seconds;
   const bool may_try =
       tried_at_ == 0 || tried_at_ > now || now - tried_at_ >= kListRetrySeconds;
   if (!stale || !may_try || !fetch_) return;
   tried_at_ = now;
   const std::optional<std::string> body =
-      fetch_(std::string(kServerLocationListUrl), cancel);
+      fetch_(std::string(source_.url), cancel);
   std::vector<ServerRange> fresh =
       body.has_value() ? ParseServerLocationList(*body) : std::vector<ServerRange>{};
   if (fresh.empty()) {
-    std::fprintf(stderr, "  [server-info] server location list not downloaded; %s\n",
-                 ranges_.empty() ? "using ipinfo.io alone" : "keeping the last copy");
+    std::fprintf(stderr, "  [server-info] %.*s not downloaded; %s\n",
+                 static_cast<int>(source_.name.size()), source_.name.data(),
+                 ranges_.empty() ? "skipping it" : "keeping the last copy");
     return;
   }
   ranges_ = std::move(fresh);
   fetched_at_ = now;
-  std::fprintf(stderr, "  [server-info] server location list: %zu blocks\n",
-               ranges_.size());
+  std::fprintf(stderr, "  [server-info] %.*s: %zu blocks\n",
+               static_cast<int>(source_.name.size()), source_.name.data(), ranges_.size());
   if (cache_file_.empty()) return;
   nlohmann::json stored = nlohmann::json::array();
   for (const ServerRange& range : ranges_) {
@@ -236,10 +239,10 @@ void ServerLocationList::Refresh(std::int64_t now, const std::atomic<bool>* canc
   std::filesystem::create_directories(cache_file_.parent_path(), ignored);
   if (!mocktail::runtime::WriteJsonFileAtomically(
           cache_file_, {{"fetched", now}, {"ranges", std::move(stored)}},
-          {"server location list", cache_file_.filename().string(), ".servers-"},
+          {std::string(source_.name), cache_file_.filename().string(), ".servers-"},
           &error)) {
-    std::fprintf(stderr, "  [server-info] server location list not cached: %s\n",
-                 error.c_str());
+    std::fprintf(stderr, "  [server-info] %.*s not cached: %s\n",
+                 static_cast<int>(source_.name.size()), source_.name.data(), error.c_str());
   }
 }
 

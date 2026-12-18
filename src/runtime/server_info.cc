@@ -49,6 +49,17 @@ std::optional<GameServerEndpoint> ParseGameServerLog(std::string_view message) {
   return endpoint;
 }
 
+std::optional<std::uint32_t> ParseDatacenterIdLog(std::string_view message) {
+  constexpr std::string_view kKey = "DatacenterId=";
+  const std::size_t begin = message.find(kKey);
+  if (begin == std::string_view::npos) return std::nullopt;
+  const std::string_view digits = message.substr(begin + kKey.size());
+  std::uint32_t id = 0;
+  const auto [end, error] = std::from_chars(digits.data(), digits.data() + digits.size(), id);
+  if (error != std::errc() || end == digits.data() || id == 0) return std::nullopt;
+  return id;
+}
+
 std::string ParseIpInfoPlace(const nlohmann::json& document) {
   if (!document.is_object()) {
     return {};
