@@ -151,7 +151,12 @@ ServerPlace LookupPlace(const std::string& address, const std::atomic<bool>* can
       NewServerList(nightcap::servers::kCommunityServerList)};
   for (nightcap::servers::ServerLocationList* list : lists) {
     std::string listed = list->Find(address, cancel);
-    if (!listed.empty()) return {std::move(listed), std::string(list->source().tag)};
+    if (listed.empty()) continue;
+    ServerPlace place{std::move(listed), std::string(list->source().tag)};
+    if (const std::optional<std::uint32_t> block = list->StunBlockFor(address)) {
+      place.stun_block = htonl(*block);
+    }
+    return place;
   }
   const std::optional<nlohmann::json> reply =
       GetHttpsJson("https://ipinfo.io/" + address + "/json", cancel);
@@ -269,18 +274,31 @@ void ServerMonitor::Tick(std::int64_t now) {
           inet_pton(AF_INET, next.address.c_str(), &parsed) == 1 ? parsed.s_addr : 0;
       ping_.Reset();
       responder_ = 0;
+      stun_block_ = 0;
       searched_at_ = 0;
       searches_ = 0;
       joined_at_ = now;
     }
   }
+  // A same-city STUN server found after the search gave up gets a fresh search.
+  const auto use_stun_block = [this](std::uint32_t block) {
+    if (block == 0 || block == stun_block_) return;
+    stun_block_ = block;
+    if (responder_ == 0) {
+      searched_at_ = 0;
+      searches_ = 0;
+    }
+  };
   if (lookup_.valid() &&
       lookup_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
     const ServerPlace found = lookup_.get();
     if (!cancel_lookup_.load(std::memory_order_relaxed)) {
       if (!found.name.empty()) places_.emplace(lookup_address_, found);
       LogPlace(lookup_address_, found);
-      if (lookup_address_ == next.address) next.location = found.name;
+      if (lookup_address_ == next.address) {
+        next.location = found.name;
+        use_stun_block(found.stun_block);
+      }
     }
   }
   const bool wanted = wanted_.load(std::memory_order_relaxed) != 0;
@@ -289,6 +307,7 @@ void ServerMonitor::Tick(std::int64_t now) {
     const auto cached = places_.find(next.address);
     if (cached != places_.end()) {
       next.location = cached->second.name;
+      use_stun_block(cached->second.stun_block);
       LogPlace(next.address, cached->second);
     } else {
       lookup_address_ = next.address;
@@ -311,7 +330,7 @@ void ServerMonitor::Tick(std::int64_t now) {
   const std::int64_t last_packet = shared.last_packet_us.load(std::memory_order_relaxed);
   next.in_game = last_packet != 0 && now - last_packet < kInGameSilenceUs;
   Ping(now, next.in_game);
-  // A server without a STUN server beside it shows no ping.
+  // No ping without a STUN server in the server's block or a same-city one.
   next.ping_ms = ping_.EstimateMs(now);
   if (next.in_game && now - logged_at_ >= kStatsLogUs) {
     logged_at_ = now;
@@ -334,7 +353,8 @@ void ServerMonitor::Ping(std::int64_t now, bool in_game) {
   if (!options_.ping_send || server_address_ == 0) return;
   for (const PingReply& reply : options_.ping_drain()) {
     if (responder_ != 0 ? reply.from != responder_
-                        : !IsStunHostBeside(server_address_, reply.from)) {
+                        : !IsStunHostBeside(server_address_, reply.from) &&
+                              (stun_block_ == 0 || !IsStunHostBeside(stun_block_, reply.from))) {
       continue;
     }
     if (!ping_.OnReply(reply.sequence, reply.arrived_us, now)) continue;
@@ -366,13 +386,18 @@ void ServerMonitor::Ping(std::int64_t now, bool in_game) {
   if (responder_ != 0) {
     first = options_.ping_send(responder_, *sequence);
   } else {
-    // One request to each STUN server in the block; the first to answer is kept.
+    // One request to each STUN server in the block (and the same-city one);
+    // the first to answer is kept.
     searched_at_ = now;
     ++searches_;
-    const std::uint32_t block = ntohl(server_address_) & 0xFFFFFF00u;
-    for (unsigned host = StunSocket::kFirstHost; host <= StunSocket::kLastHost; ++host) {
-      const std::optional<std::int64_t> sent = options_.ping_send(htonl(block | host), *sequence);
-      if (!first.has_value()) first = sent;
+    for (const std::uint32_t base : {server_address_, stun_block_}) {
+      if (base == 0) continue;
+      const std::uint32_t block = ntohl(base) & 0xFFFFFF00u;
+      for (unsigned host = StunSocket::kFirstHost; host <= StunSocket::kLastHost; ++host) {
+        const std::optional<std::int64_t> sent =
+            options_.ping_send(htonl(block | host), *sequence);
+        if (!first.has_value()) first = sent;
+      }
     }
   }
   if (first.has_value()) ping_.OnSent(*sequence, *first);

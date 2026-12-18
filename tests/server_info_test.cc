@@ -159,6 +159,36 @@ TEST(ServerLocationsTest, NightcapsListComesFromItsOwnUrlAndRefreshesDaily) {
   EXPECT_EQ(fetches, 2);
 }
 
+TEST(ServerLocationsTest, PointsABlockWithoutStunAtOneInTheSameCity) {
+  char pattern[] = "/tmp/nightcap_server_locations_XXXXXX";
+  const std::filesystem::path directory = mkdtemp(pattern);
+  const std::filesystem::path cache = directory / "nightcap-server-locations.json";
+  int fetches = 0;
+  const auto fetch = [&](const std::string&, const std::atomic<bool>*) {
+    ++fetches;
+    return std::optional<std::string>(R"([
+      {"cidr":"128.116.53.0/24","city":"Ashburn","country":"United States","pop":"iad4"},
+      {"cidr":"128.116.56.0/24","city":"Ashburn","country":"United States"},
+      {"cidr":"128.116.30.0/24","city":"New York City","country":"United States"}])");
+  };
+  const auto clock = [] { return std::int64_t{1000}; };
+  const std::uint32_t ashburn_pop = 0x80743500u;  // 128.116.53.0
+  {
+    nightcap::servers::ServerLocationList list(nightcap::servers::kNightcapServerList, cache,
+                                               fetch, clock);
+    EXPECT_EQ(list.Find("128.116.56.33", nullptr), "Ashburn, US");
+    EXPECT_EQ(list.StunBlockFor("128.116.56.33"), ashburn_pop);
+    EXPECT_FALSE(list.StunBlockFor("128.116.53.33")) << "its own block has one";
+    EXPECT_FALSE(list.StunBlockFor("128.116.30.33")) << "no PoP in that city";
+    EXPECT_FALSE(list.StunBlockFor("10.0.0.1"));
+  }
+  nightcap::servers::ServerLocationList reloaded(nightcap::servers::kNightcapServerList, cache,
+                                                 fetch, clock);
+  EXPECT_EQ(reloaded.StunBlockFor("128.116.56.33"), ashburn_pop) << "kept in the cache";
+  EXPECT_EQ(fetches, 1);
+  std::filesystem::remove_all(directory);
+}
+
 TEST(ServerInfoTest, TheStatsCardShowsOnlyWithSomethingToShow) {
   EXPECT_FALSE(StatsHaveSomethingToShow(false, false, 40));
   EXPECT_FALSE(StatsHaveSomethingToShow(false, true, std::nullopt))

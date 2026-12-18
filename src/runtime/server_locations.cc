@@ -62,6 +62,9 @@ std::optional<std::uint32_t> ParseV4(std::string_view text) {
   return ntohl(parsed.s_addr);
 }
 
+// 2 added each block's STUN flag; an older cache is fetched again.
+constexpr int kCacheFormat = 2;
+
 std::uint32_t Mask(int prefix) {
   return prefix == 0 ? 0 : ~std::uint32_t{0} << (32 - prefix);
 }
@@ -146,6 +149,7 @@ std::vector<ServerRange> ParseServerLocationList(std::string_view text) {
     }
     if (place.empty()) continue;
     range->place = std::move(place);
+    range->stun = !Text(entry, "pop").empty();
     out.push_back(std::move(*range));
   }
   return out;
@@ -165,6 +169,24 @@ std::string FindServerPlace(const std::vector<ServerRange>& ranges,
   return best != nullptr ? best->place : std::string();
 }
 
+std::optional<std::uint32_t> FindStunBlock(const std::vector<ServerRange>& ranges,
+                                           std::string_view address) {
+  const std::optional<std::uint32_t> host = ParseV4(address);
+  if (!host) return std::nullopt;
+  const ServerRange* own = nullptr;
+  for (const ServerRange& range : ranges) {
+    if ((*host & Mask(range.prefix)) == range.network &&
+        (own == nullptr || range.prefix > own->prefix)) {
+      own = &range;
+    }
+  }
+  if (own == nullptr || own->stun) return std::nullopt;
+  for (const ServerRange& range : ranges) {
+    if (range.stun && range.place == own->place) return range.network;
+  }
+  return std::nullopt;
+}
+
 ServerLocationList::ServerLocationList(ServerListSource source,
                                        std::filesystem::path cache_file, Fetch fetch,
                                        Clock clock)
@@ -181,6 +203,12 @@ std::string ServerLocationList::Find(std::string_view address,
   return FindServerPlace(ranges_, address);
 }
 
+std::optional<std::uint32_t> ServerLocationList::StunBlockFor(std::string_view address) {
+  const std::lock_guard<std::mutex> lock(mutex_);
+  if (!loaded_) Load();
+  return FindStunBlock(ranges_, address);
+}
+
 void ServerLocationList::Load() {
   loaded_ = true;
   if (cache_file_.empty()) return;
@@ -189,20 +217,23 @@ void ServerLocationList::Load() {
   if (read.status != mocktail::runtime::JsonFileStatus::kReady) return;
   const auto fetched = read.value.find("fetched");
   const auto ranges = read.value.find("ranges");
-  if (fetched == read.value.end() || !fetched->is_number_integer() ||
+  const auto format = read.value.find("format");
+  if (format == read.value.end() || *format != kCacheFormat || fetched == read.value.end() ||
+      !fetched->is_number_integer() ||
       ranges == read.value.end() || !ranges->is_array()) {
     return;
   }
   for (const nlohmann::json& entry : *ranges) {
     if (ranges_.size() >= kMaximumRanges) break;
-    if (!entry.is_array() || entry.size() != 2 || !entry[0].is_string() ||
-        !entry[1].is_string()) {
+    if (!entry.is_array() || entry.size() < 2 || entry.size() > 3 || !entry[0].is_string() ||
+        !entry[1].is_string() || (entry.size() == 3 && !entry[2].is_boolean())) {
       continue;
     }
     std::optional<ServerRange> range = ParseBlock(entry[0].get<std::string>());
     std::string place = Clean(entry[1].get<std::string>());
     if (!range || place.empty()) continue;
     range->place = std::move(place);
+    range->stun = entry.size() == 3 && entry[2].get<bool>();
     ranges_.push_back(std::move(*range));
   }
   fetched_at_ = fetched->get<std::int64_t>();
@@ -232,13 +263,16 @@ void ServerLocationList::Refresh(std::int64_t now, const std::atomic<bool>* canc
   if (cache_file_.empty()) return;
   nlohmann::json stored = nlohmann::json::array();
   for (const ServerRange& range : ranges_) {
-    stored.push_back({BlockText(range), range.place});
+    nlohmann::json row = {BlockText(range), range.place};
+    if (range.stun) row.push_back(true);
+    stored.push_back(std::move(row));
   }
   std::string error;
   std::error_code ignored;
   std::filesystem::create_directories(cache_file_.parent_path(), ignored);
   if (!mocktail::runtime::WriteJsonFileAtomically(
-          cache_file_, {{"fetched", now}, {"ranges", std::move(stored)}},
+          cache_file_,
+          {{"format", kCacheFormat}, {"fetched", now}, {"ranges", std::move(stored)}},
           {std::string(source_.name), cache_file_.filename().string(), ".servers-"},
           &error)) {
     std::fprintf(stderr, "  [server-info] %.*s not cached: %s\n",

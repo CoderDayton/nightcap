@@ -10,7 +10,8 @@ Release notes on GitHub are taken from the matching section here.
 - **One build for everyone:** updates install the newest Roblox. A failed test launch is logged, not undone.
 - **No waiting on updates at start:** Home shows a newer Roblox or Nightcap with an Update button. Updates
   install at startup only once the installed build can no longer join.
-- **Overlay is back:** server notice, ping and FPS show again. Ping is blank when unmeasured. Server
+- **Overlay is back:** server notice, ping and FPS show again. Ping is blank when unmeasured, and a
+  server with no STUN server in its block is timed through one in the same city. Server
   locations come from Nightcap's own measured list, then a community list, and a server nobody has
   placed no longer shows as San Mateo. Session logs record each server, its datacenter and where its
   location came from.
