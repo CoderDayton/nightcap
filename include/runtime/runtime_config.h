@@ -173,6 +173,7 @@ class RuntimeConfig {
   int server_history() const { return server_history_; }
   // Skips the launcher and starts the game.
   bool open_game_directly() const { return open_game_directly_; }
+  bool close_on_leave() const { return close_on_leave_; }
   bool use_libsecret() const { return use_libsecret_; }
   const std::filesystem::path& roblox_library_path() const {
     return roblox_library_path_;
@@ -269,6 +270,7 @@ class RuntimeConfig {
   bool vr_valid_ = true;
   int server_history_ = nightcap::session::kServerHistoryDefault;
   bool open_game_directly_ = false;
+  bool close_on_leave_ = false;
   bool use_libsecret_ = false;
   std::filesystem::path roblox_library_path_ = "rbx_bin/libroblox.so";
   GraphicsBackend graphics_backend_ = GraphicsBackend::kVulkan;

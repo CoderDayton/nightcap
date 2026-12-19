@@ -1809,6 +1809,14 @@ void SetGameSessionActive(bool active) {
   }
 }
 
+void RequestQuit() {
+  SDL_Event quit{};
+  quit.type = SDL_EVENT_QUIT;
+  if (!SDL_PushEvent(&quit)) {
+    fprintf(stderr, "  [window] could not request quit: %s\n", SDL_GetError());
+  }
+}
+
 void PublishRobloxCursor(CursorShape shape, CursorImagePtr image) {
   const std::shared_ptr<WindowPointerCaptureOwner> owner =
       SharedPointerCaptureOwner();

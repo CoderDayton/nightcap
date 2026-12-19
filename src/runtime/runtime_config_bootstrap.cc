@@ -255,6 +255,9 @@ window:
   # Boolean (default: false): render at physical display-pixel density instead
   # of the logical desktop resolution. Enable only for sharper high-DPI output.
   high_dpi: false
+  # Boolean (default: false): close Nightcap when you leave a game, instead of
+  # going back to the Roblox home screen. Switching games does not count.
+  close_on_leave: false
 
 network:
   # Boolean (default: false): follow the host HTTP/SOCKS5 proxy and
