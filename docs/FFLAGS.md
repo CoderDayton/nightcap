@@ -87,7 +87,7 @@ On a weak PC, also add:
 | `DFFlagDebugPauseVoxelizer` | Stops lighting updates. Faster, but light and shadows can be wrong. | ⚠️ Weak PCs |
 | `DFFlagDebugForceAnisoOff` | Floors look blurrier further away. Slightly faster. | ⚠️ Weak PCs |
 | `FIntDebugTextureManagerSkipMips` | Drops texture detail to save graphics memory. `1`–`2` is mild. | ⚠️ Low graphics memory |
-| `FIntTerrainArraySliceSize` | Terrain texture detail. Default `256`. Lower uses less memory. | ⚠️ Low graphics memory |
+| `FIntTerrainArraySliceSize` | Terrain texture detail. Nightcap sends `512`, the desktop value. Lower uses less memory. | ⚠️ Low graphics memory |
 | `FIntRenderShadowmapBias` | Shifts shadows to hide stripes. Default `75`. | ⚠️ Striped shadows |
 | `FIntRenderLocalLightUpdatesMin` + `…Max` | Lights with shadows updated each frame, `1` to `8`. Defaults `2` and `8`. Lower is faster, but lights update slower. | ⚠️ Weak PCs |
 | `DFIntDebugDynamicRenderKiloPixels` | Lowers render resolution. Blurry. | ❌ Last resort |

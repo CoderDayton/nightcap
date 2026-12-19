@@ -178,17 +178,33 @@ bool MergePerformanceClientSettingsOverrides(
     }
     return false;
   }
-  if (!policy.multithreaded_rendering &&
-      policy.physics_worker_mode == PhysicsWorkerMode::kAuto) {
-    *merged_json = overrides.dump();
-    return true;
-  }
   const auto apply_settings = [&overrides,
                                kept_overrides](const auto& settings) {
     for (const ClientSetting& setting : settings) {
       SetCompatibleValue(&overrides, setting, kept_overrides);
     }
   };
+  // The Android client gets mobile tuning from GoogleAndroidApp settings.
+  // Put back the values Roblox serves PCDesktopClient where they differ.
+  const std::array<ClientSetting, 11> desktop_settings = {{
+      {"FFlagFRMUseConstantFrameTimeTarget", "False"},
+      {"FFlagFRMUseSteppedFrameTimeTarget", "True"},
+      {"DFIntFRMConstantFrameTimeTargetMs", "0"},
+      {"DFIntParallelNarrowPhaseSerialCutoff", "50"},
+      {"DFIntTextureCompositorActiveJobs", "8"},
+      {"FIntRenderTextureOrphanBudgetMB", "64"},
+      {"FIntRenderTextureOrphanMinBudgetMB", "64"},
+      {"FIntRenderTextureProcessingBudgetMilliseconds", "4"},
+      {"DFIntMeshNLoDs", "5"},
+      {"FIntTerrainArraySliceSize", "512"},
+      {"FIntOcclusionWorkerThreadCount", "-1"},
+  }};
+  apply_settings(desktop_settings);
+  if (!policy.multithreaded_rendering &&
+      policy.physics_worker_mode == PhysicsWorkerMode::kAuto) {
+    *merged_json = overrides.dump();
+    return true;
+  }
   const bool throughput_mode =
       policy.physics_worker_mode == PhysicsWorkerMode::kThroughput;
   if (policy.physics_worker_mode == PhysicsWorkerMode::kLatency) {
@@ -231,52 +247,8 @@ bool MergePerformanceClientSettingsOverrides(
   if ((policy.multithreaded_rendering || throughput_mode) &&
       policy.physics_worker_mode != PhysicsWorkerMode::kLatency) {
     const std::string workers = std::to_string(render_worker_count);
-    const std::string occlusion_workers =
-        std::to_string(std::max(1, render_worker_count / 2));
-
-    // ForceCacheSize settings are byte counts. Let Roblox size its mesh and
-    // SLIM content caches; values like 256/128 would cap them to a few bytes.
-    // Leave MSAA selection to Roblox or explicit client-settings overrides.
-    // Forcing one sample disables anti-aliasing even at maximum quality.
-    // Every name here exists in the supported builds. Shadow and texture
-    // sharpness stay with Roblox's quality level.
-    const std::array<ClientSetting, 36> rendering_settings = {{
+    const std::array<ClientSetting, 1> rendering_settings = {{
         {"FIntSmoothClusterTaskQueueMaxParallelTasks", workers},
-        {"FIntOcclusionWorkerThreadCount", occlusion_workers},
-        {"FFlagMovePrerenderV2", "True"},
-        {"FFlagUITextureCompressionDesktop", "True"},
-        {"FFlagTCTextureCompressionDesktop", "True"},
-        {"FFlagUITextureUncompressed", "False"},
-        {"FFlagPhysicsMeshCompression", "True"},
-        {"FFlagMeshLodApplyGeomMeshOptimizer", "False"},
-        {"FIntDefaultMeshCacheSizeMB", "64"},
-        {"FIntRenderMeshOrphanBudgetMB", "8"},
-        {"FIntTerrainGpuMeshMemoryTargetMib", "32"},
-        {"FIntAvatarMeshMemoryMax", "33554432"},
-        {"FIntSmoothTerrainPhysicsCacheSize", "32"},
-        {"FIntRenderTextureTotalBudgetMB", "128"},
-        {"FIntRenderTextureOrphanBudgetMB", "8"},
-        {"FFlagStreamingObserverMemoryOptimization", "True"},
-        {"FIntNetworkStreamingGCMaxMicroSecondLimit", "5000"},
-        {"FFlagfeatureFastClusterCacheEnabled", "True"},
-        {"FFlagEnableMultiVETextureManagerSharing", "True"},
-        {"FFlagVulkanCompressedTextureAliasing", "True"},
-        {"FFlagCurlUsePools", "True"},
-        {"FIntRenderTextureCompositorBudget", "32"},
-        {"FIntTextureCompositorLowResFactor", "2"},
-        {"FFlagContentProviderMmapAssets", "True"},
-        {"FIntInitialAudioAssetCacheSize", "32"},
-        {"FIntAvatarTextureMemoryMax", "33554432"},
-        {"FFlagEnableSLIMAvatars", "True"},
-        {"FFlagEnableSlimAvatarsDefaultEnabled", "True"},
-        {"FFlagLayeredClothingCacheOptimizations", "True"},
-        {"FFlagLuauStartupGcSuppression", "False"},
-        {"FIntLuauGcGoalCore", "120"},
-        {"FIntLuauGcStartupWorkingSetMb", "64"},
-        {"FIntTaskSchedulerMaxTempArenaSizeBytes", "16777216"},
-        {"FIntProjectedMaxBytesUsedForSoundsMB", "32"},
-        {"FIntAudioMetadataCacheSizeKB", "2048"},
-        {"FIntDefaultAudioDecodeBufferSizeMs", "50"},
     }};
     apply_settings(rendering_settings);
   }
