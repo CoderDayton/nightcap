@@ -35,6 +35,11 @@ int BionicGetAddressInfo(const char* node, const char* service,
                          const BionicAddressInfo* hints,
                          BionicAddressInfo** result) noexcept;
 void BionicFreeAddressInfo(BionicAddressInfo* info) noexcept;
+// Translates Bionic NI_* bits to glibc's and glibc EAI_* codes to Bionic's.
+int HostNameInfoFlags(int bionic_flags) noexcept;
+int BionicGetNameInfo(const sockaddr* address, socklen_t address_length,
+                      char* host, socklen_t host_length, char* service,
+                      socklen_t service_length, int flags) noexcept;
 hostent* BionicGetHostByName(const char* name) noexcept;
 
 }  // namespace compat
@@ -47,6 +52,10 @@ int mocktail_bionic_getaddrinfo(
     const mocktail::compat::BionicAddressInfo* hints,
     mocktail::compat::BionicAddressInfo** result);
 void mocktail_bionic_freeaddrinfo(mocktail::compat::BionicAddressInfo* info);
+int mocktail_bionic_getnameinfo(const sockaddr* address,
+                                socklen_t address_length, char* host,
+                                socklen_t host_length, char* service,
+                                socklen_t service_length, int flags);
 hostent* mocktail_bionic_gethostbyname(const char* name);
 
 }  // extern "C"
