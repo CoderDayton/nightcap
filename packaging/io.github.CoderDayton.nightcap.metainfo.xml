@@ -53,6 +53,16 @@
     <binary>mocktail</binary>
   </provides>
   <releases>
+    <release version="0.7.0" date="2026-12-18">
+      <description>
+        <ul>
+          <li>Every package includes experimental VR, with a VR settings page and a Play VR button.</li>
+          <li>A new launcher Home with quick settings, your last servers and joining by link or place ID.</li>
+          <li>The server overlay shows the server's location, ping and FPS again.</li>
+          <li>Fewer texture stutters, and fixes for voice chat, the mic and game sound.</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.6.1" date="2026-12-08">
       <description>
         <ul>

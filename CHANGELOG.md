@@ -5,10 +5,7 @@ Release notes on GitHub are taken from the matching section here.
 
 ## [Unreleased]
 
-### Launcher
-
-- **Close on leave:** a new setting closes Nightcap when you leave a game. Switching games does not count.
-- **Game settings page:** the window, Roblox menus and overlay settings move there from Graphics.
+## [0.7.0] - 2026-12-18
 
 ### VR
 
@@ -52,6 +49,8 @@ Release notes on GitHub are taken from the matching section here.
   Nightcap. Private server share links work; a link that can't open says why.
 - **Appearance:** banner background (night scene, Off or your own picture) and window opacity, 50–100%.
 - **Own icons:** the Mac edition's icon set, the same on every desktop.
+- **Close on leave:** a new setting closes Nightcap when you leave a game. Switching games does not count.
+- **Game settings page:** the window, Roblox menus and overlay settings move there from Graphics.
 
 ### Input
 
@@ -899,7 +898,8 @@ First Nightcap release, forked from komaruworld/mocktail.
 - The FMOD output-device bridge is optional, so the updater no longer fails without it.
 - The AppImage build no longer fails on stale checksums for the slimmed Arch packages.
 
-[Unreleased]: https://github.com/CoderDayton/nightcap/compare/v0.6.1...HEAD
+[Unreleased]: https://github.com/CoderDayton/nightcap/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/CoderDayton/nightcap/releases/tag/v0.7.0
 [0.6.1]: https://github.com/CoderDayton/nightcap/releases/tag/v0.6.1
 [0.6.0]: https://github.com/CoderDayton/nightcap/releases/tag/v0.6.0
 [0.5.7]: https://github.com/CoderDayton/nightcap/releases/tag/v0.5.7
