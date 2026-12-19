@@ -173,7 +173,7 @@ def run_once(args, index, log_dir):
 
     if len(presents) >= 2:
         metrics["frames.average_fps"] = fps_between(presents[0], presents[-1])
-    # Frames 1-240 include the startup ramp; later samples show the cap.
+    # The first 5 s after frame 1 include the startup ramp; later samples show the cap.
     if len(presents) >= 3:
         metrics["frames.steady_fps"] = fps_between(presents[1], presents[-1])
     metrics = {name: value for name, value in metrics.items() if value is not None}

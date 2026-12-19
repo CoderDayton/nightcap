@@ -11,7 +11,7 @@ Release notes on GitHub are taken from the matching section here.
   physics and mesh-detail values. The old preset, mostly flags Roblox ignores, is gone.
 - Numeric address lookups no longer turn into reverse DNS queries that could stall networking.
 - Vulkan calls no longer lose their cached dispatch every time a command buffer is freed.
-- Session logging and allocator stats no longer block game threads.
+- Session logging and allocator stats no longer block game threads. Frame samples are logged every 5 s.
 
 ### Fixes
 
