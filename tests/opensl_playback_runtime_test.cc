@@ -348,6 +348,9 @@ TEST(OpenSlPlaybackRuntimeTest, EngineDestructionCascadesToChildrenSafely) {
   // Destroying the engine must cascade to children and destroy player and output mix.
   (*engine_obj)->Destroy(engine_obj);
 
+  // Destroyed objects stay readable, so stale handles are rejected, not reused.
+  abi::Uint32 stale_state = 0;
+  EXPECT_NE((*player)->GetState(player, &stale_state), abi::kResultSuccess);
   // Calling Destroy again on orphaned child handles must safely no-op without crashes.
   (*player)->Destroy(player);
   (*output_mix)->Destroy(output_mix);

@@ -379,6 +379,9 @@ void RegisterBionicHostLibcRuntimeForLibc() {
   RegisterSyntheticSymbol(
       "libc.so", "gethostbyname",
       reinterpret_cast<void*>(mocktail_bionic_gethostbyname));
+  RegisterSyntheticSymbol(
+      "libc.so", "getnameinfo",
+      reinterpret_cast<void*>(mocktail_bionic_getnameinfo));
   // Replace legacy DNS wrappers before libc.so snapshots the global map, so
   // every payload crosses the upload deny boundary.
   RegisterSymbol("getaddrinfo",
@@ -387,6 +390,8 @@ void RegisterBionicHostLibcRuntimeForLibc() {
                  reinterpret_cast<void*>(mocktail_bionic_freeaddrinfo));
   RegisterSymbol("gethostbyname",
                  reinterpret_cast<void*>(mocktail_bionic_gethostbyname));
+  RegisterSymbol("getnameinfo",
+                 reinterpret_cast<void*>(mocktail_bionic_getnameinfo));
   RegisterSyntheticSymbol("libc.so", "__cmsg_nxthdr",
                           reinterpret_cast<void*>(
                               mocktail_bionic_cmsg_nxthdr));

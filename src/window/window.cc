@@ -1677,6 +1677,28 @@ void MaybeLogProcessSample(std::uint64_t now_ns) {
   });
 }
 
+// By time, not frame count, so an uncapped session doesn't log several lines
+// a second. Frame 1 always logs so the first interval has a start.
+constexpr std::uint64_t kNightcapPresentSampleIntervalNs = 5'000'000'000ULL;
+std::atomic<std::uint64_t> g_next_present_sample_ns{0};
+
+void MaybeLogPresentSample(int frame, std::uint64_t now_ns) {
+  std::uint64_t due = g_next_present_sample_ns.load(std::memory_order_relaxed);
+  if (frame != 1 &&
+      (now_ns < due || !g_next_present_sample_ns.compare_exchange_strong(
+                           due, now_ns + kNightcapPresentSampleIntervalNs,
+                           std::memory_order_relaxed))) {
+    return;
+  }
+  if (frame == 1) {
+    g_next_present_sample_ns.store(now_ns + kNightcapPresentSampleIntervalNs,
+                                   std::memory_order_relaxed);
+  }
+  fprintf(stderr, "  [perf] present_sample frame=%d monotonic_ns=%llu\n",
+          frame, static_cast<unsigned long long>(now_ns));
+  MaybeLogProcessSample(now_ns);
+}
+
 }  // namespace
 
 void SetFirstPresentListener(FirstPresentListener listener, void* context) {
@@ -2104,11 +2126,7 @@ bool SwapBuffers() {
   if (swap_count == 1) {
     fprintf(stderr, "  [window] first Roblox frame presented\n");
   }
-  if (swap_count == 1 || swap_count % 240 == 0) {
-    fprintf(stderr, "  [perf] present_sample frame=%d monotonic_ns=%llu\n",
-            swap_count, static_cast<unsigned long long>(now_ticks_ns));
-    MaybeLogProcessSample(now_ticks_ns);
-  }
+  MaybeLogPresentSample(swap_count, now_ticks_ns);
   if (WindowTraceEnabled() && (swap_count <= 20 || swap_count % 60 == 0)) {
     fprintf(stderr,
             "  [window] SwapBuffers #%d window=%p surface=%p context=%p\n",
@@ -2158,11 +2176,7 @@ void NoteVulkanPresent() {
   if (present_count == 1) {
     fprintf(stderr, "  [window] first Roblox Vulkan frame presented\n");
   }
-  if (present_count == 1 || present_count % 240 == 0) {
-    fprintf(stderr, "  [perf] present_sample frame=%d monotonic_ns=%llu\n",
-            present_count, static_cast<unsigned long long>(now_ticks_ns));
-    MaybeLogProcessSample(now_ticks_ns);
-  }
+  MaybeLogPresentSample(present_count, now_ticks_ns);
   if (WindowTraceEnabled() &&
       (present_count <= 20 || present_count % 60 == 0)) {
     fprintf(stderr, "  [window] vkQueuePresentKHR #%d window=%p\n",

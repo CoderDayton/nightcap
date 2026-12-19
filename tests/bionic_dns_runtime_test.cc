@@ -1,5 +1,6 @@
 #include "compat/bionic_dns_runtime.h"
 
+#include <arpa/inet.h>
 #include <gtest/gtest.h>
 #include <netdb.h>
 #include <netinet/in.h>
@@ -176,6 +177,36 @@ TEST(BionicDnsRuntimeTest, NullHintsPreserveLocalResolutionAndGuestFlags) {
        current = current->ai_next) {
     EXPECT_EQ(current->ai_flags & ~0x0000040f, 0);
   }
+}
+
+TEST(BionicDnsRuntimeTest, TranslatesBionicNameInfoFlags) {
+  EXPECT_EQ(HostNameInfoFlags(0x01), NI_NOFQDN);
+  EXPECT_EQ(HostNameInfoFlags(0x02), NI_NUMERICHOST);
+  EXPECT_EQ(HostNameInfoFlags(0x04), NI_NAMEREQD);
+  EXPECT_EQ(HostNameInfoFlags(0x08), NI_NUMERICSERV);
+  EXPECT_EQ(HostNameInfoFlags(0x10), NI_DGRAM);
+  EXPECT_EQ(HostNameInfoFlags(0x20), 0);
+}
+
+TEST(BionicDnsRuntimeTest, NumericNameInfoNeverQueriesReverseDns) {
+  // Bionic NUMERICHOST|NUMERICSERV is 0x0a; read as glibc bits it would mean
+  // NUMERICSERV|NAMEREQD and fail on an address with no PTR record.
+  sockaddr_in address{};
+  address.sin_family = AF_INET;
+  address.sin_port = htons(443);
+  ASSERT_EQ(::inet_pton(AF_INET, "192.0.2.1", &address.sin_addr), 1);
+  char host[NI_MAXHOST] = {};
+  char service[NI_MAXSERV] = {};
+  ASSERT_EQ(BionicGetNameInfo(reinterpret_cast<const sockaddr*>(&address),
+                              sizeof(address), host, sizeof(host), service,
+                              sizeof(service), 0x0a),
+            0);
+  EXPECT_STREQ(host, "192.0.2.1");
+  EXPECT_STREQ(service, "443");
+
+  EXPECT_EQ(BionicGetNameInfo(reinterpret_cast<const sockaddr*>(&address), 1,
+                              host, sizeof(host), nullptr, 0, 0x02),
+            5);
 }
 
 }  // namespace

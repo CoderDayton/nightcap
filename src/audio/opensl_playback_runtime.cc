@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <deque>
 #include <limits>
 #include <memory>
 #include <mutex>
@@ -166,12 +167,19 @@ struct RuntimeObject {
   std::atomic<bool> consumption_reported{false};
 };
 
+// Destroyed objects stay allocated here so a guest call through a stale
+// handle reads live memory and fails the magic check. Guarded by
+// g_active_objects_mutex.
+constexpr std::size_t kNightcapRetiredObjectLimit = 64;
+std::deque<std::unique_ptr<RuntimeObject>> g_retired_objects;
+
 RuntimeObject* ResolveActiveObject(RuntimeObject* object) {
-  if (object == nullptr || object->magic != kRuntimeObjectMagic) {
+  std::lock_guard<std::mutex> lock(g_active_objects_mutex);
+  if (object == nullptr ||
+      g_active_objects.find(object) == g_active_objects.end()) {
     return nullptr;
   }
-  std::lock_guard<std::mutex> lock(g_active_objects_mutex);
-  return g_active_objects.find(object) != g_active_objects.end() ? object : nullptr;
+  return object->magic == kRuntimeObjectMagic ? object : nullptr;
 }
 
 RuntimeObject* FromObject(abi::Object self) {
@@ -629,7 +637,16 @@ void ObjectDestroy(abi::Object self) {
                  "[nightcap][audio] OpenSL unrealized player destroyed\n");
   }
   object->magic = 0;
-  delete object;
+  std::unique_ptr<RuntimeObject> expired;
+  {
+    std::lock_guard<std::mutex> lock(g_active_objects_mutex);
+    g_retired_objects.emplace_back(object);
+    if (g_retired_objects.size() > kNightcapRetiredObjectLimit) {
+      expired = std::move(g_retired_objects.front());
+      g_retired_objects.pop_front();
+    }
+  }
+  // ~RuntimeObject takes g_active_objects_mutex, so free outside it.
 }
 
 abi::Result ObjectSetPriority(abi::Object self, abi::Int32 priority,
