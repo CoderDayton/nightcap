@@ -1393,6 +1393,11 @@ void RobloxExperienceComposition::DispatchLaunchKeptByMessageBus() {
   }
 }
 
+bool RobloxExperienceComposition::CloseOnLeave() {
+  const char* value = std::getenv("NIGHTCAP_CLOSE_ON_LEAVE");
+  return value != nullptr && std::string_view(value) == "1";
+}
+
 Status RobloxExperienceComposition::DrainExternalLaunchRequests() {
   std::size_t available = 0;
   {
@@ -1491,6 +1496,20 @@ Status RobloxExperienceComposition::DrainLaunchRequests() {
     }
     NotifyPresence(RobloxExperiencePresencePhase::kBrowsing, nullptr);
     DispatchLaunchKeptByMessageBus();
+    if (CloseOnLeave()) {
+      bool launching = false;
+      {
+        std::lock_guard<std::mutex> lock(mutex_);
+        launching = launch_in_progress_ || active_launch_ != nullptr ||
+                    !pending_launch_requests_.empty();
+      }
+      if (!launching) {
+        std::fprintf(stderr,
+                     "[experience] left the game; closing "
+                     "(window.close_on_leave)\n");
+        window::RequestQuit();
+      }
+    }
   }
 
   Status external_launch_status = DrainExternalLaunchRequests();
