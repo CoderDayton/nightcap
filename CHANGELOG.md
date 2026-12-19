@@ -5,6 +5,8 @@ Release notes on GitHub are taken from the matching section here.
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-18
+
 ### VR
 
 - Every release package now includes VR. The Flatpak can use the Flathub WiVRn.
@@ -894,7 +896,8 @@ First Nightcap release, forked from komaruworld/mocktail.
 - The FMOD output-device bridge is optional, so the updater no longer fails without it.
 - The AppImage build no longer fails on stale checksums for the slimmed Arch packages.
 
-[Unreleased]: https://github.com/CoderDayton/nightcap/compare/v0.6.1...HEAD
+[Unreleased]: https://github.com/CoderDayton/nightcap/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/CoderDayton/nightcap/releases/tag/v0.7.0
 [0.6.1]: https://github.com/CoderDayton/nightcap/releases/tag/v0.6.1
 [0.6.0]: https://github.com/CoderDayton/nightcap/releases/tag/v0.6.0
 [0.5.7]: https://github.com/CoderDayton/nightcap/releases/tag/v0.5.7
