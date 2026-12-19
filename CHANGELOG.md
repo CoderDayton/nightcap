@@ -52,6 +52,7 @@ Release notes on GitHub are taken from the matching section here.
 
 - **Camera drags:** the mouse stays captured 50 ms after right-click lets go, so the cursor no longer jumps.
 - **Input trace:** `NIGHTCAP_INPUT_TRACE=1` logs each input event and what Nightcap did with it.
+- **Text boxes:** Ctrl+Backspace and Ctrl+Delete remove whole words, and Ctrl+arrows move by words.
 
 ### Audio
 
