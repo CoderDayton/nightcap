@@ -176,6 +176,7 @@ TEST_F(SettingsModelTest, EveryConfigKeyHasARow) {
            "performance.gamemode", "performance.mangohud",
            "audio.output_device", "audio.input_device",
            "window.width", "window.height", "window.title", "window.high_dpi",
+           "window.close_on_leave",
            "input.raw_mouse", "input.system_cursor", "input.hardware_cursor",
            "input.controller_deadzone", "launcher.server_history",
            "launcher.open_game_directly", "launcher.home_background",

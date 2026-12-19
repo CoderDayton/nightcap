@@ -247,6 +247,30 @@ TEST(RuntimeConfigFileTest, VrSpatialToolbarDefaultsOnAndParsesBoolean) {
   EXPECT_NE(Why(invalid).find("vr.spatial_toolbar"), std::string::npos);
 }
 
+TEST(RuntimeConfigFileTest, CloseOnLeaveDefaultsOffAndExports) {
+  TemporaryDirectory temporary;
+  const auto defaults =
+      LoadRuntimeConfig(MapEnvironment(), temporary.Write("version: 1\n"));
+  ASSERT_TRUE(defaults) << defaults.error;
+  EXPECT_FALSE(defaults.config.close_on_leave());
+
+  const auto on = LoadRuntimeConfig(
+      MapEnvironment(),
+      temporary.Write("version: 1\nwindow:\n  close_on_leave: true\n"));
+  ASSERT_TRUE(Clean(on)) << Why(on);
+  EXPECT_TRUE(on.config.close_on_leave());
+  std::string error;
+  ASSERT_TRUE(ExportRuntimeConfigEnvironment(on.config, &error)) << error;
+  EXPECT_STREQ(getenv("NIGHTCAP_CLOSE_ON_LEAVE"), "1");
+  unsetenv("NIGHTCAP_CLOSE_ON_LEAVE");
+
+  const auto invalid = LoadRuntimeConfig(
+      MapEnvironment(),
+      temporary.Write("version: 1\nwindow:\n  close_on_leave: sometimes\n"));
+  EXPECT_FALSE(Clean(invalid));
+  EXPECT_NE(Why(invalid).find("window.close_on_leave"), std::string::npos);
+}
+
 TEST(RuntimeConfigFileTest, VrOptionsMapToTheirVariables) {
   TemporaryDirectory temporary;
   const auto loaded = LoadRuntimeConfig(

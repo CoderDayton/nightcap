@@ -5,6 +5,10 @@ Release notes on GitHub are taken from the matching section here.
 
 ## [Unreleased]
 
+### Launcher
+
+- **Close on leave:** a new setting closes Nightcap when you leave a game. Switching games does not count.
+
 ### VR
 
 - Every release package now includes VR. The Flatpak can use the Flathub WiVRn.

@@ -295,6 +295,8 @@ RuntimeConfig RuntimeConfig::FromEnvironment(const Environment& environment) {
   config.use_libsecret_ = environment.GetOr("MOCKTAIL_USE_LIBSECRET", "0") == "1";
   config.open_game_directly_ =
       environment.GetOr("NIGHTCAP_OPEN_GAME_DIRECTLY", "0") == "1";
+  config.close_on_leave_ =
+      environment.GetOr("NIGHTCAP_CLOSE_ON_LEAVE", "0") == "1";
   config.roblox_library_path_ = environment.GetOr(
       "ROBLOX_LIB_PATH", config.roblox_library_path_.string());
   config.graphics_backend_name_ = environment.GetOr(
