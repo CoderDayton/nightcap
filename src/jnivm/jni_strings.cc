@@ -371,14 +371,14 @@ void CopyStringRegion(jstring str, jsize start, jsize length, jchar* output) {
 
 void CopyStringModifiedUtf8Region(jstring str, jsize start, jsize length,
                                   char* output) {
-  if (str == nullptr || output == nullptr || start < 0 || length <= 0) {
+  if (str == nullptr || output == nullptr || start < 0 || length < 0) {
     return;
   }
   std::lock_guard<std::recursive_mutex> lock(g_jni_state_mutex);
   auto* string_object = static_cast<PseudoStringObject*>(
       PseudoObjectFromRef(reinterpret_cast<jobject>(str)));
   if (string_object == nullptr ||
-      static_cast<std::size_t>(start) >= string_object->chars.size()) {
+      static_cast<std::size_t>(start) > string_object->chars.size()) {
     return;
   }
   const std::size_t count =
@@ -386,7 +386,9 @@ void CopyStringModifiedUtf8Region(jstring str, jsize start, jsize length,
                string_object->chars.size() - static_cast<std::size_t>(start));
   const std::string encoded = Utf16ToModifiedUtf8(
       string_object->chars, static_cast<std::size_t>(start), count);
+  // ART terminates the region, including an empty one at the end.
   std::memcpy(output, encoded.data(), encoded.size());
+  output[encoded.size()] = '\0';
 }
 
 }  // namespace jnivm::internal

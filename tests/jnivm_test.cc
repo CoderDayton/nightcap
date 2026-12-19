@@ -1668,9 +1668,14 @@ TEST_F(JniVmTest, JniStringsPreserveUtf16SurrogatePairsAndModifiedUtf8) {
   EXPECT_EQ(std::string(modified_utf8, 8), expected_modified_utf8);
   env->ReleaseStringUTFChars(value, modified_utf8);
 
-  char region[9] = {};
+  char region[9];
+  std::memset(region, 'x', sizeof(region));
   env->GetStringUTFRegion(value, 0, 3, region);
   EXPECT_EQ(std::string(region, 8), expected_modified_utf8);
+  EXPECT_EQ(region[8], '\0');
+  char empty_tail[2] = {'x', 'x'};
+  env->GetStringUTFRegion(value, 3, 0, empty_tail);
+  EXPECT_EQ(empty_tail[0], '\0');
   jchar utf16_region[3] = {};
   env->GetStringRegion(value, 0, 3, utf16_region);
   EXPECT_EQ(std::vector<jchar>(utf16_region, utf16_region + 3),

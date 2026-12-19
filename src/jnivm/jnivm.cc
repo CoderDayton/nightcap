@@ -5844,7 +5844,11 @@ JNIEnv* VM::GetJNIEnv() {
   if (!jni_env_) {
     jni_env_ = &jni_env_storage_;
   }
-  jni_env_->functions = &native_interface_;
+  // Store only on change: this runs on every thread for every lookup, and an
+  // unconditional write keeps the shared env's cache line bouncing.
+  if (jni_env_->functions != &native_interface_) {
+    jni_env_->functions = &native_interface_;
+  }
   if (g_thread_vm_instance == this && IsThreadLocalEnvValid()) {
     if (JniVmTraceEnabled()) {
       std::cout << "  [JNI] GetJNIEnv thread-local hit\n";
@@ -5864,12 +5868,15 @@ JNIEnv* VM::GetJNIEnv() {
 void VM::RestoreFunctions() {
   std::lock_guard<std::recursive_mutex> lock(g_jni_state_mutex);
   // JNI_OnLoad replaces env->functions; restore all known environments.
-  java_vm_storage_.functions = &invoke_interface_;
+  if (java_vm_storage_.functions != &invoke_interface_) {
+    java_vm_storage_.functions = &invoke_interface_;
+  }
   java_vm_ = &java_vm_storage_;
-  if (jni_env_) {
+  if (jni_env_ && jni_env_->functions != &native_interface_) {
     jni_env_->functions = &native_interface_;
   }
-  if (g_thread_vm_instance == this && IsThreadLocalEnvValid()) {
+  if (g_thread_vm_instance == this && IsThreadLocalEnvValid() &&
+      g_thread_local_env->functions != &native_interface_) {
     g_thread_local_env->functions = &native_interface_;
   }
 }
