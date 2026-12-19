@@ -692,6 +692,11 @@ SessionLog SessionLog::Start(const Environment& environment,
     (void)unlink(result.path_.c_str());
     return result;
   }
+  // 64 KiB pipes block every logging thread while the writer waits on disk.
+  // Best effort: the kernel may refuse past the user's pipe quota.
+  constexpr int kNightcapLogPipeBytes = 1 << 20;
+  (void)fcntl(stdout_pipe[1], F_SETPIPE_SZ, kNightcapLogPipeBytes);
+  (void)fcntl(stderr_pipe[1], F_SETPIPE_SZ, kNightcapLogPipeBytes);
 
   const pid_t child = fork();
   if (child < 0) {

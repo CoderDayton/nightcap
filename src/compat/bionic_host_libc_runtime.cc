@@ -11,12 +11,14 @@
 
 #include <array>
 #include <cerrno>
+#include <chrono>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <ctime>
 #include <limits>
+#include <mutex>
 #include <string_view>
 #include <type_traits>
 
@@ -376,7 +378,19 @@ extern "C" int mocktail_bionic_atoi(const char* text) {
 }
 
 extern "C" mocktail::compat::BionicMallinfoSnapshot mocktail_bionic_mallinfo() {
-  return mocktail::compat::BionicMallinfo();
+  // mallinfo2 locks and walks every arena. The guest polls it for memory
+  // stats, so reuse one snapshot per second instead of stalling allocators.
+  static std::mutex mutex;
+  static mocktail::compat::BionicMallinfoSnapshot snapshot{};
+  static std::chrono::steady_clock::time_point taken{};
+  const auto now = std::chrono::steady_clock::now();
+  std::lock_guard<std::mutex> lock(mutex);
+  if (taken == std::chrono::steady_clock::time_point{} ||
+      now - taken >= std::chrono::seconds(1)) {
+    snapshot = mocktail::compat::BionicMallinfo();
+    taken = now;
+  }
+  return snapshot;
 }
 
 extern "C" int mocktail_bionic_sysinfo(struct sysinfo* info) {

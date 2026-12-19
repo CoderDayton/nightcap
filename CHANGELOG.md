@@ -5,6 +5,20 @@ Release notes on GitHub are taken from the matching section here.
 
 ## [Unreleased]
 
+### Performance
+
+- Roblox now gets its desktop tuning instead of the phone one: stepped frame-time targets, desktop texture,
+  physics and mesh-detail values. The old preset, mostly flags Roblox ignores, is gone.
+- Numeric address lookups no longer turn into reverse DNS queries that could stall networking.
+- Vulkan calls no longer lose their cached dispatch every time a command buffer is freed.
+- Session logging and allocator stats no longer block game threads.
+
+### Fixes
+
+- Calls on a destroyed audio player are rejected instead of reading freed memory.
+- Empty Java string regions are terminated the way Android does it.
+- The log warns when the JNI handle table passes 50, 75 and 90 percent.
+
 ## [0.7.0] - 2026-12-18
 
 ### VR

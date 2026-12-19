@@ -1,6 +1,7 @@
 #include "jni_references.h"
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cstdio>
 #include <cstdlib>
@@ -121,6 +122,27 @@ void RetainJniReference(jobject obj) {
 
 void ReportHandleTableFull();
 
+// Warns once as live slots first pass each mark, so a leak shows in the log
+// before the table fills. The caller holds g_jni_state_mutex.
+void ReportHandleTableFill() {
+  static constexpr std::array<uint32_t, 3> kPercents = {50, 75, 90};
+  static std::size_t next = 0;
+  if (next >= kPercents.size()) {
+    return;
+  }
+  const std::size_t live =
+      static_cast<std::size_t>(g_jni_ref_index - 1) - g_free_slots.size();
+  while (next < kPercents.size() &&
+         live * 100 >= std::size_t{kJniSegmentCapacity} * kPercents[next]) {
+    fprintf(stderr,
+            "[JNI] handle table %u%% full: %zu of %u slots live, %zu objects, "
+            "%zu arrays\n",
+            kPercents[next], live, kJniSegmentCapacity,
+            g_object_storage.size(), g_array_storage.size());
+    ++next;
+  }
+}
+
 int AllocateSegmentSlot(void* value, std::shared_ptr<void> owner = nullptr,
                         SegmentType type = SegmentType::kObject) {
   std::lock_guard<std::recursive_mutex> lock(g_jni_state_mutex);
@@ -139,6 +161,7 @@ int AllocateSegmentSlot(void* value, std::shared_ptr<void> owner = nullptr,
   g_segment_owners[index] = std::move(owner);
   g_segment_types[index].store(static_cast<uint8_t>(type),
                                std::memory_order_release);
+  ReportHandleTableFill();
   return index;
 }
 
