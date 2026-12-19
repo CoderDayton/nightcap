@@ -74,6 +74,63 @@ Utf8Layout Layout(const std::string& text) {
   return layout;
 }
 
+enum class WordClass { kSpace, kWord, kPunctuation };
+
+WordClass ClassAt(const std::string& text, std::size_t offset) {
+  utf8proc_int32_t codepoint = 0;
+  utf8proc_iterate(
+      reinterpret_cast<const utf8proc_uint8_t*>(text.data() + offset),
+      static_cast<utf8proc_ssize_t>(text.size() - offset), &codepoint);
+  if (codepoint == '_') {
+    return WordClass::kWord;
+  }
+  switch (utf8proc_category(codepoint)) {
+    case UTF8PROC_CATEGORY_ZS:
+    case UTF8PROC_CATEGORY_ZL:
+    case UTF8PROC_CATEGORY_ZP:
+    case UTF8PROC_CATEGORY_CC:
+      return WordClass::kSpace;
+    case UTF8PROC_CATEGORY_LU:
+    case UTF8PROC_CATEGORY_LL:
+    case UTF8PROC_CATEGORY_LT:
+    case UTF8PROC_CATEGORY_LM:
+    case UTF8PROC_CATEGORY_LO:
+    case UTF8PROC_CATEGORY_MN:
+    case UTF8PROC_CATEGORY_MC:
+    case UTF8PROC_CATEGORY_ME:
+    case UTF8PROC_CATEGORY_ND:
+    case UTF8PROC_CATEGORY_NL:
+    case UTF8PROC_CATEGORY_NO:
+      return WordClass::kWord;
+    default:
+      return WordClass::kPunctuation;
+  }
+}
+
+// Grapheme index of the Ctrl word stop before or after `index`: past any
+// spaces, then past one run of word or punctuation characters.
+std::size_t WordStop(const std::string& text,
+                     const std::vector<std::size_t>& boundaries,
+                     std::size_t index, bool forward) {
+  const std::size_t last = boundaries.size() - 1;
+  const auto at_edge = [&] { return forward ? index >= last : index == 0; };
+  const auto next_class = [&] {
+    return ClassAt(text, boundaries[forward ? index : index - 1]);
+  };
+  const auto step = [&] { index = forward ? index + 1 : index - 1; };
+  while (!at_edge() && next_class() == WordClass::kSpace) {
+    step();
+  }
+  if (at_edge()) {
+    return index;
+  }
+  const WordClass run = next_class();
+  while (!at_edge() && next_class() == run) {
+    step();
+  }
+  return index;
+}
+
 int32_t Utf16Cursor(const std::string& text, std::size_t byte_offset) {
   std::size_t offset = 0;
   int32_t units = 0;
@@ -438,12 +495,23 @@ RobloxTextEditResult RobloxTextEditor::HandleKey(
   const auto current =
       std::lower_bound(layout.grapheme_boundaries.begin(),
                        layout.grapheme_boundaries.end(), cursor_byte_);
+  const bool by_word = ctrl_pressed && !alt_pressed &&
+                       current != layout.grapheme_boundaries.end();
+  const auto word_stop = [&](bool forward) {
+    return layout.grapheme_boundaries[WordStop(
+        text_, layout.grapheme_boundaries,
+        static_cast<std::size_t>(current - layout.grapheme_boundaries.begin()),
+        forward)];
+  };
   if (scancode == SDL_SCANCODE_BACKSPACE) {
     if (HasSelectionLocked()) {
       return ReplaceLocked(SelectionBeginLocked(), SelectionEndLocked(), "");
     }
     if (current == layout.grapheme_boundaries.begin()) {
       return Result(true, false, false);
+    }
+    if (by_word) {
+      return ReplaceLocked(word_stop(false), cursor_byte_, "");
     }
     return ReplaceLocked(*(current - 1), cursor_byte_, "");
   }
@@ -455,7 +523,15 @@ RobloxTextEditResult RobloxTextEditor::HandleKey(
         current + 1 == layout.grapheme_boundaries.end()) {
       return Result(true, false, false);
     }
+    if (by_word) {
+      return ReplaceLocked(cursor_byte_, word_stop(true), "");
+    }
     return ReplaceLocked(cursor_byte_, *(current + 1), "");
+  }
+  if (by_word &&
+      (scancode == SDL_SCANCODE_LEFT || scancode == SDL_SCANCODE_RIGHT)) {
+    return MoveCursorLocked(word_stop(scancode == SDL_SCANCODE_RIGHT),
+                            shift_pressed);
   }
   if (scancode == SDL_SCANCODE_LEFT) {
     if (HasSelectionLocked() && !shift_pressed) {

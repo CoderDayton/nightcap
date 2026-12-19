@@ -429,6 +429,35 @@ TEST(RobloxTextEditorTest, BackspaceAndDeleteRespectGraphemeClusters) {
   EXPECT_EQ(probe.calls.back().text, "x");
 }
 
+TEST(RobloxTextEditorTest, CtrlEditingKeysWorkOnWholeWords) {
+  Probe probe;
+  RobloxTextEditor editor(Sink(&probe));
+  ASSERT_TRUE(editor.BeginFocusSession(Session(42, 7, "gg wp, héllo  ")).ok());
+
+  ASSERT_TRUE(editor.HandleKey(Shortcut(SDL_SCANCODE_BACKSPACE)).status.ok());
+  EXPECT_EQ(probe.calls.back().text, "gg wp, ");
+  ASSERT_TRUE(editor.HandleKey(Shortcut(SDL_SCANCODE_BACKSPACE)).status.ok());
+  EXPECT_EQ(probe.calls.back().text, "gg wp");
+  ASSERT_TRUE(editor.HandleKey(Shortcut(SDL_SCANCODE_BACKSPACE)).status.ok());
+  EXPECT_EQ(probe.calls.back().text, "gg ");
+  ASSERT_TRUE(editor.HandleKey(Shortcut(SDL_SCANCODE_BACKSPACE)).status.ok());
+  EXPECT_TRUE(probe.calls.back().text.empty());
+
+  ASSERT_TRUE(editor.HandleTextInput({"ab cd"}).status.ok());
+  ASSERT_TRUE(editor.HandleKey(Shortcut(SDL_SCANCODE_LEFT)).status.ok());
+  EXPECT_EQ(probe.calls.back().cursor, 3);
+  ASSERT_TRUE(editor.HandleKey(Shortcut(SDL_SCANCODE_LEFT)).status.ok());
+  EXPECT_EQ(probe.calls.back().cursor, 0);
+  ASSERT_TRUE(editor.HandleKey(Shortcut(SDL_SCANCODE_RIGHT)).status.ok());
+  EXPECT_EQ(probe.calls.back().cursor, 2);
+
+  ASSERT_TRUE(editor.HandleKey(Key(SDL_SCANCODE_HOME)).status.ok());
+  ASSERT_TRUE(editor.HandleKey(Shortcut(SDL_SCANCODE_DELETE)).status.ok());
+  EXPECT_EQ(probe.calls.back().text, " cd");
+  ASSERT_TRUE(editor.HandleKey(Shortcut(SDL_SCANCODE_DELETE)).status.ok());
+  EXPECT_TRUE(probe.calls.back().text.empty());
+}
+
 TEST(RobloxTextEditorTest, CursorMovementSyncsWithoutPassText) {
   Probe probe;
   RobloxTextEditor editor(Sink(&probe));
