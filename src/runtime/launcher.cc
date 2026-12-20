@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cstdlib>
 
 #include "runtime/roblox_launch_uri.h"
 #include "runtime/running_instance.h"
@@ -188,9 +189,16 @@ void AddSkipLauncher(std::vector<std::string>* environment,
   environment->push_back(prefix + "1");
 }
 
+bool DefaultLauncherRendererToGl() {
+  const char* chosen = std::getenv("GSK_RENDERER");
+  if (chosen != nullptr && *chosen != '\0') return false;
+  return setenv("GSK_RENDERER", "gl", 1) == 0;
+}
+
 PlayCommand BuildPlayCommand(const std::string& program,
                              const std::vector<std::string>& options,
-                             const std::string& link, char* const* inherited) {
+                             const std::string& link, char* const* inherited,
+                             bool launcher_renderer) {
   PlayCommand command;
   command.arguments.push_back(program);
   command.arguments.insert(command.arguments.end(), options.begin(), options.end());
@@ -204,6 +212,7 @@ PlayCommand BuildPlayCommand(const std::string& program,
       std::string(kFromLauncherVariable) + "="};
   for (char* const* entry = inherited; entry != nullptr && *entry != nullptr; ++entry) {
     const std::string_view variable(*entry);
+    if (launcher_renderer && StartsWith(variable, "GSK_RENDERER=")) continue;
     if (std::none_of(std::begin(window_only), std::end(window_only),
                      [&](const std::string& prefix) { return StartsWith(variable, prefix); })) {
       command.environment.emplace_back(variable);

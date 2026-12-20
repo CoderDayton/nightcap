@@ -2,6 +2,7 @@
 
 #include <gtest/gtest.h>
 
+#include <cstdlib>
 #include <string>
 #include <vector>
 
@@ -169,6 +170,30 @@ TEST(LauncherTest, PlayKeepsTheOptionsNightcapWasStartedWith) {
             (std::vector<std::string>{"/usr/bin/mocktail", "--windowed", "--graphics",
                                       "opengl",
                                       "roblox://experiences/start?placeId=1818"}));
+}
+
+TEST(LauncherTest, LauncherDefaultsGtkToGlUnlessTheUserChose) {
+  unsetenv("GSK_RENDERER");
+  EXPECT_TRUE(DefaultLauncherRendererToGl());
+  EXPECT_STREQ(std::getenv("GSK_RENDERER"), "gl");
+  setenv("GSK_RENDERER", "", 1);
+  EXPECT_TRUE(DefaultLauncherRendererToGl());
+  EXPECT_STREQ(std::getenv("GSK_RENDERER"), "gl");
+  setenv("GSK_RENDERER", "vulkan", 1);
+  EXPECT_FALSE(DefaultLauncherRendererToGl());
+  EXPECT_STREQ(std::getenv("GSK_RENDERER"), "vulkan");
+  unsetenv("GSK_RENDERER");
+}
+
+TEST(LauncherTest, PlayDropsOnlyTheRendererTheLauncherChose) {
+  char home[] = "HOME=/home/d";
+  char renderer[] = "GSK_RENDERER=gl";
+  char* inherited[] = {home, renderer, nullptr};
+  EXPECT_EQ(BuildPlayCommand("/usr/bin/mocktail", {}, "", inherited, true).environment,
+            (std::vector<std::string>{"HOME=/home/d", "NIGHTCAP_FROM_LAUNCHER=1"}));
+  EXPECT_EQ(BuildPlayCommand("/usr/bin/mocktail", {}, "", inherited).environment,
+            (std::vector<std::string>{"HOME=/home/d", "GSK_RENDERER=gl",
+                                      "NIGHTCAP_FROM_LAUNCHER=1"}));
 }
 
 }  // namespace

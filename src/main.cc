@@ -77,6 +77,7 @@
 #include "runtime/runtime_paths.h"
 #include "runtime/session_log.h"
 #include "runtime/running_instance.h"
+#include "runtime/server_info_overlay.h"
 #include "runtime/settings_launcher.h"
 #include "runtime/roblox_cache.h"
 #include "runtime/android_device_id.h"
@@ -876,6 +877,15 @@ int main(int argc, char* argv[]) {
     std::cerr << settings_error << '\n';
     // Started from the app menu there is no terminal to read that on.
     mocktail::runtime::ShowFailureDialog(settings_environment, settings_error);
+    return EXIT_FAILURE;
+  }
+  if (command_line.options.mode ==
+      mocktail::runtime::CommandMode::kShowLocation) {
+    const mocktail::Status shown =
+        mocktail::runtime::ExternalLaunchBroker::ShowLocationInOwner({});
+    if (shown.ok()) return EXIT_SUCCESS;
+    std::cerr << "Cannot show the server location: " << shown.message()
+              << '\n';
     return EXIT_FAILURE;
   }
   // A --launch-request-json document is not a link a restart can pass back.
@@ -2079,6 +2089,8 @@ int main(int argc, char* argv[]) {
       !isolated_canary) {
     // Listen only after re-exec, preflight, and bridge setup, so an ACK cannot
     // precede a known startup failure. Isolated canaries expose no endpoint.
+    mocktail::runtime::SetShowLocationHandler(
+        &mocktail::runtime::ServerInfoOverlay::ShowLocationAgain);
     mocktail::Status broker_status =
         mocktail::runtime::ExternalLaunchBroker::StartOwnerAfterLockAcquired(
             broker_options, &external_launch_broker.broker(),

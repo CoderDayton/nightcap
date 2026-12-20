@@ -15,6 +15,7 @@
 #include <cstring>
 #include <limits>
 #include <optional>
+#include <utility>
 
 #include "runtime/hud_font.h"
 #include "runtime/server_info.h"
@@ -495,12 +496,15 @@ void ServerInfoOverlay::Run() {
   Content hud_drawn;
   std::optional<Card> hud_card;
   for (;;) {
+    bool show_again = false;
     {
       std::unique_lock<std::mutex> lock(wait_mutex_);
-      if (wake_.wait_for(lock, fading ? kFadeTick : kTick,
-                         [this] { return stopping_; })) {
+      wake_.wait_for(lock, fading ? kFadeTick : kTick,
+                     [this] { return stopping_ || show_again_; });
+      if (stopping_) {
         break;
       }
+      show_again = std::exchange(show_again_, false);
     }
     std::int64_t now = MonotonicMicros();
     std::string reload_error;
@@ -535,6 +539,17 @@ void ServerInfoOverlay::Run() {
       notice_armed = false;
       if (!place.empty()) {
         notice_until = now + kNoticeUs;
+      }
+    }
+    if (show_again) {
+      if (in_game && looks_up && !place.empty()) {
+        notice_until = now + kNoticeUs;
+        std::fprintf(stderr, "  [server-info] showing the location again\n");
+      } else {
+        std::fprintf(stderr,
+                     "  [server-info] no location to show (in game %s, "
+                     "location %s)\n",
+                     in_game ? "yes" : "no", looks_up ? "on" : "off");
       }
     }
     const window::WindowViewportSnapshot viewport =
@@ -668,6 +683,19 @@ void ServerInfoOverlay::Hide(const Content& content) {
   frame_ = {};
   rgba_.clear();
   g_may_present.store(false, std::memory_order_release);
+}
+
+void ServerInfoOverlay::ShowLocationAgain() {
+  std::lock_guard<std::mutex> lock(g_instance_mutex);
+  if (g_instance == nullptr) {
+    std::fprintf(stderr, "  [server-info] no overlay to show the location\n");
+    return;
+  }
+  {
+    std::lock_guard<std::mutex> wait_lock(g_instance->wait_mutex_);
+    g_instance->show_again_ = true;
+  }
+  g_instance->wake_.notify_all();
 }
 
 bool ServerInfoOverlay::MayPresent() {

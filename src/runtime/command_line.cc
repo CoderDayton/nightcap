@@ -120,6 +120,8 @@ CommandLineParseResult ParseCommandLine(
       }
     } else if (argument == "--settings") {
       result.options.mode = CommandMode::kSettings;
+    } else if (argument == "--show-location") {
+      result.options.mode = CommandMode::kShowLocation;
     } else if (argument == "--play") {
       result.options.play = true;
     } else if (argument == "--headless") {
@@ -207,6 +209,10 @@ CommandLineParseResult ParseCommandLine(
   }
   if (result.options.mode == CommandMode::kSettings && argc != 2) {
     result.error = "--settings must be used on its own";
+    return result;
+  }
+  if (result.options.mode == CommandMode::kShowLocation && argc != 2) {
+    result.error = "--show-location must be used on its own";
     return result;
   }
   if (result.options.force_run_latest &&
@@ -304,6 +310,8 @@ std::string CommandLineUsage(const std::string& program_name) {
       << "  --profile <file>         Write a Chrome trace of Vulkan adapter "
          "work for ui.perfetto.dev\n"
       << "  --settings               Open the launcher on its settings\n"
+      << "  --show-location          Show the server location in the running "
+         "game again\n"
       << "  --play                   Start the game without the launcher\n"
       << "  --version                Show the version and exit\n"
       << "  --help, -h               Show this help\n\n"

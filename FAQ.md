@@ -72,6 +72,12 @@ server.
 With the popup off, nothing is looked up, even with the frame rate or ping
 shown.
 
+To see the location again during a game, pick **Show Server Location** from
+Nightcap's menu in the taskbar or app launcher, or run
+`mocktail --show-location`
+(`flatpak run io.github.CoderDayton.nightcap --show-location`). Bind that
+command in your desktop's shortcut settings to show it with a key.
+
 While the ping is shown, Nightcap times a small STUN request once a second to
 Roblox's STUN server next to your game server, where the datacentre has one.
 Elsewhere no ping is shown.
