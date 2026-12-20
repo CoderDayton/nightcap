@@ -965,8 +965,8 @@ install(CODE "
   string(REPLACE \"Exec=env SDL_VIDEODRIVER=wayland,x11 mocktail %u\"
          \"Exec=env SDL_VIDEODRIVER=wayland,x11 \${MOCKTAIL_DESKTOP_BINDIR}/mocktail %u\"
          MOCKTAIL_DESKTOP_ENTRY \"\${MOCKTAIL_DESKTOP_ENTRY}\")
-  string(REPLACE \"Exec=mocktail --settings\"
-         \"Exec=\${MOCKTAIL_DESKTOP_BINDIR}/mocktail --settings\"
+  string(REPLACE \"Exec=mocktail --\"
+         \"Exec=\${MOCKTAIL_DESKTOP_BINDIR}/mocktail --\"
          MOCKTAIL_DESKTOP_ENTRY \"\${MOCKTAIL_DESKTOP_ENTRY}\")
   file(WRITE \"${CMAKE_BINARY_DIR}/io.github.CoderDayton.nightcap.desktop\"
        \"\${MOCKTAIL_DESKTOP_ENTRY}\")

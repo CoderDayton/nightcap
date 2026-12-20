@@ -216,11 +216,15 @@ std::string AppImageDesktopEntry(const fs::path& app_image,
          "Terminal=false\n"
          "MimeType=x-scheme-handler/roblox;x-scheme-handler/roblox-player;\n" +
          std::string(kOwnMarker) + "\n"
-         "Actions=settings;\n"
+         "Actions=settings;show-location;\n"
          "\n"
          "[Desktop Action settings]\n"
          "Name=Settings\n"
-         "Exec=" + exec + " --settings\n";
+         "Exec=" + exec + " --settings\n"
+         "\n"
+         "[Desktop Action show-location]\n"
+         "Name=Show Server Location\n"
+         "Exec=" + exec + " --show-location\n";
 }
 
 AppImageMenuOutcome UpdateAppImageMenuEntry(const AppImageMenuPaths& paths,

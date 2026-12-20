@@ -5,6 +5,11 @@ Release notes on GitHub are taken from the matching section here.
 
 ## [Unreleased]
 
+### Overlays
+
+- **Show Server Location** in Nightcap's taskbar and app menu, or `mocktail --show-location`, shows the
+  location popup again during a game.
+
 ### Performance
 
 - Roblox now gets its desktop tuning instead of the phone one: stepped frame-time targets, desktop texture,

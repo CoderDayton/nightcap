@@ -37,6 +37,8 @@ namespace runtime {
 namespace {
 
 constexpr std::string_view kWirePrefix = "MOCKTAIL-EXTERNAL-LAUNCH/1\n";
+constexpr std::string_view kShowLocationPacket = "NIGHTCAP-SHOW-LOCATION/1\n";
+constexpr int kShowLocationTimeoutMs = 2000;
 constexpr std::array<unsigned char, 4> kReplyPrefix = {'M', 'T', 'L', '1'};
 constexpr std::size_t kReplySize = kReplyPrefix.size() + 1;
 // Mocktail links the Android guest loader into the process. Its static-TLS
@@ -58,6 +60,7 @@ enum class WireReply : unsigned char {
 
 std::mutex g_active_broker_mutex;
 std::weak_ptr<ExternalLaunchBroker> g_active_broker;
+std::atomic<ShowLocationFn> g_show_location_handler{nullptr};
 
 Status Invalid(std::string message) {
   return Status::Error(StatusCode::kInvalidArgument, std::move(message));
@@ -554,6 +557,16 @@ class ExternalLaunchBroker::Impl final {
                              kMaximumExperienceLaunchJsonBytes);
     const ssize_t received =
         recv(peer, packet.data(), packet.size(), MSG_TRUNC);
+    if (received == static_cast<ssize_t>(kShowLocationPacket.size()) &&
+        std::equal(kShowLocationPacket.begin(), kShowLocationPacket.end(),
+                   packet.begin())) {
+      const ShowLocationFn handler =
+          g_show_location_handler.load(std::memory_order_acquire);
+      if (handler != nullptr) handler();
+      (void)SendReply(peer, handler != nullptr ? WireReply::kAccepted
+                                               : WireReply::kInvalid);
+      return;
+    }
     if (received <= static_cast<ssize_t>(kWirePrefix.size()) ||
         received > static_cast<ssize_t>(packet.size()) ||
         !std::equal(kWirePrefix.begin(), kWirePrefix.end(), packet.begin())) {
@@ -703,6 +716,29 @@ Status ExternalLaunchBroker::ForwardToOwner(
       ErrnoMessage("external-launch owner is unavailable", last_error));
 }
 
+Status ExternalLaunchBroker::ShowLocationInOwner(
+    const ExternalLaunchBrokerOptions& options) {
+  std::filesystem::path socket_path = options.socket_path;
+  Status status = socket_path.empty()
+                      ? ResolveExternalLaunchSocketPath(false, &socket_path)
+                      : ValidateSocketPath(socket_path);
+  if (!status.ok()) return status;
+  const auto deadline = std::chrono::steady_clock::now() +
+                        std::chrono::milliseconds(kShowLocationTimeoutMs);
+  int connect_error = 0;
+  const int descriptor = ConnectOnce(
+      socket_path, RemainingMilliseconds(deadline), &connect_error);
+  if (descriptor < 0) {
+    return connect_error == ENOENT || connect_error == ECONNREFUSED
+               ? Unavailable("Nightcap is not running")
+               : Platform(ErrnoMessage("cannot reach the running game",
+                                       connect_error));
+  }
+  status = SendForwardPacket(descriptor, kShowLocationPacket, deadline);
+  close(descriptor);
+  return status;
+}
+
 Status ExternalLaunchBroker::QueueInitialRequest(
     RobloxExperienceLaunchRequest request) {
   return impl_->QueueInitial(std::move(request));
@@ -721,6 +757,10 @@ std::size_t ExternalLaunchBroker::pending_launch_count() const {
 
 const std::filesystem::path& ExternalLaunchBroker::socket_path() const {
   return impl_->socket_path();
+}
+
+void SetShowLocationHandler(ShowLocationFn handler) {
+  g_show_location_handler.store(handler, std::memory_order_release);
 }
 
 Status InstallActiveExternalLaunchBroker(

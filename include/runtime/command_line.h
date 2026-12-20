@@ -18,6 +18,8 @@ enum class CommandMode {
   kVersion,
   // Open the settings window in place of the game.
   kSettings,
+  // Ask the running game to show the server location again, then exit.
+  kShowLocation,
 };
 
 enum class WindowMode {

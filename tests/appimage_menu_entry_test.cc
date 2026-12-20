@@ -185,6 +185,9 @@ TEST(AppImageDesktopEntryTest, QuotesTheAppImagePath) {
             std::string::npos);
   EXPECT_NE(entry.find("Exec=\"/home/u/My Apps/100%%.AppImage\" --settings\n"),
             std::string::npos);
+  EXPECT_NE(
+      entry.find("Exec=\"/home/u/My Apps/100%%.AppImage\" --show-location\n"),
+      std::string::npos);
   EXPECT_NE(entry.find("MimeType=x-scheme-handler/roblox;"
                        "x-scheme-handler/roblox-player;\n"),
             std::string::npos);
