@@ -19,6 +19,10 @@ Release notes on GitHub are taken from the matching section here.
 - Empty Java string regions are terminated the way Android does it.
 - The log warns when the JNI handle table passes 50, 75 and 90 percent.
 
+### Security
+
+- Other programs running as you can no longer read or change the game's memory while it runs.
+
 ## [0.7.0] - 2026-12-18
 
 ### VR

@@ -1,5 +1,6 @@
 // Modified by vii from komaruworld/mocktail. See README "About this fork".
 #include <signal.h>
+#include <sys/prctl.h>
 #include <unistd.h>
 
 #include <algorithm>
@@ -285,7 +286,7 @@ void ForgetLauncherLink() {
 
 void RestartNightcap(bool after_ota_patches) {
   std::optional<mocktail::runtime::LaunchCommand> command =
-      mocktail::runtime::ReadLaunchCommand(getpid());
+      mocktail::runtime::OwnLaunchCommand();
   if (!command.has_value() || command->environment.empty()) {
     std::cerr << "  [runtime] cannot read this launch, so no restart\n";
     return;
@@ -647,7 +648,7 @@ NightcapGate RequireNightcapThatCanJoin(
   // this session's own setenv choices do not carry over.
   const auto appimage = environment.Get("APPIMAGE");
   const std::optional<mocktail::runtime::LaunchCommand> launch =
-      mocktail::runtime::ReadLaunchCommand(getpid());
+      mocktail::runtime::OwnLaunchCommand();
   if (status.kind == "appimage" && appimage && !appimage->empty() && launch &&
       !launch->environment.empty()) {
     std::cerr << "  [update] starting Nightcap " << status.latest << '\n';
@@ -1246,6 +1247,19 @@ int main(int argc, char* argv[]) {
     case mocktail::runtime::GameModeSessionState::kStopped:
     case mocktail::runtime::GameModeSessionState::kStopFailed:
       break;
+  }
+  // After GameMode registers: gamemoded reads /proc/<pid>/exe, which a
+  // non-dumpable process hides from it.
+  if (command_line.options.mode == mocktail::runtime::CommandMode::kRun) {
+    mocktail::runtime::RememberOwnLaunchEnvironment();
+#ifndef NIGHTCAP_ALLOW_ATTACH
+    if (prctl(PR_SET_DUMPABLE, 0, 0, 0, 0) == 0) {
+      std::cout << "  [runtime] game memory closed to other processes\n";
+    } else {
+      std::cerr << "  [runtime] cannot close game memory to other processes: "
+                << std::strerror(errno) << '\n';
+    }
+#endif
   }
   if (command_line.options.mode == mocktail::runtime::CommandMode::kRun) {
     failure_dialog = mocktail::runtime::FailureDialogMonitor::Start(
@@ -2072,7 +2086,11 @@ int main(int argc, char* argv[]) {
       command_line.options.mode == mocktail::runtime::CommandMode::kRun) {
     failure_dialog.MarkSuccessful();
     support_bundle_guard.Disarm();
-    if (ota_restart_watch.restart_requested() || g_account_switch_restart) {
+    const bool settings_restart =
+        instance_lock.has_value() &&
+        mocktail::runtime::TakeRestartRequest(instance_lock->path());
+    if (ota_restart_watch.restart_requested() || g_account_switch_restart ||
+        settings_restart) {
       session_log = mocktail::runtime::SessionLog();
       RestartNightcap(ota_restart_watch.restart_requested());
     }

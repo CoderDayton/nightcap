@@ -822,6 +822,11 @@ mocktail_apply_compile_options(mocktail)
 target_compile_definitions(mocktail PRIVATE
   "MOCKTAIL_DEFAULT_COMPATIBILITY_MANIFEST=\"${MOCKTAIL_DEFAULT_COMPATIBILITY_MANIFEST}\""
 )
+option(NIGHTCAP_ALLOW_ATTACH
+  "Leave the game open to debuggers, profilers and memory readers" OFF)
+if(NIGHTCAP_ALLOW_ATTACH)
+  target_compile_definitions(mocktail PRIVATE NIGHTCAP_ALLOW_ATTACH=1)
+endif()
 target_link_libraries(mocktail PRIVATE
   Mocktail::VR
   mocktail_legacy_runtime
