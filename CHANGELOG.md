@@ -18,6 +18,8 @@ Release notes on GitHub are taken from the matching section here.
 - Calls on a destroyed audio player are rejected instead of reading freed memory.
 - Empty Java string regions are terminated the way Android does it.
 - The log warns when the JNI handle table passes 50, 75 and 90 percent.
+- The launcher draws with GTK's GL renderer, so it no longer crashes on some Intel and labwc setups.
+  Setting `GSK_RENDERER` still picks another one.
 
 ## [0.7.0] - 2026-12-18
 
