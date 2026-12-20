@@ -36,6 +36,8 @@ class ServerInfoOverlay final {
   void Start();
   void Stop();
 
+  // Shows the location popup again for its usual time, when in a game.
+  static void ShowLocationAgain();
   static bool MayPresent();
   static bool QueryFrame(MocktailTextOverlayFrameInfo* frame);
   static bool CopyFrame(std::uint64_t revision, void* rgba,
@@ -74,6 +76,7 @@ class ServerInfoOverlay final {
   std::mutex wait_mutex_;
   std::condition_variable wake_;
   bool stopping_ = false;
+  bool show_again_ = false;
   bool started_ = false;
 
   std::mutex frame_mutex_;

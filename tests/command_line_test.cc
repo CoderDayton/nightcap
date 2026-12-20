@@ -384,13 +384,27 @@ TEST(CommandLineTest, SettingsMustBeUsedOnItsOwn) {
   }
 }
 
+TEST(CommandLineTest, ShowLocationMustBeUsedOnItsOwn) {
+  const std::array<const char*, 2> alone = {"mocktail", "--show-location"};
+  const CommandLineParseResult result =
+      ParseCommandLine(alone.size(), alone.data());
+  ASSERT_TRUE(result) << result.error;
+  EXPECT_EQ(result.options.mode, CommandMode::kShowLocation);
+  const std::array<const char*, 3> both = {"mocktail", "--show-location",
+                                           "--play"};
+  const CommandLineParseResult mixed =
+      ParseCommandLine(both.size(), both.data());
+  EXPECT_FALSE(mixed);
+  EXPECT_EQ(mixed.error, "--show-location must be used on its own");
+}
+
 TEST(CommandLineTest, UsageContainsEverySupportedOption) {
   const std::string usage = CommandLineUsage("mocktail-test");
   EXPECT_NE(usage.find("mocktail-test"), std::string::npos);
   for (const char* option :
        {"--roblox-lib", "--headless", "--windowed", "--graphics",
         "--allow-unverified-build", "--force-run-latest", "--launch-uri",
-        "--profile", "--settings", "--play", "--help"}) {
+        "--profile", "--settings", "--show-location", "--play", "--help"}) {
     EXPECT_NE(usage.find(option), std::string::npos) << option;
   }
   EXPECT_EQ(usage.find("--login"), std::string::npos);

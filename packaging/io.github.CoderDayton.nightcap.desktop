@@ -11,8 +11,12 @@ Categories=Game;
 Terminal=false
 MimeType=x-scheme-handler/roblox;x-scheme-handler/roblox-player;
 X-Mocktail-Managed=true
-Actions=settings;
+Actions=settings;show-location;
 
 [Desktop Action settings]
 Name=Settings
 Exec=mocktail --settings
+
+[Desktop Action show-location]
+Name=Show Server Location
+Exec=mocktail --show-location

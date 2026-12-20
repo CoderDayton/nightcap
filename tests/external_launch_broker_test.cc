@@ -241,6 +241,28 @@ TEST_F(ExternalLaunchBrokerTest, RejectsMalformedWirePacketWithoutQueueing) {
   EXPECT_EQ(broker_->pending_launch_count(), 0u);
 }
 
+std::atomic<int> g_show_location_calls{0};
+void CountShowLocation() { g_show_location_calls.fetch_add(1); }
+
+TEST_F(ExternalLaunchBrokerTest, ShowLocationReachesTheOwnerWithoutQueueing) {
+  g_show_location_calls = 0;
+  SetShowLocationHandler(&CountShowLocation);
+  Start();
+  const Status status = ExternalLaunchBroker::ShowLocationInOwner(options_);
+  SetShowLocationHandler(nullptr);
+  ASSERT_TRUE(status.ok()) << status.message();
+  EXPECT_EQ(g_show_location_calls.load(), 1);
+  EXPECT_EQ(broker_->pending_launch_count(), 0u);
+}
+
+TEST_F(ExternalLaunchBrokerTest, ShowLocationFailsFastWithoutAnOwner) {
+  const auto started = std::chrono::steady_clock::now();
+  const Status status = ExternalLaunchBroker::ShowLocationInOwner(options_);
+  EXPECT_EQ(status.code(), StatusCode::kUnavailable);
+  EXPECT_LT(std::chrono::steady_clock::now() - started,
+            std::chrono::milliseconds(500));
+}
+
 TEST_F(ExternalLaunchBrokerTest, ReplacesOnlyAnOwnedStaleSocket) {
   const int stale = socket(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0);
   ASSERT_GE(stale, 0);

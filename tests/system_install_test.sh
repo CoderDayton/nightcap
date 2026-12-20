@@ -52,6 +52,7 @@ fi
 grep -Fq 'Name=Nightcap' "${desktop}"
 grep -Fxq 'Exec=env SDL_VIDEODRIVER=wayland,x11 /usr/bin/mocktail %u' "${desktop}"
 grep -Fxq 'Exec=/usr/bin/mocktail --settings' "${desktop}"
+grep -Fxq 'Exec=/usr/bin/mocktail --show-location' "${desktop}"
 grep -Fq 'Icon=io.github.CoderDayton.nightcap' "${desktop}"
 [[ -f "${metainfo}" ]]
 grep -Fq '<id>io.github.CoderDayton.nightcap</id>' "${metainfo}"

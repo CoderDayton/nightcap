@@ -520,7 +520,7 @@ data_root="${MOCKTAIL_DATA_ROOT:-${XDG_DATA_HOME:-${HOME}/.local/share}/mocktail
 # not start it, and Settings must open on a host that cannot run it yet.
 starts_game=true
 case "${1:-}" in
-  --help|-h|--settings) starts_game=false ;;
+  --help|-h|--settings|--show-location) starts_game=false ;;
 esac
 if [[ "${starts_game}" == true && -z "${ROBLOX_LIB_PATH:-}" &&
       ! -f "${data_root}/current.json" &&
