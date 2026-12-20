@@ -24,6 +24,7 @@ Release notes on GitHub are taken from the matching section here.
 - Other programs running as you can no longer read or change the game's memory while it runs.
 - The game restarts itself without `LD_PRELOAD` and `LD_AUDIT`, so libraries can't be slipped into it.
 - The game closes if its Roblox libraries aren't the copies in Roblox's signed APK, or change while it runs.
+- The game doesn't run beside software known to be incompatible with it.
 
 ## [0.7.0] - 2026-12-18
 
