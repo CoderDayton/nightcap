@@ -147,6 +147,26 @@ std::optional<LaunchCommand> OwnLaunchCommand() {
                        std::move(working_directory)};
 }
 
+std::optional<std::vector<std::string>> EnvironmentWithoutLoaderInjection(
+    char* const* environment) {
+  std::vector<std::string> kept;
+  bool dropped = false;
+  for (char* const* entry = environment; entry != nullptr && *entry != nullptr;
+       ++entry) {
+    const std::string_view variable(*entry);
+    if (variable.rfind("LD_PRELOAD=", 0) == 0 ||
+        variable.rfind("LD_AUDIT=", 0) == 0) {
+      dropped = true;
+    } else {
+      kept.emplace_back(variable);
+    }
+  }
+  if (!dropped) {
+    return std::nullopt;
+  }
+  return kept;
+}
+
 std::filesystem::path RestartRequestPath(
     const std::filesystem::path& lock_file) {
   std::filesystem::path path = lock_file;

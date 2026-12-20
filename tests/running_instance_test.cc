@@ -78,6 +78,24 @@ TEST(ParseProcEnvironmentTest, ListsEachVariable) {
   EXPECT_EQ(ParseProcEnvironment(""), Strings{});
 }
 
+TEST(EnvironmentWithoutLoaderInjectionTest, DropsPreloadAndAudit) {
+  char preload[] = "LD_PRELOAD=/tmp/x.so";
+  char audit[] = "LD_AUDIT=/tmp/y.so";
+  char path[] = "PATH=/usr/bin";
+  char library_path[] = "LD_LIBRARY_PATH=/opt/lib";
+  char* const environment[] = {preload, path, audit, library_path, nullptr};
+  EXPECT_EQ(EnvironmentWithoutLoaderInjection(environment),
+            (Strings{"PATH=/usr/bin", "LD_LIBRARY_PATH=/opt/lib"}));
+}
+
+TEST(EnvironmentWithoutLoaderInjectionTest, IsNothingWithoutThem) {
+  char path[] = "PATH=/usr/bin";
+  char lookalike[] = "XLD_PRELOAD=1";
+  char* const environment[] = {path, lookalike, nullptr};
+  EXPECT_EQ(EnvironmentWithoutLoaderInjection(environment), std::nullopt);
+  EXPECT_EQ(EnvironmentWithoutLoaderInjection(nullptr), std::nullopt);
+}
+
 TEST(FindFlockHolderTest, NamesTheHolderOfTheFile) {
   EXPECT_EQ(FindFlockHolder(kLocks, makedev(0, 0x1f), 4242), 1234);
 }

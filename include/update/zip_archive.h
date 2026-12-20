@@ -37,6 +37,12 @@ ZipListResult ListZipEntries(const std::filesystem::path& archive,
 ZipReadResult ReadZipEntry(const std::filesystem::path& archive,
                            std::string_view entry, std::size_t maximum_bytes);
 
+// SHA-256 hex of an entry's uncompressed bytes, streamed rather than held in
+// memory. Empty on error.
+std::string HashZipEntry(const std::filesystem::path& archive,
+                         std::string_view entry, std::size_t maximum_bytes,
+                         std::string* error);
+
 bool ExtractZipEntry(const std::filesystem::path& archive,
                      std::string_view entry,
                      const std::filesystem::path& destination,

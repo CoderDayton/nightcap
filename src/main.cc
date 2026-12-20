@@ -1,6 +1,8 @@
 // Modified by vii from komaruworld/mocktail. See README "About this fork".
 #include <signal.h>
 #include <sys/prctl.h>
+#include <sys/resource.h>
+#include <sys/syscall.h>
 #include <unistd.h>
 
 #include <algorithm>
@@ -55,6 +57,7 @@
 #include "runtime/memory_limit.h"
 #include "runtime/owned_pthread.h"
 #include "runtime/payload_update_preflight.h"
+#include "update/roblox_library_origin.h"
 #include "update/roblox_update_offer.h"
 #include "runtime/performance_policy.h"
 #include "runtime/platform_cache_migration.h"
@@ -268,6 +271,40 @@ void RequestAccountSwitchRestart(void* vm, bool signed_in) {
   std::cout << std::flush;
   kill(getpid(), SIGTERM);
 }
+
+#ifndef NIGHTCAP_ALLOW_ATTACH
+// Runs beside startup and closes the game if the Roblox libraries are not
+// Roblox's signed ones, or change later.
+void StartRobloxLibraryOriginCheck(std::filesystem::path library) {
+  const bool started = mocktail::runtime::StartDetachedThread(
+      [library = std::move(library)] {
+    (void)setpriority(PRIO_PROCESS, static_cast<id_t>(syscall(SYS_gettid)), 19);
+    mocktail::update::RobloxLibraryWatch watch;
+    std::string watch_error;
+    const bool watching = watch.Arm(library, &watch_error);
+    if (!watching) {
+      std::cerr << "  [runtime] Roblox library changes are not watched: "
+                << watch_error << '\n';
+    }
+    std::string problem = mocktail::update::CheckRobloxLibraryOrigin(
+        library, mocktail::update::BuiltInRobloxSigningCertificates());
+    if (problem.empty()) {
+      std::cout << "  [runtime] Roblox libraries match Roblox's signed APK\n"
+                << std::flush;
+      if (!watching) return;
+      problem = watch.WaitForChange();
+    }
+    std::cerr << "[FATAL] Closing: " << problem << '\n' << std::flush;
+    kill(getpid(), SIGTERM);
+    std::this_thread::sleep_for(std::chrono::seconds(10));
+    std::_Exit(EXIT_FAILURE);
+  });
+  if (!started) {
+    std::cerr << "[FATAL] cannot start the Roblox library check\n";
+    std::_Exit(EXIT_FAILURE);
+  }
+}
+#endif
 
 // A link the launcher started this run with. The argv copy is zeroed after
 // parsing, so restarts before the join add it back from here.
@@ -759,6 +796,22 @@ void RunLauncher(const mocktail::runtime::CommandLineOptions& options, int argc,
 }  // namespace
 
 int main(int argc, char* argv[]) {
+#ifndef NIGHTCAP_ALLOW_ATTACH
+  if (std::optional<std::vector<std::string>> clean =
+          mocktail::runtime::EnvironmentWithoutLoaderInjection(environ)) {
+    std::vector<char*> variables;
+    for (std::string& variable : *clean) {
+      variables.push_back(variable.data());
+    }
+    variables.push_back(nullptr);
+    std::cerr << "  [runtime] restarting without LD_PRELOAD and LD_AUDIT\n";
+    // The system call itself: a preloaded library can wrap execve().
+    syscall(SYS_execve, "/proc/self/exe", argv, variables.data());
+    std::cerr << "[FATAL] cannot restart without LD_PRELOAD: "
+              << std::strerror(errno) << '\n';
+    return EXIT_FAILURE;
+  }
+#endif
   ConfigureHostDriverEnvironment();
   // vr.mode: auto asks SteamVR for a headset from a copy of this process.
   if (const char* probe = std::getenv(mocktail::vr::kHeadsetProbeEnvironment);
@@ -2048,6 +2101,13 @@ int main(int argc, char* argv[]) {
             overlay_baseline.written),
         &memory_limit_watchdog);
   }
+#ifndef NIGHTCAP_ALLOW_ATTACH
+  if (command_line.options.mode == mocktail::runtime::CommandMode::kRun) {
+    std::error_code library_error;
+    StartRobloxLibraryOriginCheck(std::filesystem::absolute(
+        runtime_config.config.roblox_library_path(), library_error));
+  }
+#endif
   int runtime_status =
       mocktail::legacy::Run(command_line.options, std::move(dependencies));
   ota_restart_watch.Stop();

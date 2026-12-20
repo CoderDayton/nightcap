@@ -73,6 +73,11 @@ bool WriteRestartRequest(const std::filesystem::path& lock_file, pid_t pid,
 // True, and removes the file, when the request names this process.
 bool TakeRestartRequest(const std::filesystem::path& lock_file);
 
+// `environment` without LD_PRELOAD and LD_AUDIT, which load other code into
+// the process before main. Nothing when it has neither.
+std::optional<std::vector<std::string>> EnvironmentWithoutLoaderInjection(
+    char* const* environment);
+
 // Starts `program` in a session of its own, so it keeps running after this
 // process exits. Empty arguments run it with just its path; an empty
 // environment passes this process's own. Signals start out with their
