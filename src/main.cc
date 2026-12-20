@@ -272,7 +272,6 @@ void RequestAccountSwitchRestart(void* vm, bool signed_in) {
   kill(getpid(), SIGTERM);
 }
 
-#ifndef NIGHTCAP_ALLOW_ATTACH
 // Runs beside startup and closes the game if the Roblox libraries are not
 // Roblox's signed ones, or change later.
 void StartRobloxLibraryOriginCheck(std::filesystem::path library) {
@@ -304,7 +303,6 @@ void StartRobloxLibraryOriginCheck(std::filesystem::path library) {
     std::_Exit(EXIT_FAILURE);
   }
 }
-#endif
 
 // A link the launcher started this run with. The argv copy is zeroed after
 // parsing, so restarts before the join add it back from here.
@@ -796,7 +794,6 @@ void RunLauncher(const mocktail::runtime::CommandLineOptions& options, int argc,
 }  // namespace
 
 int main(int argc, char* argv[]) {
-#ifndef NIGHTCAP_ALLOW_ATTACH
   if (std::optional<std::vector<std::string>> clean =
           mocktail::runtime::EnvironmentWithoutLoaderInjection(environ)) {
     std::vector<char*> variables;
@@ -811,7 +808,6 @@ int main(int argc, char* argv[]) {
               << std::strerror(errno) << '\n';
     return EXIT_FAILURE;
   }
-#endif
   ConfigureHostDriverEnvironment();
   // vr.mode: auto asks SteamVR for a headset from a copy of this process.
   if (const char* probe = std::getenv(mocktail::vr::kHeadsetProbeEnvironment);
@@ -1305,14 +1301,12 @@ int main(int argc, char* argv[]) {
   // non-dumpable process hides from it.
   if (command_line.options.mode == mocktail::runtime::CommandMode::kRun) {
     mocktail::runtime::RememberOwnLaunchEnvironment();
-#ifndef NIGHTCAP_ALLOW_ATTACH
     if (prctl(PR_SET_DUMPABLE, 0, 0, 0, 0) == 0) {
       std::cout << "  [runtime] game memory closed to other processes\n";
     } else {
       std::cerr << "  [runtime] cannot close game memory to other processes: "
                 << std::strerror(errno) << '\n';
     }
-#endif
   }
   if (command_line.options.mode == mocktail::runtime::CommandMode::kRun) {
     failure_dialog = mocktail::runtime::FailureDialogMonitor::Start(
@@ -2101,13 +2095,11 @@ int main(int argc, char* argv[]) {
             overlay_baseline.written),
         &memory_limit_watchdog);
   }
-#ifndef NIGHTCAP_ALLOW_ATTACH
   if (command_line.options.mode == mocktail::runtime::CommandMode::kRun) {
     std::error_code library_error;
     StartRobloxLibraryOriginCheck(std::filesystem::absolute(
         runtime_config.config.roblox_library_path(), library_error));
   }
-#endif
   int runtime_status =
       mocktail::legacy::Run(command_line.options, std::move(dependencies));
   ota_restart_watch.Stop();
