@@ -5,6 +5,10 @@ Release notes on GitHub are taken from the matching section here.
 
 ## [Unreleased]
 
+### VR
+
+- The left VR menu button no longer toggles Roblox's VR bar twice per press, which made it flicker on and off.
+
 ### Sign-in
 
 - Signing in no longer freezes the window while your account is looked up on a slow connection.

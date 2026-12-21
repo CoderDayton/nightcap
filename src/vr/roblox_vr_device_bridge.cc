@@ -1699,7 +1699,8 @@ bool internal::ApplyXrPose(void *state, const ScriptedPoseSample &pose) {
   for (int channel = 0; channel < 28; ++channel) {
     const float raw = pose.controller_channels[channel];
     const float value =
-        pose.valid && pose.controllers_connected && std::isfinite(raw)
+        pose.valid && pose.controllers_connected && std::isfinite(raw) &&
+                channel != 27  // menu goes by gamepad Select/Start; both routes toggled twice
             ? std::clamp(raw, -1.f, 1.f)
             : 0.f;
     std::memcpy(bytes + 0x88 + channel * 4, &value, sizeof(value));
