@@ -11,6 +11,7 @@
 #include <utility>
 
 #include "compat/host_ca_bundle.h"
+#include "runtime/curl_perform.h"
 #include "runtime/environment.h"
 #include "runtime/runtime_config.h"
 
@@ -51,33 +52,6 @@ size_t WriteHttpResponse(char* data, size_t size, size_t count,
 
 bool Cancelled(const std::atomic<bool>* cancel) {
   return cancel != nullptr && cancel->load(std::memory_order_relaxed);
-}
-
-CURLcode Perform(CURL* curl, const std::atomic<bool>* cancel) {
-  if (cancel == nullptr) {
-    return curl_easy_perform(curl);
-  }
-  CURLM* multi = curl_multi_init();
-  if (multi == nullptr) {
-    return CURLE_OUT_OF_MEMORY;
-  }
-  CURLcode status = CURLE_ABORTED_BY_CALLBACK;
-  if (curl_multi_add_handle(multi, curl) == CURLM_OK) {
-    int running = 1;
-    while (!Cancelled(cancel) &&
-           curl_multi_perform(multi, &running) == CURLM_OK && running != 0) {
-      curl_multi_poll(multi, nullptr, 0, 50, nullptr);
-    }
-    int queued = 0;
-    while (CURLMsg* message = curl_multi_info_read(multi, &queued)) {
-      if (message->msg == CURLMSG_DONE) {
-        status = message->data.result;
-      }
-    }
-    curl_multi_remove_handle(multi, curl);
-  }
-  curl_multi_cleanup(multi);
-  return status;
 }
 
 size_t ReadCsrfToken(char* data, size_t size, size_t count, void* user_data) {
@@ -141,6 +115,38 @@ CURL* NewRequest(const std::string& url, BoundedResponse* response) {
 
 }  // namespace
 
+CURLcode PerformCurl(CURL* curl, const std::atomic<bool>* cancel) {
+  if (cancel == nullptr) {
+    return curl_easy_perform(curl);
+  }
+  CURLM* multi = curl_multi_init();
+  if (multi == nullptr) {
+    return CURLE_OUT_OF_MEMORY;
+  }
+  // Otherwise a cancelled request still waits for a stuck DNS lookup.
+  curl_easy_setopt(curl, CURLOPT_QUICK_EXIT, 1L);
+#if CURL_AT_LEAST_VERSION(8, 20, 0)
+  curl_multi_setopt(multi, CURLMOPT_QUICK_EXIT, 1L);
+#endif
+  CURLcode status = CURLE_ABORTED_BY_CALLBACK;
+  if (curl_multi_add_handle(multi, curl) == CURLM_OK) {
+    int running = 1;
+    while (!Cancelled(cancel) &&
+           curl_multi_perform(multi, &running) == CURLM_OK && running != 0) {
+      curl_multi_poll(multi, nullptr, 0, 50, nullptr);
+    }
+    int queued = 0;
+    while (CURLMsg* message = curl_multi_info_read(multi, &queued)) {
+      if (message->msg == CURLMSG_DONE) {
+        status = message->data.result;
+      }
+    }
+    curl_multi_remove_handle(multi, curl);
+  }
+  curl_multi_cleanup(multi);
+  return status;
+}
+
 void EnsureCurlInitialized() {
   std::call_once(g_curl_init_once, InitializeCurl);
 }
@@ -158,7 +164,7 @@ std::optional<std::string> GetHttpsBytes(const std::string& url,
     return std::nullopt;
   }
   curl_easy_setopt(curl, CURLOPT_HTTPGET, 1L);
-  const CURLcode status = Perform(curl, cancel);
+  const CURLcode status = PerformCurl(curl, cancel);
   long http_status = 0;
   if (status == CURLE_OK) {
     curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &http_status);
@@ -210,7 +216,7 @@ std::optional<HttpsReply> PostHttpsJson(const std::string& url,
   curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers);
   curl_easy_setopt(curl, CURLOPT_HEADERFUNCTION, ReadCsrfToken);
   curl_easy_setopt(curl, CURLOPT_HEADERDATA, &reply.csrf_token);
-  const CURLcode status = Perform(curl, nullptr);
+  const CURLcode status = PerformCurl(curl, nullptr);
   if (status == CURLE_OK) {
     curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &reply.status);
   }

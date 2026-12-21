@@ -19,8 +19,10 @@
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <thread>
 #include <type_traits>
 #include <utility>
+#include <vector>
 
 #include "jnivm/jnivm.h"
 #include "legacy/legacy_runtime.h"
@@ -88,6 +90,63 @@ class FakeHttpClient final : public services::HttpClient {
   services::HttpRequest last_request;
   std::function<void()> before_response;
   int request_count = 0;
+};
+
+// The lookup runs on the persistence worker, so the identity arrives later.
+jnivm::RobloxAuthIdentity WaitForIdentity(const jnivm::VM& vm) {
+  const auto deadline =
+      std::chrono::steady_clock::now() + std::chrono::seconds(5);
+  jnivm::RobloxAuthIdentity identity = vm.GetRobloxAuthIdentitySnapshot();
+  while (identity.user_id <= 0 && std::chrono::steady_clock::now() < deadline) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    identity = vm.GetRobloxAuthIdentitySnapshot();
+  }
+  return identity;
+}
+
+// Holds each lookup until released or cancelled, for at most three seconds.
+class HeldHttpClient final : public services::HttpClient {
+ public:
+  services::HttpResponse Get(const services::HttpRequest& request) override {
+    std::unique_lock<std::mutex> lock(mutex_);
+    ++requests_;
+    cookies_.push_back(request.headers.back());
+    condition_.notify_all();
+    const auto deadline =
+        std::chrono::steady_clock::now() + std::chrono::seconds(3);
+    while (!released_ && std::chrono::steady_clock::now() < deadline) {
+      if (request.cancel != nullptr && request.cancel->load())
+        return {false, 0, {}, "cancelled"};
+      condition_.wait_for(lock, std::chrono::milliseconds(1));
+    }
+    return {true, 200,
+            R"({"id":987,"name":"LiveUser","displayName":"Live User"})",
+            {}};
+  }
+
+  bool WaitForRequests(int count) {
+    std::unique_lock<std::mutex> lock(mutex_);
+    return condition_.wait_for(lock, std::chrono::seconds(2),
+                               [&] { return requests_ >= count; });
+  }
+
+  void Release() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    released_ = true;
+    condition_.notify_all();
+  }
+
+  std::vector<std::string> cookies() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return cookies_;
+  }
+
+ private:
+  std::mutex mutex_;
+  std::condition_variable condition_;
+  std::vector<std::string> cookies_;
+  int requests_ = 0;
+  bool released_ = false;
 };
 
 class TempDirectory final {
@@ -373,11 +432,11 @@ TEST(AuthRuntimeCompositionTest,
     EXPECT_EQ(current, saved);
   }
 
+  const jnivm::RobloxAuthIdentity identity =
+      WaitForIdentity(*composition.jni_vm);
   ASSERT_EQ(http->request_count, 1);
   ASSERT_GE(http->last_request.headers.size(), 2U);
   EXPECT_EQ(http->last_request.headers[1], "Cookie: " + saved);
-  const jnivm::RobloxAuthIdentity identity =
-      composition.jni_vm->GetRobloxAuthIdentitySnapshot();
   EXPECT_EQ(identity.user_id, 987);
   EXPECT_EQ(identity.username, "LiveUser");
   EXPECT_EQ(identity.display_name, "Live User");
@@ -1055,8 +1114,7 @@ TEST(AuthRuntimeCompositionTest,
   EXPECT_TRUE(vm->DispatchRobloxCredential(dispatched_header.c_str(),
                                            dispatched_header.size()));
 
-  const jnivm::RobloxAuthIdentity promoted_identity =
-      vm->GetRobloxAuthIdentitySnapshot();
+  const jnivm::RobloxAuthIdentity promoted_identity = WaitForIdentity(*vm);
   EXPECT_EQ(promoted_identity.user_id, 999);
   EXPECT_EQ(promoted_identity.username, "GuestPromotedUser");
 
@@ -1326,6 +1384,116 @@ TEST(AuthRuntimeCompositionTest, NativeCookieWriteDoesNotWaitForKeyring) {
   composition.jni_vm->ClearRobloxCredentialSink();
   EXPECT_EQ(secrets->cookies[paths.cookie_file()], latest);
   EXPECT_FALSE(std::filesystem::exists(paths.cookie_file()));
+}
+
+class NativeSignInLookupTest : public ::testing::Test {
+ protected:
+  void SetUp() override {
+    environment_.Set("HOME", directory_.path().string());
+    environment_.Set("MOCKTAIL_ALLOW_NO_COOKIE_LUA_APP", "1");
+    services::AuthService auth(*http_);
+    composition_ = ComposeTestAuthRuntime(
+        environment_, PathsFor(environment_, directory_), auth, http_);
+    ASSERT_EQ(composition_.status, AuthRuntimeStatus::kGuest);
+  }
+
+  bool Dispatch(const std::string& cookie) {
+    return composition_.jni_vm->DispatchRobloxCredential(cookie.data(),
+                                                         cookie.size());
+  }
+
+  std::string SavedCookie() {
+    return ReadFile(PathsFor(environment_, directory_).cookie_file());
+  }
+
+  static constexpr auto kPrompt = std::chrono::seconds(1);
+  TempDirectory directory_;
+  MapEnvironment environment_;
+  std::shared_ptr<HeldHttpClient> http_ = std::make_shared<HeldHttpClient>();
+  AuthRuntimeComposition composition_;
+};
+
+TEST_F(NativeSignInLookupTest, DispatchDoesNotWaitForTheIdentity) {
+  const auto start = std::chrono::steady_clock::now();
+  ASSERT_TRUE(Dispatch(".ROBLOSECURITY=_|slow"));
+  EXPECT_LT(std::chrono::steady_clock::now() - start, kPrompt);
+  ASSERT_TRUE(http_->WaitForRequests(1));
+  EXPECT_EQ(composition_.jni_vm->GetRobloxAuthIdentitySnapshot().user_id, -1);
+  EXPECT_EQ(SavedCookie(), ".ROBLOSECURITY=_|slow\n");
+
+  http_->Release();
+  EXPECT_EQ(WaitForIdentity(*composition_.jni_vm).user_id, 987);
+}
+
+TEST_F(NativeSignInLookupTest, ClearingTheSinkCancelsTheLookup) {
+  ASSERT_TRUE(Dispatch(".ROBLOSECURITY=_|slow"));
+  ASSERT_TRUE(http_->WaitForRequests(1));
+  const auto start = std::chrono::steady_clock::now();
+  composition_.jni_vm->ClearRobloxCredentialSink();
+  EXPECT_LT(std::chrono::steady_clock::now() - start, kPrompt);
+  EXPECT_EQ(composition_.jni_vm->GetRobloxAuthIdentitySnapshot().user_id, -1);
+  EXPECT_EQ(SavedCookie(), ".ROBLOSECURITY=_|slow\n");
+}
+
+TEST_F(NativeSignInLookupTest, NewerCookieReplacesTheRunningLookup) {
+  ASSERT_TRUE(Dispatch(".ROBLOSECURITY=_|first"));
+  ASSERT_TRUE(http_->WaitForRequests(1));
+  ASSERT_TRUE(Dispatch(".ROBLOSECURITY=_|second"));
+  ASSERT_TRUE(http_->WaitForRequests(2));
+  EXPECT_EQ(composition_.jni_vm->GetRobloxAuthIdentitySnapshot().user_id, -1);
+  EXPECT_EQ(SavedCookie(), ".ROBLOSECURITY=_|second\n");
+
+  http_->Release();
+  EXPECT_EQ(WaitForIdentity(*composition_.jni_vm).user_id, 987);
+  EXPECT_EQ(http_->cookies(),
+            (std::vector<std::string>{"Cookie: .ROBLOSECURITY=_|first",
+                                      "Cookie: .ROBLOSECURITY=_|second"}));
+}
+
+TEST(CurlHttpClientTest, CancellingARunningRequestStopsIt) {
+  std::atomic<bool> cancel{false};
+  std::thread canceller([&cancel] {
+    std::this_thread::sleep_for(std::chrono::milliseconds(150));
+    cancel.store(true);
+  });
+  services::HttpRequest request;
+  request.url = "https://10.255.255.1/";
+  request.cancel = &cancel;
+  const auto start = std::chrono::steady_clock::now();
+  EXPECT_FALSE(services::CurlHttpClient().Get(request).transport_ok);
+  EXPECT_LT(std::chrono::steady_clock::now() - start, std::chrono::seconds(1));
+  canceller.join();
+}
+
+TEST(AuthRuntimeCompositionTest, RepeatedCookieRetriesAFailedLookup) {
+  TempDirectory directory;
+  MapEnvironment environment;
+  environment.Set("HOME", directory.path().string());
+  environment.Set("MOCKTAIL_ALLOW_NO_COOKIE_LUA_APP", "1");
+  auto http = std::make_shared<FakeHttpClient>();
+  std::atomic<int> requests{0};
+  http->before_response = [&] {
+    http->response =
+        requests == 0
+            ? services::HttpResponse{false, 0, {}, "offline"}
+            : services::HttpResponse{
+                  true, 200, R"({"id":5,"name":"U","displayName":"U"})", {}};
+    ++requests;
+  };
+  services::AuthService auth(*http);
+  auto composition = ComposeTestAuthRuntime(
+      environment, PathsFor(environment, directory), auth, http);
+  const std::string cookie = ".ROBLOSECURITY=_|same";
+  ASSERT_TRUE(composition.jni_vm->DispatchRobloxCredential(cookie.data(),
+                                                           cookie.size()));
+  const auto deadline =
+      std::chrono::steady_clock::now() + std::chrono::seconds(2);
+  while (requests == 0 && std::chrono::steady_clock::now() < deadline)
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+  ASSERT_EQ(requests, 1);
+  ASSERT_TRUE(composition.jni_vm->DispatchRobloxCredential(cookie.data(),
+                                                           cookie.size()));
+  EXPECT_EQ(WaitForIdentity(*composition.jni_vm).user_id, 5);
 }
 
 TEST(AuthRuntimeCompositionTest, UnsafeWebViewCleanupKeepsLegacyCookie) {

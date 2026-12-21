@@ -3442,10 +3442,13 @@ void ConfigureNativeSettings(JNIEnv* env, jclass settings_class,
               << std::flush;
   }
 
-  if (context->native_set_multiple_cookies && !roblox_cookies.empty() &&
+  // Signed out, these still carry the BrowserTracker cookie Roblox requires
+  // once the user signs in.
+  if (context->native_set_multiple_cookies && startup_cookies != nullptr &&
+      !startup_cookies->view().empty() &&
       ShouldRunStartupStep("MOCKTAIL_NATIVE_SET_MULTIPLE_COOKIES", true)) {
     std::cout << "  [engine] NativeSettings multipleCookies base="
-              << cookie_base_url << " bytes=" << roblox_cookies.size() << '\n'
+              << cookie_base_url << " bytes=" << startup_cookies->size() << '\n'
               << std::flush;
     run_native_setting("multipleCookies", [&]() {
       context->native_set_multiple_cookies(env, settings_class,

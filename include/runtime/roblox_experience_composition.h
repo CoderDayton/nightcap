@@ -214,6 +214,8 @@ class RobloxExperienceComposition final {
   Status CloseWebSurface(uint64_t expected_logical_generation = 0);
   // Closes a solved challenge that Roblox left open past its grace period.
   Status CloseUnclaimedSolvedChallenge();
+  // Closes the surface a guest signed in on once their identity is known.
+  void CloseSignedInWebSurface();
   void HandleWebSurfaceExit(uint64_t process_generation);
   Status Dispatch(const RobloxExperienceLaunchRequest& request);
   void DispatchLaunchKeptByMessageBus();
@@ -286,6 +288,8 @@ class RobloxExperienceComposition final {
   std::optional<std::chrono::steady_clock::time_point>
       solved_challenge_close_deadline_;
   uint64_t solved_challenge_logical_generation_ = 0;
+  // The surface that delivered a guest's sign-in cookie, or 0.
+  uint64_t sign_in_logical_generation_ = 0;
   SecureWebViewRobloxCookie web_view_cookie_;
   std::string web_view_cookie_initialization_error_;
   bool web_view_cookie_synchronized_ = false;

@@ -1,6 +1,7 @@
 #ifndef MOCKTAIL_SERVICES_HTTP_CLIENT_H_
 #define MOCKTAIL_SERVICES_HTTP_CLIENT_H_
 
+#include <atomic>
 #include <cstddef>
 #include <string>
 #include <utility>
@@ -15,6 +16,8 @@ struct HttpRequest {
   long timeout_ms = 15000;
   size_t maximum_body_bytes = 16 * 1024 * 1024;
   bool follow_redirects = true;
+  // Aborts the transfer once set. Must outlive the request.
+  const std::atomic<bool>* cancel = nullptr;
 };
 
 struct HttpResponse {

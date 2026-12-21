@@ -1518,6 +1518,11 @@ while True:
         probe, &RobloxExperienceCompositionWebSurfaceTest::ObserveExit};
   }
 
+  static Status AcceptCookie(RobloxExperienceComposition* composition,
+                             std::string_view value) {
+    return composition->AcceptWebViewRobloxCookie(value);
+  }
+
   static Status Close(RobloxExperienceComposition* composition) {
     return composition->CloseWebSurface();
   }
@@ -1903,6 +1908,57 @@ TEST_F(RobloxExperienceCompositionWebSurfaceTest,
   g_probe = nullptr;
 }
 
-namespace {}  // namespace
+// Accepts every credential, like the production sink before its lookup ends.
+bool AcceptCredential(void*, const char*, size_t) { return true; }
+
+TEST_F(RobloxExperienceCompositionWebSurfaceTest,
+       ClosesSignInWindowOnceTheIdentityArrives) {
+  jnivm::VM vm;
+  Probe probe{&vm};
+  g_probe = &probe;
+  auto composition = MakeWebViewComposition(&vm, &probe);
+  ASSERT_TRUE(composition->InitializePlatformProtocols().ok());
+  vm.SetRobloxCredentialSink(
+      std::make_shared<int>(0),
+      jnivm::RobloxCredentialSinkCallbacks{&AcceptCredential});
+  auto exit_probe = std::make_shared<ExitProbe>();
+  Activate(composition.get(), false, 17, 23, exit_probe);
+
+  ASSERT_TRUE(AcceptCookie(composition.get(), "_|web-sign-in").ok());
+  ASSERT_TRUE(composition->DrainPlatformEvents().ok());
+  EXPECT_EQ(exit_probe->calls, 0);
+
+  vm.SetRobloxAuthIdentity({987, "LiveUser", "Live User"});
+  (void)composition->DrainPlatformEvents();
+  EXPECT_EQ(exit_probe->calls, 1);
+
+  EXPECT_TRUE(composition->Shutdown().ok());
+  g_probe = nullptr;
+}
+
+TEST_F(RobloxExperienceCompositionWebSurfaceTest,
+       LateIdentityKeepsANewerWindowOpen) {
+  jnivm::VM vm;
+  Probe probe{&vm};
+  g_probe = &probe;
+  auto composition = MakeWebViewComposition(&vm, &probe);
+  ASSERT_TRUE(composition->InitializePlatformProtocols().ok());
+  vm.SetRobloxCredentialSink(
+      std::make_shared<int>(0),
+      jnivm::RobloxCredentialSinkCallbacks{&AcceptCredential});
+  auto exit_probe = std::make_shared<ExitProbe>();
+  Activate(composition.get(), false, 17, 23, exit_probe);
+  ASSERT_TRUE(AcceptCookie(composition.get(), "_|web-sign-in").ok());
+  Activate(composition.get(), false, 18, 24, exit_probe);
+
+  vm.SetRobloxAuthIdentity({987, "LiveUser", "Live User"});
+  (void)composition->DrainPlatformEvents();
+  EXPECT_EQ(exit_probe->calls, 0);
+
+  EXPECT_TRUE(Close(composition.get()).ok());
+  EXPECT_TRUE(composition->Shutdown().ok());
+  g_probe = nullptr;
+}
+
 }  // namespace runtime
 }  // namespace mocktail

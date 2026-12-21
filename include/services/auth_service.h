@@ -1,6 +1,7 @@
 #ifndef MOCKTAIL_SERVICES_AUTH_SERVICE_H_
 #define MOCKTAIL_SERVICES_AUTH_SERVICE_H_
 
+#include <atomic>
 #include <cstdint>
 #include <string>
 #include <string_view>
@@ -50,9 +51,11 @@ class AuthService {
   explicit AuthService(HttpClient& http_client) : http_client_(http_client) {}
 
   // Resolves the current Roblox account from .ROBLOSECURITY. A missing cookie
-  // becomes a guest session only when allow_guest is explicitly true.
+  // becomes a guest session only when allow_guest is explicitly true. Setting
+  // cancel ends the request early with kUnavailable.
   AuthSession ResolveSession(std::string_view cookie_header,
-                             bool allow_guest = false);
+                             bool allow_guest = false,
+                             const std::atomic<bool>* cancel = nullptr);
 
   // Compatibility API for existing callers that only need cookie validity.
   AuthCookieValidation ValidateCookie(const std::string& cookie_header);
