@@ -223,8 +223,6 @@ bool ValidateAndMap(const ValueMap& yaml, ValueMap* environment,
       "graphics.smooth_texture_loading",
       "assets.overlay",
       "assets.texture_overrides",
-      // Retired: still accepted so old configs load, and ignored.
-      "graphics.small_texture_upscale",
       "graphics.present_mode",
       "performance.multithreaded_rendering",
       "performance.physics_worker_mode",
@@ -257,7 +255,8 @@ bool ValidateAndMap(const ValueMap& yaml, ValueMap* environment,
       "network.proxy_username",
       "network.proxy_password",
       "network.ca_bundle",
-      // Retired with Fleasion: still accepted so old configs load, and ignored.
+      // Retired: still accepted so old configs load, and ignored.
+      "graphics.small_texture_upscale",
       "integrations.fleasion.enabled",
       "integrations.fleasion.proxy_mode",
       "integrations.fleasion.proxy_port",

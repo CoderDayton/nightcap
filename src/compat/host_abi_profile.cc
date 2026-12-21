@@ -85,13 +85,6 @@ size_t HostAbiProfile::ConstructorRangeBegin() const noexcept {
   return HasValidConstructorRanges() ? constructor_run_ranges[0].begin : 0;
 }
 
-size_t HostAbiProfile::ConstructorRangeEndExclusive() const noexcept {
-  return HasValidConstructorRanges()
-             ? constructor_run_ranges[constructor_run_range_count - 1]
-                   .end_exclusive
-             : 0;
-}
-
 bool HostAbiProfile::HasValidNativeMimallocConstructorRanges() const noexcept {
   if (native_mimalloc_constructor_run_range_count == 0 ||
       native_mimalloc_constructor_run_range_count >

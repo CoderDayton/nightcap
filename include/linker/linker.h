@@ -66,8 +66,6 @@ void* ResolveSymbol(LibraryHandle handle, const std::string& symbol_name);
 bool IsBlockedRobloxCrashReportNativeSymbol(
     std::string_view symbol_name) noexcept;
 
-void UnloadLibrary(LibraryHandle handle);
-
 void RegisterSymbol(const std::string& name, void* addr);
 
 const SymbolMap& GetBionicSymbols();
@@ -81,8 +79,6 @@ ProgramHeaderValidation ValidateBionicProgramHeaders(LibraryHandle handle);
 // is synchronized with library registration and returns zero for an unknown
 // alias or a host-dlopen library without Bionic image metadata.
 std::uintptr_t FindLoadedAndroidLibraryBase(const std::string& logical_name);
-
-const std::unordered_map<std::string, LibraryHandle>& GetSymbolTable();
 
 }  // namespace linker
 

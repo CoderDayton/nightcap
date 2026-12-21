@@ -101,7 +101,6 @@ struct HostAbiProfile {
   bool HasValidConstructorRanges() const noexcept;
   bool AllowsConstructor(size_t index) const noexcept;
   size_t ConstructorRangeBegin() const noexcept;
-  size_t ConstructorRangeEndExclusive() const noexcept;
   bool HasValidNativeMimallocConstructorRanges() const noexcept;
   bool AllowsNativeMimallocConstructor(size_t index) const noexcept;
   size_t NativeMimallocConstructorRangeBegin() const noexcept;

@@ -53,18 +53,6 @@ struct FmodOutputDeviceBridgeProfile {
   }
 };
 
-// Transitional: only main.cc's VR gate still reads this. VR addresses are
-// resolved from the loaded libroblox, never from the manifest.
-struct VrDebugDeviceBridgeProfile {
-  std::uintptr_t vtable_rva = 0;
-  std::uintptr_t constructor_rva = 0;
-  std::uintptr_t state_getter_rva = 0;
-  std::uintptr_t eye_getter_rva = 0;
-  std::uintptr_t eye_initializer_rva = 0;
-  std::uintptr_t emulator_flag_storage_rva = 0;
-  std::uintptr_t device_create_framebuffer_vtable_offset = 0;
-};
-
 struct BuildProfile {
   std::string version_name;
   int version_code = 0;
@@ -82,8 +70,6 @@ struct BuildProfile {
   // output-device virtual slots and restores them during controlled teardown;
   // executable guest code is never modified.
   std::optional<FmodOutputDeviceBridgeProfile> fmod_output_device_bridge;
-  // Never parsed; see the struct above.
-  std::optional<VrDebugDeviceBridgeProfile> vr_debug_device_bridge;
   std::string reason;
 };
 
