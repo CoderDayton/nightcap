@@ -14,10 +14,12 @@
 #include <cstdlib>
 #include <cstring>
 #include <deque>
+#include <iterator>
 #include <memory>
 #include <mutex>
 #include <shared_mutex>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -1257,107 +1259,28 @@ PFN_vkVoidFunction AdapterProc(const char* name) {
   return nullptr;
 }
 
-bool NameInList(const char* name, const char* const* names,
-                std::size_t count) {
-  return name != nullptr &&
-         std::any_of(names, names + count, [name](const char* candidate) {
-           return std::strcmp(name, candidate) == 0;
-         });
-}
-
-// Device commands wrapped for ETC2/EAC emulation.
-bool IsEtc2DeviceProc(const char* name) {
+// Loader-level names in AdapterProc. The adapter answers these itself; it
+// hands out any other name only when the driver has it too.
+bool IsLoaderAdapterProc(const char* name) {
   static constexpr const char* kNames[] = {
-      "vkCreateImage",          "vkDestroyImage",
-      "vkCreateImageView",      "vkCreateSampler",
-      "vkBindBufferMemory",
-      "vkBindBufferMemory2",    "vkBindBufferMemory2KHR",
-      "vkMapMemory",            "vkMapMemory2",
-      "vkMapMemory2KHR",        "vkUnmapMemory",
-      "vkUnmapMemory2",         "vkUnmapMemory2KHR",
-      "vkFreeMemory",           "vkDestroyBuffer",
-      "vkCmdCopyBufferToImage", "vkCmdCopyBufferToImage2",
-      "vkCmdCopyImage",         "vkCmdCopyImage2",
-      "vkCmdCopyImage2KHR",
-      "vkCmdCopyBufferToImage2KHR", "vkCmdExecuteCommands",
-      "vkCmdPipelineBarrier",   "vkCmdPipelineBarrier2",
-      "vkCmdPipelineBarrier2KHR", "vkCmdWaitEvents",
-      "vkCmdWaitEvents2",       "vkCmdWaitEvents2KHR",
-      "vkCmdSetEvent2",         "vkCmdSetEvent2KHR",
-      "vkCmdCopyImageToBuffer", "vkCmdCopyImageToBuffer2",
-      "vkCmdCopyImageToBuffer2KHR", "vkCmdBlitImage",
-      "vkCmdBlitImage2",        "vkCmdBlitImage2KHR",
-      "vkDestroySampler",       "vkDestroyImageView",
-      "vkCreateDescriptorSetLayout",
-      "vkUpdateDescriptorSets", "vkCmdPushDescriptorSetKHR",
-      "vkCmdPushDescriptorSet",
-      "vkCreateDescriptorUpdateTemplate",
-      "vkCreateDescriptorUpdateTemplateKHR",
-      "vkDestroyDescriptorUpdateTemplate",
-      "vkDestroyDescriptorUpdateTemplateKHR",
-      "vkUpdateDescriptorSetWithTemplate",
-      "vkUpdateDescriptorSetWithTemplateKHR",
-      "vkCmdPushDescriptorSetWithTemplateKHR",
-      "vkCmdPushDescriptorSetWithTemplate",
+      "vkCreateInstance",
+      "vkDestroyInstance",
+      "vkCreateAndroidSurfaceKHR",
+      "vkDestroySurfaceKHR",
+      "vkEnumerateInstanceExtensionProperties",
+      "vkEnumerateInstanceLayerProperties",
+      "vkGetInstanceProcAddr",
+      "vkGetDeviceProcAddr",
+      "vkCreateDevice",
   };
-  return NameInList(name, kNames, sizeof(kNames) / sizeof(kNames[0]));
+  return std::any_of(std::begin(kNames), std::end(kNames),
+                     [name](const char* candidate) {
+                       return std::strcmp(name, candidate) == 0;
+                     });
 }
 
-// Physical-device queries that report emulated ETC2/EAC support.
-bool IsEtc2PhysicalDeviceProc(const char* name) {
-  static constexpr const char* kNames[] = {
-      "vkGetPhysicalDeviceFeatures",
-      "vkGetPhysicalDeviceFeatures2",
-      "vkGetPhysicalDeviceFeatures2KHR",
-      "vkGetPhysicalDeviceFormatProperties",
-      "vkGetPhysicalDeviceFormatProperties2",
-      "vkGetPhysicalDeviceFormatProperties2KHR",
-      "vkGetPhysicalDeviceImageFormatProperties",
-      "vkGetPhysicalDeviceImageFormatProperties2",
-      "vkGetPhysicalDeviceImageFormatProperties2KHR",
-  };
-  return NameInList(name, kNames, sizeof(kNames) / sizeof(kNames[0]));
-}
-
-bool IsDeviceAdapterProc(const char* name) {
-  return name != nullptr &&
-         (IsEtc2DeviceProc(name) ||
-          std::strcmp(name, "vkDestroyDevice") == 0 ||
-          std::strcmp(name, "vkGetDeviceQueue") == 0 ||
-          std::strcmp(name, "vkGetDeviceQueue2") == 0 ||
-          std::strcmp(name, "vkCreateSwapchainKHR") == 0 ||
-          std::strcmp(name, "vkDestroySwapchainKHR") == 0 ||
-          std::strcmp(name, "vkAcquireNextImageKHR") == 0 ||
-          std::strcmp(name, "vkAcquireNextImage2KHR") == 0 ||
-          std::strcmp(name, "vkWaitForFences") == 0 ||
-          std::strcmp(name, "vkResetFences") == 0 ||
-          std::strcmp(name, "vkCreateCommandPool") == 0 ||
-          std::strcmp(name, "vkCmdPipelineBarrier") == 0 ||
-          std::strcmp(name, "vkCmdPipelineBarrier2") == 0 ||
-          std::strcmp(name, "vkCmdPipelineBarrier2KHR") == 0 ||
-          std::strcmp(name, "vkResetCommandPool") == 0 ||
-          std::strcmp(name, "vkGetQueryPoolResults") == 0 ||
-          std::strcmp(name, "vkAllocateCommandBuffers") == 0 ||
-          std::strcmp(name, "vkFreeCommandBuffers") == 0 ||
-          std::strcmp(name, "vkDestroyCommandPool") == 0 ||
-          std::strcmp(name, "vkBeginCommandBuffer") == 0 ||
-          std::strcmp(name, "vkEndCommandBuffer") == 0 ||
-          std::strcmp(name, "vkResetCommandBuffer") == 0 ||
-          std::strcmp(name, "vkWaitSemaphores") == 0 ||
-          std::strcmp(name, "vkWaitSemaphoresKHR") == 0 ||
-          std::strcmp(name, "vkQueueSubmit") == 0 ||
-          std::strcmp(name, "vkQueueSubmit2") == 0 ||
-          std::strcmp(name, "vkQueueSubmit2KHR") == 0 ||
-          std::strcmp(name, "vkQueueBindSparse") == 0 ||
-          std::strcmp(name, "vkQueueWaitIdle") == 0 ||
-          std::strcmp(name, "vkDeviceWaitIdle") == 0 ||
-          std::strcmp(name, "vkQueuePresentKHR") == 0 ||
-          std::strcmp(name, "vkDestroyImageView") == 0 ||
-          std::strcmp(name, "vkCreateFramebuffer") == 0 ||
-          std::strcmp(name, "vkDestroyFramebuffer") == 0 ||
-          std::strcmp(name, "vkCreateRenderPass") == 0 ||
-          std::strcmp(name, "vkDestroyRenderPass") == 0 ||
-          std::strcmp(name, "vkCmdBeginRenderPass") == 0);
+bool IsPhysicalDeviceProc(const char* name) {
+  return std::string_view(name).rfind("vkGetPhysicalDevice", 0) == 0;
 }
 
 bool IsGlobalAdapterProc(const char* name) {
@@ -2676,7 +2599,7 @@ vkGetInstanceProcAddr(VkInstance instance, const char* name) {
   }
   if (const PFN_vkVoidFunction adapter = AdapterProc(name);
       adapter != nullptr) {
-    if ((IsDeviceAdapterProc(name) || IsEtc2PhysicalDeviceProc(name)) &&
+    if (!IsLoaderAdapterProc(name) &&
         HostInstanceProc(instance, name) == nullptr) {
       return nullptr;
     }
@@ -2699,10 +2622,12 @@ VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL vkGetDeviceProcAddr(VkDevice device,
       profiled != nullptr) {
     return host != nullptr ? profiled : nullptr;
   }
-  if (!IsDeviceAdapterProc(name)) {
+  if (host == nullptr || IsLoaderAdapterProc(name) ||
+      IsPhysicalDeviceProc(name)) {
     return host;
   }
-  return host != nullptr ? AdapterProc(name) : nullptr;
+  const PFN_vkVoidFunction adapter = AdapterProc(name);
+  return adapter != nullptr ? adapter : host;
 }
 
 VKAPI_ATTR VkResult VKAPI_CALL vkCreateDevice(

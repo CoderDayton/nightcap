@@ -120,10 +120,7 @@ void SecureClear(std::vector<std::uint8_t>* bytes) {
   if (bytes == nullptr) {
     return;
   }
-  volatile std::uint8_t* data = bytes->empty() ? nullptr : bytes->data();
-  for (std::size_t index = 0; index < bytes->size(); ++index) {
-    data[index] = 0;
-  }
+  explicit_bzero(bytes->data(), bytes->size());
   bytes->clear();
 }
 
@@ -901,18 +898,25 @@ void VulkanTextOverlayCompositor::DestroySwapchain(VkDevice device,
   state->swapchains.erase(iterator);
 }
 
-VkResult VulkanTextOverlayCompositor::QueueSubmit(
-    VkQueue queue, std::uint32_t submit_count, const VkSubmitInfo* submits,
-    VkFence fence, PFN_vkQueueSubmit fallback) {
+// Calls the host's queue function, under the queue lock when the overlay
+// shares that queue.
+template <typename Fn, typename... Args>
+VkResult VulkanTextOverlayCompositor::CallQueue(Fn fallback, VkQueue queue,
+                                                Args... args) {
   if (fallback == nullptr) {
     return VK_ERROR_INITIALIZATION_FAILED;
   }
   if (impl_ == nullptr || queue == VK_NULL_HANDLE) {
-    return fallback(queue, submit_count, submits, fence);
+    return fallback(queue, args...);
   }
-  return impl_->CallWithSharedQueueIfNeeded(queue, [&] {
-    return fallback(queue, submit_count, submits, fence);
-  });
+  return impl_->CallWithSharedQueueIfNeeded(
+      queue, [&] { return fallback(queue, args...); });
+}
+
+VkResult VulkanTextOverlayCompositor::QueueSubmit(
+    VkQueue queue, std::uint32_t submit_count, const VkSubmitInfo* submits,
+    VkFence fence, PFN_vkQueueSubmit fallback) {
+  return CallQueue(fallback, queue, submit_count, submits, fence);
 }
 
 void VulkanTextOverlayCompositor::WithQueue(
@@ -930,43 +934,19 @@ void VulkanTextOverlayCompositor::WithQueue(
 VkResult VulkanTextOverlayCompositor::QueueSubmit2(
     VkQueue queue, std::uint32_t submit_count, const VkSubmitInfo2* submits,
     VkFence fence, PFN_vkQueueSubmit2 fallback) {
-  if (fallback == nullptr) {
-    return VK_ERROR_INITIALIZATION_FAILED;
-  }
-  if (impl_ == nullptr || queue == VK_NULL_HANDLE) {
-    return fallback(queue, submit_count, submits, fence);
-  }
-  return impl_->CallWithSharedQueueIfNeeded(queue, [&] {
-    return fallback(queue, submit_count, submits, fence);
-  });
+  return CallQueue(fallback, queue, submit_count, submits, fence);
 }
 
 VkResult VulkanTextOverlayCompositor::QueueBindSparse(
     VkQueue queue, std::uint32_t bind_info_count,
     const VkBindSparseInfo* bind_info, VkFence fence,
     PFN_vkQueueBindSparse fallback) {
-  if (fallback == nullptr) {
-    return VK_ERROR_INITIALIZATION_FAILED;
-  }
-  if (impl_ == nullptr || queue == VK_NULL_HANDLE) {
-    return fallback(queue, bind_info_count, bind_info, fence);
-  }
-  return impl_->CallWithSharedQueueIfNeeded(queue, [&] {
-    return fallback(queue, bind_info_count, bind_info, fence);
-  });
+  return CallQueue(fallback, queue, bind_info_count, bind_info, fence);
 }
 
 VkResult VulkanTextOverlayCompositor::QueueWaitIdle(
     VkQueue queue, PFN_vkQueueWaitIdle fallback) {
-  if (fallback == nullptr) {
-    return VK_ERROR_INITIALIZATION_FAILED;
-  }
-  if (impl_ == nullptr || queue == VK_NULL_HANDLE) {
-    return fallback(queue);
-  }
-  return impl_->CallWithSharedQueueIfNeeded(queue, [&] {
-    return fallback(queue);
-  });
+  return CallQueue(fallback, queue);
 }
 
 VkResult VulkanTextOverlayCompositor::DeviceWaitIdle(
