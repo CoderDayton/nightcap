@@ -5,6 +5,8 @@ Release notes on GitHub are taken from the matching section here.
 
 ## [Unreleased]
 
+## [0.7.1] - 2026-12-20
+
 ### Overlays
 
 - **Show Server Location** in Nightcap's taskbar and app menu, or `mocktail --show-location`, shows the
@@ -926,7 +928,8 @@ First Nightcap release, forked from komaruworld/mocktail.
 - The FMOD output-device bridge is optional, so the updater no longer fails without it.
 - The AppImage build no longer fails on stale checksums for the slimmed Arch packages.
 
-[Unreleased]: https://github.com/CoderDayton/nightcap/compare/v0.7.0...HEAD
+[Unreleased]: https://github.com/CoderDayton/nightcap/compare/v0.7.1...HEAD
+[0.7.1]: https://github.com/CoderDayton/nightcap/releases/tag/v0.7.1
 [0.7.0]: https://github.com/CoderDayton/nightcap/releases/tag/v0.7.0
 [0.6.1]: https://github.com/CoderDayton/nightcap/releases/tag/v0.6.1
 [0.6.0]: https://github.com/CoderDayton/nightcap/releases/tag/v0.6.0

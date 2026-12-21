@@ -53,6 +53,16 @@
     <binary>mocktail</binary>
   </provides>
   <releases>
+    <release version="0.7.1" date="2026-12-20">
+      <description>
+        <ul>
+          <li>Show Server Location brings the location popup back during a game.</li>
+          <li>Roblox gets its desktop tuning, and fewer stalls from networking and logging.</li>
+          <li>The launcher no longer crashes on some Intel and labwc setups.</li>
+          <li>Protection against tampering with the game while it runs.</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.7.0" date="2026-12-18">
       <description>
         <ul>
