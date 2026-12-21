@@ -1,5 +1,7 @@
 #include "update/roblox_library_origin.h"
 
+#include "compat/guest_abi.h"
+
 #include <gtest/gtest.h>
 #include <minizip/zip.h>
 #include <unistd.h>
@@ -8,11 +10,17 @@
 #include <fstream>
 #include <nlohmann/json.hpp>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
 namespace mocktail::update {
 namespace {
+
+std::string Entry(std::string_view library) {
+  return std::string(compat::kGuestLibApkEntryPrefix) +
+         std::string(compat::kGuestAbi) + "/" + std::string(library);
+}
 
 void WriteFile(const std::filesystem::path& path, const std::string& bytes) {
   std::ofstream(path, std::ios::binary | std::ios::trunc) << bytes;
@@ -55,8 +63,8 @@ class RobloxLibraryOriginTest : public ::testing::Test {
     WriteFile(webrtc(), "voice code");
     ASSERT_TRUE(CreateZipWith(apk(), {
         {"AndroidManifest.xml", "manifest"},
-        {"lib/x86_64/libroblox.so", "roblox code"},
-        {"lib/x86_64/librobloxwebrtc.so", "voice code"},
+        {Entry("libroblox.so"), "roblox code"},
+        {Entry("librobloxwebrtc.so"), "voice code"},
     }));
   }
   void TearDown() override { std::filesystem::remove_all(root_); }
@@ -64,7 +72,7 @@ class RobloxLibraryOriginTest : public ::testing::Test {
   std::filesystem::path library() const { return root_ / "libroblox.so"; }
   std::filesystem::path webrtc() const { return root_ / "librobloxwebrtc.so"; }
   std::filesystem::path apk() const {
-    return root_ / "sober_apk" / "split_config.x86_64.apk";
+    return root_ / "sober_apk" / compat::kGuestSplitApkFile;
   }
   std::string Check(std::string certificate = "roblox") const {
     return CheckRobloxLibraryOrigin(
@@ -83,7 +91,7 @@ TEST_F(RobloxLibraryOriginTest, AcceptsLibrariesFromRobloxsApk) {
 
 TEST_F(RobloxLibraryOriginTest, RefusesAChangedLibrary) {
   WriteFile(library(), "roblox code, patched");
-  EXPECT_NE(Check().find("is not Roblox's lib/x86_64/libroblox.so"),
+  EXPECT_NE(Check().find("is not Roblox's " + Entry("libroblox.so")),
             std::string::npos);
 }
 
@@ -99,7 +107,7 @@ TEST_F(RobloxLibraryOriginTest, AcceptsAMissingVoiceLibrary) {
 
 TEST_F(RobloxLibraryOriginTest, RefusesAVoiceLibraryTheApkLacks) {
   std::filesystem::remove(apk());
-  ASSERT_TRUE(CreateZipWith(apk(), {{"lib/x86_64/libroblox.so", "roblox code"}}));
+  ASSERT_TRUE(CreateZipWith(apk(), {{Entry("libroblox.so"), "roblox code"}}));
   EXPECT_NE(Check().find("is not in the Roblox APK"), std::string::npos);
 }
 
