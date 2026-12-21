@@ -8,6 +8,7 @@ Release notes on GitHub are taken from the matching section here.
 ### Sign-in
 
 - Signing in no longer freezes the window while your account is looked up on a slow connection.
+- Signing in after starting signed out no longer fails with "BrowserTrackerID is missing or invalid".
 
 ### Input
 
