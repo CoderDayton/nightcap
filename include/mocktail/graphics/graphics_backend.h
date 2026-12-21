@@ -20,16 +20,9 @@ enum class CapabilityState {
   kReady,
 };
 
-enum class HardwareAcceleration {
-  kUnknown = 0,
-  kSoftware,
-  kHardware,
-};
-
 struct BackendCapability {
   GraphicsBackendKind backend = GraphicsBackendKind::kAngleVulkan;
   CapabilityState state = CapabilityState::kUnavailable;
-  HardwareAcceleration acceleration = HardwareAcceleration::kUnknown;
   std::string detail;
 };
 

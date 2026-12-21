@@ -280,7 +280,6 @@ ProfileLookupResult FindBuildProfile(const std::string& manifest_path,
         allow_host_constructor_replay->get<bool>(),
         fullscreen_setter_rva,
         fmod_output_device_bridge,
-        std::nullopt,
         reason->get_ref<const std::string&>(),
     };
   }

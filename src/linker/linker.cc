@@ -26,7 +26,6 @@
 #include <mutex>
 #include <string_view>
 #include <unordered_map>
-#include <unordered_set>
 
 #ifdef MOCKTAIL_USE_BIONIC_LINKER
 #include <mcpelauncher/linker.h>
@@ -45,7 +44,6 @@ std::unordered_map<std::string, LibraryHandle> g_symbol_table;
 // Synthetic exports retain ownership per Android SONAME.
 std::unordered_map<std::string, SymbolMap> g_synthetic_symbols;
 std::unordered_map<std::string, LibraryHandle> g_synthetic_libraries;
-std::unordered_set<LibraryHandle> g_synthetic_handles;
 
 SymbolMap g_legacy_bionic_symbols;
 
@@ -617,7 +615,6 @@ LibraryHandle AddSyntheticLibrary(const std::string& soname,
   {
     std::lock_guard<std::mutex> lock(g_registry_mutex);
     g_synthetic_libraries[soname] = handle;
-    g_synthetic_handles.insert(handle);
     g_symbol_table[soname] = handle;
   }
   std::cout << "  [linker] Registered synthetic library '" << soname
@@ -796,34 +793,6 @@ void* ResolveSymbol(LibraryHandle handle, const std::string& symbol_name) {
 #endif
 
   return sym;
-}
-
-void UnloadLibrary(LibraryHandle handle) {
-  if (!handle) {
-    return;
-  }
-
-  bool synthetic = false;
-  {
-    std::lock_guard<std::mutex> lock(g_registry_mutex);
-    synthetic = g_synthetic_handles.erase(handle) != 0;
-    RemoveHandleFromRegistry(handle);
-  }
-
-#ifdef MOCKTAIL_USE_BIONIC_LINKER
-  if (synthetic) {
-    ::linker::unload_library(handle);
-  } else {
-    ::linker::dlclose(handle);
-  }
-#else
-  static_cast<void>(synthetic);
-  ::dlclose(handle);
-#endif
-}
-
-const std::unordered_map<std::string, LibraryHandle>& GetSymbolTable() {
-  return g_symbol_table;
 }
 
 }  // namespace linker

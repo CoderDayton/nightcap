@@ -37,7 +37,7 @@ class SharedLibrary final {
 
 BackendCapability Unavailable(std::string detail) {
   return {GraphicsBackendKind::kAngleVulkan, CapabilityState::kUnavailable,
-          HardwareAcceleration::kUnknown, std::move(detail)};
+          std::move(detail)};
 }
 
 std::string DlErrorFor(const char* library_kind, const std::string& path) {
@@ -111,7 +111,6 @@ BackendCapability InspectAngleLibraries(const AngleProbeOptions& options) {
     return Unavailable("EGL library does not support EGL_ANGLE_platform_angle");
   }
   return {GraphicsBackendKind::kAngleVulkan, CapabilityState::kLoadable,
-          HardwareAcceleration::kUnknown,
           "ANGLE EGL/GLES entry points available"};
 }
 

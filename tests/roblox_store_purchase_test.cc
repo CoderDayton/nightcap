@@ -22,8 +22,6 @@ struct FinishedPurchase {
 };
 
 std::vector<FinishedPurchase>* g_finished = nullptr;
-std::vector<std::string>* g_opened = nullptr;
-bool g_open_result = true;
 
 std::string Utf(JNIEnv* env, jstring value) {
   const char* chars = env->GetStringUTFChars(value, nullptr);

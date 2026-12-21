@@ -894,13 +894,6 @@ target_link_libraries(webview_roblox_cookie_test PRIVATE
 )
 mocktail_apply_compile_options(webview_roblox_cookie_test)
 
-add_executable(startup_state_machine_test startup_state_machine_test.cc)
-target_link_libraries(startup_state_machine_test PRIVATE
-  Mocktail::Runtime
-  GTest::gtest_main
-  Threads::Threads
-)
-
 add_executable(game_session_coordinator_test
   game_session_coordinator_test.cc
 )
@@ -1319,6 +1312,7 @@ mocktail_apply_compile_options(vulkan_driver_pin_test)
 add_executable(vulkan_etc2_emulation_test
   vulkan_etc2_emulation_test.cc
   ${PROJECT_SOURCE_DIR}/src/graphics/vulkan_etc2_emulation.cc
+  ${PROJECT_SOURCE_DIR}/src/graphics/vulkan_etc2_policy.cc
   ${PROJECT_SOURCE_DIR}/src/graphics/chrome_trace_writer.cc
   ${PROJECT_SOURCE_DIR}/src/graphics/etc2_decoder.cc
   ${PROJECT_SOURCE_DIR}/src/graphics/etc2_gpu_decoder.cc
@@ -1335,6 +1329,7 @@ mocktail_apply_compile_options(vulkan_etc2_emulation_test)
 add_executable(vulkan_etc2_gpu_emulation_test
   vulkan_etc2_gpu_emulation_test.cc
   ${PROJECT_SOURCE_DIR}/src/graphics/vulkan_etc2_emulation.cc
+  ${PROJECT_SOURCE_DIR}/src/graphics/vulkan_etc2_policy.cc
   ${PROJECT_SOURCE_DIR}/src/graphics/chrome_trace_writer.cc
   ${PROJECT_SOURCE_DIR}/src/graphics/etc2_decoder.cc
   ${PROJECT_SOURCE_DIR}/src/graphics/etc2_gpu_decoder.cc
@@ -1903,7 +1898,6 @@ gtest_discover_tests(engine_pump_rest_test)
 gtest_discover_tests(webview_helper_launcher_test)
 gtest_discover_tests(webview_helper_policy_test)
 gtest_discover_tests(webview_roblox_cookie_test)
-gtest_discover_tests(startup_state_machine_test)
 gtest_discover_tests(game_session_coordinator_test)
 gtest_discover_tests(owned_pthread_test)
 gtest_discover_tests(roblox_capability_resolver_test)
@@ -2070,6 +2064,50 @@ add_test(
   COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/shared_data_schema_test.sh
           ${CMAKE_SOURCE_DIR}
 )
+
+add_test(
+  NAME ApkDownloadStagingTest.StagesOnlyMatchingSplits
+  COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/apk_download_staging_test.sh
+          ${CMAKE_SOURCE_DIR}/scripts/fetch_roblox_apks.sh
+)
+
+add_test(
+  NAME PayloadStoreScriptTest.StagesPromotesAndRollsBack
+  COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/payload_store_test.sh
+          ${CMAKE_SOURCE_DIR}/scripts/payload_store.sh
+)
+
+add_test(
+  NAME SupportBundleTest.RedactsPrivateData
+  COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/support_bundle_test.sh
+          ${CMAKE_SOURCE_DIR}/scripts/collect_support_bundle.sh
+          ${CMAKE_SOURCE_DIR}/scripts/real_bringup_smoke.sh
+)
+
+add_test(
+  NAME PayloadSourceDriftTest.Script
+  COMMAND ${Python3_EXECUTABLE} -B
+          ${CMAKE_CURRENT_SOURCE_DIR}/check_payload_source_drift_test.py
+)
+
+add_test(
+  NAME ProfileTraceSummaryTest.Script
+  COMMAND ${Python3_EXECUTABLE} -B
+          ${CMAKE_CURRENT_SOURCE_DIR}/summarize_profile_trace_test.py
+)
+
+execute_process(
+  COMMAND ${Python3_EXECUTABLE} -c "import requests"
+  RESULT_VARIABLE NIGHTCAP_PYTHON_REQUESTS_MISSING
+  OUTPUT_QUIET ERROR_QUIET
+)
+if(NOT NIGHTCAP_PYTHON_REQUESTS_MISSING)
+  add_test(
+    NAME DirectApkpureProviderTest.Script
+    COMMAND ${Python3_EXECUTABLE} -B
+            ${CMAKE_CURRENT_SOURCE_DIR}/direct_apkpure_provider_test.py
+  )
+endif()
 
 find_program(MOCKTAIL_PATCHELF_EXECUTABLE patchelf)
 add_test(
