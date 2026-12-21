@@ -16,8 +16,9 @@ def main():
         runtime = root / "runtime"
         runtime.mkdir(mode=0o700)
         with (root / "xvfb.log").open("w+") as log:
+            # Xvfb 26 confines the pointer to a 1280x1024 monitor at any size.
             server = subprocess.Popen(
-                [xvfb, "-displayfd", "1", "-screen", "0", "3840x1080x24",
+                [xvfb, "-displayfd", "1", "-screen", "0", "1280x1024x24",
                  "-nolisten", "tcp", "-noreset"], stdout=subprocess.PIPE, stderr=log,
             )
             try:
