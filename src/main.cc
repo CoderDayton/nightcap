@@ -55,7 +55,6 @@
 #include "runtime/launcher.h"
 #include "runtime/luau_codegen_switch.h"
 #include "runtime/memory_limit.h"
-#include "runtime/incompatible_software.h"
 #include "runtime/owned_pthread.h"
 #include "runtime/payload_update_preflight.h"
 #include "update/roblox_library_origin.h"
@@ -283,23 +282,6 @@ void RequestAccountSwitchRestart(void* vm, bool signed_in) {
 
 void LowerThisThreadsPriority() {
   (void)setpriority(PRIO_PROCESS, static_cast<id_t>(syscall(SYS_gettid)), 19);
-}
-
-void StartIncompatibleSoftwareWatch(std::filesystem::path data_home) {
-  const bool started = mocktail::runtime::StartDetachedThread(
-      [data_home = std::move(data_home)] {
-    LowerThisThreadsPriority();
-    while (true) {
-      const std::string found =
-          mocktail::runtime::FindIncompatibleSoftware("/proc", data_home);
-      if (!found.empty()) CloseGameFor(found);
-      std::this_thread::sleep_for(std::chrono::seconds(10));
-    }
-  });
-  if (!started) {
-    std::cerr << "[FATAL] cannot start the incompatible software check\n";
-    std::_Exit(EXIT_FAILURE);
-  }
 }
 
 // Runs beside startup and closes the game if the Roblox libraries are not
@@ -2134,11 +2116,6 @@ int main(int argc, char* argv[]) {
         &memory_limit_watchdog);
   }
   if (command_line.options.mode == mocktail::runtime::CommandMode::kRun) {
-    const std::string xdg_data_home = environment.GetOr("XDG_DATA_HOME", "");
-    StartIncompatibleSoftwareWatch(
-        !xdg_data_home.empty() && xdg_data_home.front() == '/'
-            ? std::filesystem::path(xdg_data_home)
-            : paths.home() / ".local/share");
     std::error_code library_error;
     StartRobloxLibraryOriginCheck(std::filesystem::absolute(
         runtime_config.config.roblox_library_path(), library_error));
