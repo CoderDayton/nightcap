@@ -232,6 +232,7 @@ class SdlPointerCaptureBackend final : public PointerCaptureBackend {
   float capture_anchor_y_ = 0.0f;
   std::optional<PointerPosition> press_anchor_;
   bool relative_mode_ = false;
+  bool center_wait_spent_ = false;
   bool pointer_centered_ = false;
   bool capture_anchor_valid_ = false;
   bool anchor_centered_ = false;

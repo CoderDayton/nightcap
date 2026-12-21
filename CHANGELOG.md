@@ -5,6 +5,10 @@ Release notes on GitHub are taken from the matching section here.
 
 ## [Unreleased]
 
+### Input
+
+- The cursor is centered again when a game locks it on niri, even when frames are slow to render.
+
 ## [0.7.1] - 2026-12-20
 
 ### Overlays

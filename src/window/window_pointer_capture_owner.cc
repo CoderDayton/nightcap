@@ -13,11 +13,15 @@
 #include <tuple>
 
 #include "window/host_surface_commit_gate.h"
+#include "window/wayland_commit_wait.h"
 
 namespace mocktail {
 namespace window {
 
 namespace {
+
+// Ends when the queued frames do. 250 ms was too short for four 66 ms frames.
+constexpr std::chrono::milliseconds kCenterWarpWait{500};
 
 // ClearQuery may be called by teardown reached from the native query itself.
 // Such a call owns the in-flight marker and must not wait for its own stack to
@@ -496,13 +500,32 @@ bool SdlPointerCaptureBackend::Apply(bool relative_mode, CursorShape cursor,
     return false;
   }
 
+  // Only for centering: any other warp goes where the locked pointer already is.
+  const bool wait_to_center = relative_mode && center_pointer &&
+                              !pointer_centered_ && !center_wait_spent_ &&
+                              ShowsCursorWhileCaptured() &&
+                              NightcapRunsOnNiri();
+  const auto wait_deadline = std::chrono::steady_clock::now() + kCenterWarpWait;
   // Leaving relative mode makes SDL warp the pointer, which commits the
   // window surface on Wayland compositors without wp_pointer_warp_v1.
   HostSurfaceCommitGate::MainThreadScope commit_scope(
-      ProcessHostSurfaceCommitGate());
+      ProcessHostSurfaceCommitGate(),
+      wait_to_center ? kCenterWarpWait
+                     : HostSurfaceCommitGate::kMainThreadWait);
   // Read whenever relative mode or the cursor changes, so it is set first.
   SDL_SetHint(SDL_HINT_MOUSE_RELATIVE_CURSOR_VISIBLE,
               relative_mode && cursor != CursorShape::kHidden ? "1" : "0");
+  if (wait_to_center) {
+    // A refused lock is retried on every pump; those retries must not wait.
+    center_wait_spent_ = true;
+    if (commit_scope.owns_lock()) {
+      NightcapWaitForSurfaceCommits(
+          window, std::chrono::duration_cast<std::chrono::milliseconds>(
+                      wait_deadline - std::chrono::steady_clock::now()));
+    } else {
+      std::fprintf(stderr, "[cursor] centering without waiting: present stuck\n");
+    }
+  }
   if (relative_mode && !relative_mode_) {
     // The press point, not the current state: later motion in the same event
     // batch has already moved SDL's pointer.
@@ -589,7 +612,9 @@ bool SdlPointerCaptureBackend::Apply(bool relative_mode, CursorShape cursor,
     SDL_PushEvent(&motion);
   }
   relative_mode_ = relative_mode;
-  if (!relative_mode_) {
+  if (relative_mode_) {
+    center_wait_spent_ = false;
+  } else {
     capture_anchor_valid_ = false;
   }
   if (cursor == CursorShape::kHidden) {
