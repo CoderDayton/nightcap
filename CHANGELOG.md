@@ -26,6 +26,13 @@ Release notes on GitHub are taken from the matching section here.
 - The launcher draws with GTK's GL renderer, so it no longer crashes on some Intel and labwc setups.
   Setting `GSK_RENDERER` still picks another one.
 
+### Security
+
+- Other programs can no longer read or change the game while it runs.
+- Outside code can no longer be loaded into the game.
+- The game closes if its Roblox files have been modified.
+- The game doesn't run beside software known to be incompatible with it.
+
 ## [0.7.0] - 2026-12-18
 
 ### VR

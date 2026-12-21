@@ -503,6 +503,15 @@ target_compile_definitions(native_update_test PRIVATE
   MOCKTAIL_TEST_SOURCE_DIR="${PROJECT_SOURCE_DIR}"
 )
 
+add_executable(roblox_library_origin_test roblox_library_origin_test.cc)
+target_link_libraries(roblox_library_origin_test PRIVATE
+  Mocktail::Update
+  GTest::gtest_main
+)
+target_compile_definitions(roblox_library_origin_test PRIVATE
+  MOCKTAIL_TEST_SOURCE_DIR="${PROJECT_SOURCE_DIR}"
+)
+
 add_executable(roblox_update_offer_test roblox_update_offer_test.cc)
 target_link_libraries(roblox_update_offer_test PRIVATE
   Mocktail::Update
@@ -717,6 +726,12 @@ target_link_libraries(roblox_cursor_hook_test PRIVATE
 add_executable(roblox_http_failure_body_hook_test
   roblox_http_failure_body_hook_test.cc)
 target_link_libraries(roblox_http_failure_body_hook_test PRIVATE
+  Mocktail::Runtime
+  GTest::gtest_main
+)
+
+add_executable(incompatible_software_test incompatible_software_test.cc)
+target_link_libraries(incompatible_software_test PRIVATE
   Mocktail::Runtime
   GTest::gtest_main
 )
@@ -1844,6 +1859,8 @@ gtest_discover_tests(payload_update_preflight_test)
 gtest_discover_tests(apk_provider_test)
 gtest_discover_tests(pinned_apk_provider_test)
 gtest_discover_tests(native_update_test)
+gtest_discover_tests(roblox_library_origin_test)
+gtest_discover_tests(incompatible_software_test)
 gtest_discover_tests(roblox_update_offer_test)
 gtest_discover_tests(compatibility_catalog_test)
 gtest_discover_tests(support_bundle_runtime_test)

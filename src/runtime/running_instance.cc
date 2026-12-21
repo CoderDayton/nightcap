@@ -111,6 +111,116 @@ std::optional<LaunchCommand> ReadLaunchCommand(pid_t pid) {
                        std::move(working_directory)};
 }
 
+namespace {
+
+std::optional<std::vector<std::string>>& RememberedEnvironment() {
+  static std::optional<std::vector<std::string>> environment;
+  return environment;
+}
+
+}  // namespace
+
+void RememberOwnLaunchEnvironment() {
+  bool read = false;
+  const std::string variables = ReadProcFile("/proc/self/environ", &read);
+  if (read) {
+    RememberedEnvironment() = ParseProcEnvironment(variables);
+  }
+}
+
+std::optional<LaunchCommand> OwnLaunchCommand() {
+  const std::optional<std::vector<std::string>>& remembered =
+      RememberedEnvironment();
+  if (!remembered.has_value()) {
+    return ReadLaunchCommand(getpid());
+  }
+  bool read_arguments = false;
+  const std::string cmdline =
+      ReadProcFile("/proc/self/cmdline", &read_arguments);
+  std::error_code cwd_error;
+  std::filesystem::path working_directory =
+      std::filesystem::read_symlink("/proc/self/cwd", cwd_error);
+  if (!read_arguments || cmdline.empty() || cwd_error) {
+    return std::nullopt;
+  }
+  return LaunchCommand{ParseProcArguments(cmdline), *remembered,
+                       std::move(working_directory)};
+}
+
+std::optional<std::vector<std::string>> EnvironmentWithoutLoaderInjection(
+    char* const* environment) {
+  std::vector<std::string> kept;
+  bool dropped = false;
+  for (char* const* entry = environment; entry != nullptr && *entry != nullptr;
+       ++entry) {
+    const std::string_view variable(*entry);
+    if (variable.rfind("LD_PRELOAD=", 0) == 0 ||
+        variable.rfind("LD_AUDIT=", 0) == 0) {
+      dropped = true;
+    } else {
+      kept.emplace_back(variable);
+    }
+  }
+  if (!dropped) {
+    return std::nullopt;
+  }
+  return kept;
+}
+
+std::filesystem::path RestartRequestPath(
+    const std::filesystem::path& lock_file) {
+  std::filesystem::path path = lock_file;
+  path += ".restart";
+  return path;
+}
+
+bool WriteRestartRequest(const std::filesystem::path& lock_file, pid_t pid,
+                         std::string* error) {
+  const std::filesystem::path path = RestartRequestPath(lock_file);
+  const int descriptor =
+      open(path.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW | O_CLOEXEC,
+           0600);
+  if (descriptor < 0) {
+    *error = "cannot ask Nightcap to restart: " +
+             std::string(std::strerror(errno));
+    return false;
+  }
+  const std::string text = std::to_string(pid);
+  const bool written =
+      write(descriptor, text.data(), text.size()) ==
+      static_cast<ssize_t>(text.size());
+  const int write_error = errno;
+  close(descriptor);
+  if (!written) {
+    unlink(path.c_str());
+    *error = "cannot ask Nightcap to restart: " +
+             std::string(std::strerror(write_error));
+    return false;
+  }
+  return true;
+}
+
+bool TakeRestartRequest(const std::filesystem::path& lock_file) {
+  const std::filesystem::path path = RestartRequestPath(lock_file);
+  const int descriptor = open(path.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+  if (descriptor < 0) {
+    return false;
+  }
+  struct stat status{};
+  char text[32];
+  const bool owned =
+      fstat(descriptor, &status) == 0 && status.st_uid == geteuid();
+  const ssize_t length = read(descriptor, text, sizeof(text));
+  close(descriptor);
+  const bool mine = owned && length > 0 &&
+                    std::string_view(text, static_cast<std::size_t>(length)) ==
+                        std::to_string(getpid());
+  if (mine) {
+    unlink(path.c_str());
+  }
+  return mine;
+}
+
 bool CanRestartFromSettings(const Environment& environment) {
   return !environment.HasNonEmpty("FLATPAK_ID");
 }
@@ -188,6 +298,46 @@ bool StopInstance(const std::filesystem::path& lock_file,
     std::this_thread::sleep_for(std::chrono::milliseconds(50));
   }
   return true;
+}
+
+// The game removes the request as it takes it, still holding its lock, and
+// releases the lock only when it starts again.
+bool AskInstanceToRestart(const std::filesystem::path& lock_file,
+                          const RunningInstance& instance,
+                          std::chrono::milliseconds timeout,
+                          std::string* error) {
+  if (!WriteRestartRequest(lock_file, instance.pid, error)) {
+    return false;
+  }
+  const std::filesystem::path request = RestartRequestPath(lock_file);
+  if (kill(instance.pid, SIGTERM) != 0) {
+    *error = "cannot close Nightcap: " + std::string(std::strerror(errno));
+    unlink(request.c_str());
+    return false;
+  }
+  const auto deadline = std::chrono::steady_clock::now() + timeout;
+  for (;;) {
+    std::error_code status_error;
+    const bool pending =
+        std::filesystem::symlink_status(request, status_error).type() !=
+        std::filesystem::file_type::not_found;
+    if (!pending) {
+      return true;
+    }
+    if (!FindRunningInstance(lock_file).running) {
+      unlink(request.c_str());
+      *error = "Nightcap closed without starting again. Start it again";
+      return false;
+    }
+    if (std::chrono::steady_clock::now() >= deadline) {
+      unlink(request.c_str());
+      *error = "Nightcap did not close within " +
+               std::to_string(timeout.count() / 1000) +
+               " seconds. If it closes later, start it again";
+      return false;
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+  }
 }
 
 void EnterFolderIfItExists(const std::string& folder) {
@@ -309,8 +459,7 @@ bool RestartRunningInstance(const std::filesystem::path& lock_file,
   const std::optional<LaunchCommand> command =
       instance.running ? ReadLaunchCommand(instance.pid) : std::nullopt;
   if (instance.running && !command.has_value()) {
-    *error = "cannot read how Nightcap was started, so it was left running";
-    return false;
+    return AskInstanceToRestart(lock_file, instance, timeout, error);
   }
   LaunchCommand restart = command.value_or(LaunchCommand{});
   nightcap::launcher::AddSkipLauncher(&restart.environment, environ);
