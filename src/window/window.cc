@@ -1681,8 +1681,22 @@ void MaybeLogProcessSample(std::uint64_t now_ns) {
 // a second. Frame 1 always logs so the first interval has a start.
 constexpr std::uint64_t kNightcapPresentSampleIntervalNs = 5'000'000'000ULL;
 std::atomic<std::uint64_t> g_next_present_sample_ns{0};
+std::atomic<std::uint64_t> g_nightcap_last_present_ns{0};
+std::atomic<std::uint64_t> g_nightcap_worst_frame_ns{0};
+NightcapDrawingGate g_nightcap_drawing_gate;
 
+// worst_ms is the longest gap between two presents since the last sample, so
+// an ordinary log shows hitches that the average hides.
 void MaybeLogPresentSample(int frame, std::uint64_t now_ns) {
+  const std::uint64_t last_ns =
+      g_nightcap_last_present_ns.exchange(now_ns, std::memory_order_relaxed);
+  g_nightcap_drawing_gate.RecordPresent(now_ns);
+  if (last_ns != 0 && now_ns > last_ns &&
+      now_ns - last_ns >
+          g_nightcap_worst_frame_ns.load(std::memory_order_relaxed)) {
+    g_nightcap_worst_frame_ns.store(now_ns - last_ns,
+                                    std::memory_order_relaxed);
+  }
   std::uint64_t due = g_next_present_sample_ns.load(std::memory_order_relaxed);
   if (frame != 1 &&
       (now_ns < due || !g_next_present_sample_ns.compare_exchange_strong(
@@ -1694,9 +1708,19 @@ void MaybeLogPresentSample(int frame, std::uint64_t now_ns) {
     g_next_present_sample_ns.store(now_ns + kNightcapPresentSampleIntervalNs,
                                    std::memory_order_relaxed);
   }
-  fprintf(stderr, "  [perf] present_sample frame=%d monotonic_ns=%llu\n",
-          frame, static_cast<unsigned long long>(now_ns));
+  const std::uint64_t worst_ns =
+      g_nightcap_worst_frame_ns.exchange(0, std::memory_order_relaxed);
+  fprintf(stderr,
+          "  [perf] present_sample frame=%d monotonic_ns=%llu worst_ms=%.1f\n",
+          frame, static_cast<unsigned long long>(now_ns),
+          static_cast<double>(worst_ns) / 1e6);
   MaybeLogProcessSample(now_ns);
+}
+
+// The fast engine poll takes a whole core, so only a drawing window gets it.
+bool EngineNeedsFastPump(std::uint64_t now_ns) {
+  return UnthrottledPresentationRequested() &&
+         g_nightcap_drawing_gate.IsDrawing(now_ns);
 }
 
 }  // namespace
@@ -2670,8 +2694,17 @@ bool PumpEvents() {
     }
   };
 
+  // Unthrottled, the main loop polls the engine about every 100 us. Input
+  // doesn't need that, and reading the display connection each pass contends
+  // with the render thread.
+  static uint64_t last_os_pump_ns = 0;
+  const uint64_t now_ns = SDL_GetTicksNS();
+  if (!EngineNeedsFastPump(now_ns) || last_os_pump_ns == 0 ||
+      now_ns - last_os_pump_ns >= kProductionInputPumpIntervalNs) {
+    SDL_PumpEvents();
+    last_os_pump_ns = now_ns;
+  }
   SDL_Event event;
-  SDL_PumpEvents();
   while (SDL_PeepEvents(&event, 1, SDL_GETEVENT, SDL_EVENT_FIRST,
                         SDL_EVENT_LAST) > 0) {
     if (event.type != SDL_EVENT_MOUSE_MOTION) {
@@ -2880,7 +2913,9 @@ bool UnthrottledPresentationRequested() {
 }
 
 uint64_t PaceInputPump() {
-  if (!g_state.initialised) {
+  // While drawing unthrottled, RestAfterEnginePump() sets the pace; 240 Hz is
+  // too coarse.
+  if (!g_state.initialised || EngineNeedsFastPump(SDL_GetTicksNS())) {
     return 0;
   }
   if (__builtin_expect(SDL_HasEvents(SDL_EVENT_FIRST, SDL_EVENT_LAST), 0)) {

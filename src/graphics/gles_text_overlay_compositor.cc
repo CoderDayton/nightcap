@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <array>
 #include <cstdio>
+#include <cstring>
 #include <vector>
 
 #include "overlay_layer_slots.h"
@@ -154,11 +155,7 @@ struct SavedGlState {
 
 struct PixelCopy {
   explicit PixelCopy(std::size_t bytes) : pixels(bytes) {}
-  ~PixelCopy() {
-    volatile std::uint8_t *bytes = pixels.data();
-    for (std::size_t i = 0; i < pixels.size(); ++i)
-      bytes[i] = 0;
-  }
+  ~PixelCopy() { explicit_bzero(pixels.data(), pixels.size()); }
   std::vector<std::uint8_t> pixels;
 };
 

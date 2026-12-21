@@ -9,9 +9,21 @@ Release notes on GitHub are taken from the matching section here.
 
 - The left VR menu button no longer toggles Roblox's VR bar twice per press, which made it flicker on and off.
 
+### Sign-in
+
+- Signing in no longer freezes the window while your account is looked up on a slow connection.
+- Signing in after starting signed out no longer fails with "BrowserTrackerID is missing or invalid".
+
 ### Input
 
 - The cursor is centered again when a game locks it on niri, even when frames are slow to render.
+
+### Performance
+
+- With `vsync: off` or `present_mode: immediate`, frame pacing is more even. This uses more CPU than 0.7.0
+  and 0.7.1 did, but only while the window is drawing.
+- Overlays that change often, such as plugin panels, take less time to draw.
+- The `[perf] present_sample` log line now has `worst_ms`, the longest frame since the previous line.
 
 ## [0.7.1] - 2026-12-20
 

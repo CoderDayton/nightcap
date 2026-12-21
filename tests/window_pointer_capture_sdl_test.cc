@@ -168,19 +168,19 @@ TEST_F(WindowPointerCaptureSdlTest, RestoresThePressPositionAfterADrag) {
 TEST_F(WindowPointerCaptureSdlTest, FocusLossDoesNotPullThePointerBack) {
   BeginRightDrag();
   foreign_window_ = XCreateSimpleWindow(
-      display_, DefaultRootWindow(display_), 2100, 100, 800, 600, 0, 0, 0);
+      display_, DefaultRootWindow(display_), 1020, 100, 200, 600, 0, 0, 0);
   ASSERT_NE(foreign_window_, 0UL);
   XMapWindow(display_, foreign_window_);
   XSetInputFocus(display_, foreign_window_, RevertToParent, CurrentTime);
   Pump(false);
   ASSERT_NE(SDL_GetKeyboardFocus(), window_);
-  QueueMotion(2300, 400);
+  QueueMotion(1100, 400);
   Pump(false);
-  ExpectPosition(2300, 400);
+  ExpectPosition(1100, 400);
   Dispatch();
   EXPECT_FALSE(owner_->captured());
   EXPECT_FALSE(SDL_GetWindowRelativeMouseMode(window_));
-  ExpectPosition(2300, 400);
+  ExpectPosition(1100, 400);
 }
 
 // The press and a later move arrive in one batch, so the mouse state read

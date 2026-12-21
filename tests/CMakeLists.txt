@@ -124,14 +124,10 @@ if(MOCKTAIL_ENABLE_VR)
       "$<TARGET_FILE:mocktail_vr_probe>" "$<TARGET_FILE:mocktail_test_openxr_runtime>"
       "$<TARGET_FILE:mocktail>")
   set_tests_properties(OpenXrPreviewContract PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 90)
-  # The checked-in SPIR-V must match shaders/vr. Needs glslc to check.
-  find_program(MOCKTAIL_GLSLC glslc)
-  if(MOCKTAIL_GLSLC)
-    add_test(NAME VrShaders.SpirvMatchesSources
-      COMMAND "${Python3_EXECUTABLE}"
-        "${PROJECT_SOURCE_DIR}/scripts/generate_vr_shaders.py" --check
-        --glslc "${MOCKTAIL_GLSLC}")
-  endif()
+  # The checked-in SPIR-V must come from the current shaders/vr.
+  add_test(NAME VrShaders.SpirvMatchesSources
+    COMMAND "${Python3_EXECUTABLE}"
+      "${PROJECT_SOURCE_DIR}/scripts/generate_vr_shaders.py" --check)
   target_compile_definitions(openxr_backend_test PRIVATE
     "MOCKTAIL_TEST_OPENXR_RUNTIME=\"$<TARGET_FILE:mocktail_test_openxr_runtime>\"")
   add_dependencies(openxr_backend_test mocktail_test_openxr_runtime)
@@ -1922,7 +1918,8 @@ gtest_discover_tests(jnivm_native_text_box_info_test)
 gtest_discover_tests(jnivm_webrtc_audio_manager_test)
 gtest_discover_tests(vulkan_present_observer_test)
 gtest_discover_tests(input_pump_pacer_test)
-gtest_discover_tests(input_pump_pacing_runtime_test)
+gtest_discover_tests(input_pump_pacing_runtime_test
+  PROPERTIES ENVIRONMENT "SDL_VIDEODRIVER=dummy")
 gtest_discover_tests(vulkan_surface_recovery_gate_test)
 gtest_discover_tests(host_surface_commit_gate_test)
 gtest_discover_tests(vulkan_present_progress_gate_test)

@@ -1,6 +1,7 @@
 #ifndef MOCKTAIL_WINDOW_INPUT_PUMP_PACER_H_
 #define MOCKTAIL_WINDOW_INPUT_PUMP_PACER_H_
 
+#include <atomic>
 #include <cstdint>
 #include <limits>
 
@@ -47,6 +48,30 @@ class InputPumpPacer final {
 
   const uint64_t interval_ns_;
   uint64_t next_deadline_ns_ = 0;
+};
+
+// Tells a window that is drawing from a covered or minimised one, which still
+// presents about once a second. Presents and polls come from different threads.
+class NightcapDrawingGate final {
+ public:
+  static constexpr uint64_t kMaxFrameGapNs = 100000000ULL;
+
+  void RecordPresent(uint64_t now_ns) {
+    const uint64_t last_ns =
+        last_present_ns_.exchange(now_ns, std::memory_order_relaxed);
+    if (last_ns != 0 && now_ns - last_ns < kMaxFrameGapNs) {
+      drawing_until_ns_.store(now_ns + kMaxFrameGapNs,
+                              std::memory_order_relaxed);
+    }
+  }
+
+  bool IsDrawing(uint64_t now_ns) const {
+    return now_ns < drawing_until_ns_.load(std::memory_order_relaxed);
+  }
+
+ private:
+  std::atomic<uint64_t> last_present_ns_{0};
+  std::atomic<uint64_t> drawing_until_ns_{0};
 };
 
 }  // namespace window

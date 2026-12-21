@@ -902,7 +902,7 @@ Status RobloxExperienceComposition::AcceptWebViewRobloxCookie(
   if (vm == nullptr) {
     return FailedPrecondition("WebView login has no active VM");
   }
-  const bool was_guest = vm->GetRobloxAuthIdentitySnapshot().user_id <= 0;
+  const bool guest = vm->GetRobloxAuthIdentitySnapshot().user_id <= 0;
   if (!vm->DispatchRobloxCredential(credential.c_str(), credential.size())) {
     return Unavailable("could not store WebView login credential");
   }
@@ -911,21 +911,32 @@ Status RobloxExperienceComposition::AcceptWebViewRobloxCookie(
     web_view_cookie_ = std::move(prepared.cookie);
     web_view_cookie_synchronized_ = true;
     clear_persisted_web_view_cookie_ = false;
-  }
-
-  if (was_guest && vm->GetRobloxAuthIdentitySnapshot().user_id > 0) {
-    const Status close_status = CloseWebSurface();
-    if (!close_status.ok()) {
-      std::fprintf(stderr,
-                   "  [auth] browser sign-in accepted; WebView close failed: "
-                   "%s\n",
-                   close_status.message().c_str());
-    } else {
-      std::fprintf(stderr,
-                   "  [auth] browser sign-in accepted into the running VM\n");
-    }
+    if (guest) sign_in_logical_generation_ = web_surface_logical_generation_;
   }
   return Status::Ok();
+}
+
+void RobloxExperienceComposition::CloseSignedInWebSurface() {
+  uint64_t generation = 0;
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (sign_in_logical_generation_ == 0) return;
+    jnivm::VM* vm = jnivm::VM::FromJavaVM(environment_.java_vm);
+    if (vm == nullptr || vm->GetRobloxAuthIdentitySnapshot().user_id <= 0) {
+      return;
+    }
+    generation = std::exchange(sign_in_logical_generation_, 0);
+  }
+  const Status close_status = CloseWebSurface(generation);
+  if (!close_status.ok()) {
+    std::fprintf(stderr,
+                 "  [auth] browser sign-in accepted; WebView close failed: "
+                 "%s\n",
+                 close_status.message().c_str());
+  } else {
+    std::fprintf(stderr,
+                 "  [auth] browser sign-in accepted into the running VM\n");
+  }
 }
 
 Status RobloxExperienceComposition::DispatchBrowserServiceOpen(
@@ -1022,16 +1033,9 @@ Status RobloxExperienceComposition::RouteWebSurfaceEvent(
     RobloxWebViewBridge* web_view_bridge) {
   switch (event.type) {
     case WebViewHelperEventType::kExecuteRoblox:
+    case WebViewHelperEventType::kRobloxWkHybrid:
       // WebViewProtocol listens on the shared gi.a fragment. Preserve the raw
       // command, including RequestGameJob instance and attempt IDs.
-      if (route == WebSurfaceRoute::kNone) {
-        return FailedPrecondition(
-            "WebView helper event has no active logical route");
-      }
-      return web_view_bridge != nullptr
-                 ? web_view_bridge->SignalJavascriptCallback(event.payload)
-                 : FailedPrecondition("WebViewProtocol bridge is unavailable");
-    case WebViewHelperEventType::kRobloxWkHybrid:
       if (route == WebSurfaceRoute::kNone) {
         return FailedPrecondition(
             "WebView helper event has no active logical route");
@@ -1156,6 +1160,7 @@ Status RobloxExperienceComposition::DrainPlatformEvents() {
                           logical_generation);
   }
   if (status.ok()) {
+    CloseSignedInWebSurface();
     status = CloseUnclaimedSolvedChallenge();
   }
   if (status.ok() && browser_service_bridge != nullptr) {

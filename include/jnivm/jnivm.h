@@ -327,6 +327,8 @@ public:
                                const RobloxCredentialSinkCallbacks &callbacks);
   void ClearRobloxCredentialSink();
   bool DispatchRobloxCredential(const char *data, std::size_t size);
+  // True once this session accepted a credential through the sink.
+  bool HasDispatchedRobloxCredential() const;
 
   void SetRobloxSetCookieObserver(
       std::shared_ptr<void> context,
