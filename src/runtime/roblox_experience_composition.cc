@@ -1022,16 +1022,9 @@ Status RobloxExperienceComposition::RouteWebSurfaceEvent(
     RobloxWebViewBridge* web_view_bridge) {
   switch (event.type) {
     case WebViewHelperEventType::kExecuteRoblox:
+    case WebViewHelperEventType::kRobloxWkHybrid:
       // WebViewProtocol listens on the shared gi.a fragment. Preserve the raw
       // command, including RequestGameJob instance and attempt IDs.
-      if (route == WebSurfaceRoute::kNone) {
-        return FailedPrecondition(
-            "WebView helper event has no active logical route");
-      }
-      return web_view_bridge != nullptr
-                 ? web_view_bridge->SignalJavascriptCallback(event.payload)
-                 : FailedPrecondition("WebViewProtocol bridge is unavailable");
-    case WebViewHelperEventType::kRobloxWkHybrid:
       if (route == WebSurfaceRoute::kNone) {
         return FailedPrecondition(
             "WebView helper event has no active logical route");

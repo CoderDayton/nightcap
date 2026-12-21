@@ -1,5 +1,5 @@
 // Android NDK compatibility symbols used by libroblox.so on Linux. Asset calls
-// can read from an extracted directory or directly from an APK.
+// read from an extracted directory.
 //
 // Symbols sourced from Android NDK r28 android/native_activity.h,
 // android/asset_manager.h, android/looper.h, android/configuration.h.
@@ -8,10 +8,6 @@
 
 #include <dlfcn.h>
 #include <fcntl.h>
-#include <minizip/unzip.h>
-#if defined(MOCKTAIL_MINIZIP_HAS_STREAM_TELL)
-#include <minizip/mz_strm.h>
-#endif
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <unistd.h>
@@ -42,10 +38,8 @@
 struct AAssetManager {};
 struct AAsset {
   std::string path;
-  std::string apk_entry;
   std::vector<unsigned char> data;
   bool transcoded = false;
-  bool is_overlay = false;
   size_t offset = 0;
 };
 struct AAssetDir {};
@@ -313,65 +307,6 @@ bool LoadFile(const std::string& path, std::vector<unsigned char>* data) {
   return true;
 }
 
-std::string ApkEntryName(const char* filename) {
-  std::string_view requested = StripAssetUriPrefix(filename);
-  constexpr const char* kAssetsPrefix = "assets/";
-  if (requested.rfind(kAssetsPrefix, 0) == 0) {
-    requested.remove_prefix(std::strlen(kAssetsPrefix));
-  }
-  return "assets/" + std::string(requested);
-}
-
-bool OpenStoredApkEntryDescriptor(const std::string& entry_name, int* fd,
-                                  off_t* start, off_t* length) {
-  const char* apk_path = GetEnvNonEmpty("MOCKTAIL_ASSET_APK_PATH");
-  if (apk_path == nullptr || fd == nullptr || start == nullptr ||
-      length == nullptr) {
-    return false;
-  }
-  unzFile archive = unzOpen64(apk_path);
-  if (archive == nullptr ||
-      unzLocateFile(archive, entry_name.c_str(), 1) != UNZ_OK) {
-    if (archive != nullptr) {
-      unzClose(archive);
-    }
-    return false;
-  }
-  unz_file_info64 info{};
-  if (unzGetCurrentFileInfo64(archive, &info, nullptr, 0, nullptr, 0, nullptr,
-                              0) != UNZ_OK ||
-      info.compression_method != 0 || unzOpenCurrentFile(archive) != UNZ_OK) {
-    unzClose(archive);
-    return false;
-  }
-  ZPOS64_T data_offset = 0;
-#if defined(MOCKTAIL_MINIZIP_HAS_ZSTREAM_POS)
-  data_offset = unzGetCurrentFileZStreamPos64(archive);
-#elif defined(MOCKTAIL_MINIZIP_HAS_STREAM_TELL)
-  const int64_t stream_offset = mz_stream_tell(unzGetStream(archive));
-  if (stream_offset < 0) {
-    unzCloseCurrentFile(archive);
-    unzClose(archive);
-    return false;
-  }
-  data_offset = static_cast<ZPOS64_T>(stream_offset);
-#endif
-  unzCloseCurrentFile(archive);
-  unzClose(archive);
-  if (data_offset > static_cast<ZPOS64_T>(INT64_MAX) ||
-      info.uncompressed_size > static_cast<ZPOS64_T>(INT64_MAX)) {
-    return false;
-  }
-  const int apk_fd = ::open(apk_path, O_RDONLY | O_CLOEXEC);
-  if (apk_fd < 0) {
-    return false;
-  }
-  *fd = apk_fd;
-  *start = static_cast<off_t>(data_offset);
-  *length = static_cast<off_t>(info.uncompressed_size);
-  return true;
-}
-
 template <typename Fn>
 Fn ResolveCached(Fn* slot, const char* name) {
   Fn fn = __atomic_load_n(slot, __ATOMIC_ACQUIRE);
@@ -439,7 +374,6 @@ AAsset* AAssetManager_open(AAssetManager* mgr, const char* filename,
       cursor != nullptr) {
     // No file backs it, so openFileDescriptor finds no path to open.
     auto* asset = new AAsset;
-    asset->apk_entry = ApkEntryName(filename);
     asset->data.assign(cursor, cursor + cursor_size);
     if (AssetTraceEnabled()) {
       std::fprintf(stderr, "[asset] open %s -> system cursor (%zu bytes)\n",
@@ -457,8 +391,6 @@ AAsset* AAssetManager_open(AAssetManager* mgr, const char* filename,
   }
   auto* asset = new AAsset;
   asset->path = resolved.path;
-  asset->apk_entry = ApkEntryName(filename);
-  asset->is_overlay = resolved.is_overlay;
   if (!LoadFile(resolved.path, &asset->data)) {
     delete asset;
     return nullptr;
@@ -589,29 +521,20 @@ int AAsset_openFileDescriptor(AAsset* asset, off_t* outStart,
   if (asset->transcoded) {
     return -1;
   }
-  int fd = -1;
-  off_t start = 0;
-  off_t descriptor_length = static_cast<off_t>(asset->data.size());
-  if (asset->is_overlay ||
-      !OpenStoredApkEntryDescriptor(asset->apk_entry, &fd, &start,
-                                    &descriptor_length)) {
-    fd = ::open(asset->path.c_str(), O_RDONLY | O_CLOEXEC);
-  }
+  const int fd = ::open(asset->path.c_str(), O_RDONLY | O_CLOEXEC);
   if (fd < 0) {
     return -1;
   }
   if (outStart != nullptr) {
-    *outStart = start;
+    *outStart = 0;
   }
   if (outLength != nullptr) {
-    *outLength = descriptor_length;
+    *outLength = static_cast<off_t>(asset->data.size());
   }
   if (AssetTraceEnabled() && asset->path.find("shader") != std::string::npos) {
     std::fprintf(stderr,
-                 "[asset] openFileDescriptor %s -> fd=%d start=%lld "
-                 "length=%zu\n",
-                 asset->path.c_str(), fd, static_cast<long long>(start),
-                 static_cast<size_t>(descriptor_length));
+                 "[asset] openFileDescriptor %s -> fd=%d length=%zu\n",
+                 asset->path.c_str(), fd, asset->data.size());
   }
   return fd;
 }

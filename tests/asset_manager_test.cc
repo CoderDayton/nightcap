@@ -481,8 +481,6 @@ TEST_F(AssetManagerTest, OverlayOpenFileDescriptorReadsDirectlyFromFile) {
   ASSERT_FALSE(overlay_root.empty());
   WriteAssetAt(overlay_root, "content/custom_shader.bin", "custom-overlay-shader");
   ASSERT_EQ(setenv("MOCKTAIL_ASSET_OVERLAY_DIR", overlay_root.c_str(), 1), 0);
-  // Point APK path to non-existent or dummy file to ensure descriptor reads overlay
-  ASSERT_EQ(setenv("MOCKTAIL_ASSET_APK_PATH", "/nonexistent/apk/path.apk", 1), 0);
 
   AAssetManager* manager = AAssetManager_fromJava(nullptr, nullptr);
   AAsset* asset = AAssetManager_open(manager, "content/custom_shader.bin", 0);
@@ -500,7 +498,6 @@ TEST_F(AssetManagerTest, OverlayOpenFileDescriptorReadsDirectlyFromFile) {
   EXPECT_STREQ(buf, "custom-overlay-shader");
   close(fd);
   AAsset_close(asset);
-  unsetenv("MOCKTAIL_ASSET_APK_PATH");
 }
 
 TEST_F(AssetManagerTest, NonOverlaidAssetFallsBackToRootAsset) {

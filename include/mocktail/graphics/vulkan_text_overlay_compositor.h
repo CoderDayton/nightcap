@@ -60,6 +60,9 @@ class VulkanTextOverlayCompositor final {
                         PFN_vkQueuePresentKHR fallback);
 
  private:
+  template <typename Fn, typename... Args>
+  VkResult CallQueue(Fn fallback, VkQueue queue, Args... args);
+
   struct Impl;
   Impl* impl_ = nullptr;
 };
