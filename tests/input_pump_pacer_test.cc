@@ -60,6 +60,27 @@ TEST(InputPumpPacerTest, ResetStartsAFreshCadence) {
   EXPECT_EQ(pacer.DelayBeforeNextPump(101000000), kInterval - 1000000);
 }
 
+TEST(NightcapDrawingGateTest, SteadyFramesCountAsDrawingUntilTheyStop) {
+  constexpr uint64_t kMs = 1000000;
+  NightcapDrawingGate gate;
+  EXPECT_FALSE(gate.IsDrawing(1000 * kMs));
+  gate.RecordPresent(1000 * kMs);
+  EXPECT_FALSE(gate.IsDrawing(1001 * kMs));
+  gate.RecordPresent(1016 * kMs);
+  EXPECT_TRUE(gate.IsDrawing(1017 * kMs));
+  EXPECT_TRUE(gate.IsDrawing(1115 * kMs));
+  EXPECT_FALSE(gate.IsDrawing(1116 * kMs));
+}
+
+TEST(NightcapDrawingGateTest, HiddenWindowPresentsAreNotDrawing) {
+  constexpr uint64_t kSecond = 1000000000;
+  NightcapDrawingGate gate;
+  for (uint64_t second = 1; second < 5; ++second) {
+    gate.RecordPresent(second * kSecond);
+    EXPECT_FALSE(gate.IsDrawing(second * kSecond + 1));
+  }
+}
+
 }  // namespace
 }  // namespace window
 }  // namespace mocktail

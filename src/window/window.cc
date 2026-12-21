@@ -1683,12 +1683,14 @@ constexpr std::uint64_t kNightcapPresentSampleIntervalNs = 5'000'000'000ULL;
 std::atomic<std::uint64_t> g_next_present_sample_ns{0};
 std::atomic<std::uint64_t> g_nightcap_last_present_ns{0};
 std::atomic<std::uint64_t> g_nightcap_worst_frame_ns{0};
+NightcapDrawingGate g_nightcap_drawing_gate;
 
 // worst_ms is the longest gap between two presents since the last sample, so
 // an ordinary log shows hitches that the average hides.
 void MaybeLogPresentSample(int frame, std::uint64_t now_ns) {
   const std::uint64_t last_ns =
       g_nightcap_last_present_ns.exchange(now_ns, std::memory_order_relaxed);
+  g_nightcap_drawing_gate.RecordPresent(now_ns);
   if (last_ns != 0 && now_ns > last_ns &&
       now_ns - last_ns >
           g_nightcap_worst_frame_ns.load(std::memory_order_relaxed)) {
@@ -1713,6 +1715,12 @@ void MaybeLogPresentSample(int frame, std::uint64_t now_ns) {
           frame, static_cast<unsigned long long>(now_ns),
           static_cast<double>(worst_ns) / 1e6);
   MaybeLogProcessSample(now_ns);
+}
+
+// The fast engine poll takes a whole core, so only a drawing window gets it.
+bool EngineNeedsFastPump(std::uint64_t now_ns) {
+  return UnthrottledPresentationRequested() &&
+         g_nightcap_drawing_gate.IsDrawing(now_ns);
 }
 
 }  // namespace
@@ -2691,7 +2699,7 @@ bool PumpEvents() {
   // with the render thread.
   static uint64_t last_os_pump_ns = 0;
   const uint64_t now_ns = SDL_GetTicksNS();
-  if (!UnthrottledPresentationRequested() || last_os_pump_ns == 0 ||
+  if (!EngineNeedsFastPump(now_ns) || last_os_pump_ns == 0 ||
       now_ns - last_os_pump_ns >= kProductionInputPumpIntervalNs) {
     SDL_PumpEvents();
     last_os_pump_ns = now_ns;
@@ -2905,8 +2913,9 @@ bool UnthrottledPresentationRequested() {
 }
 
 uint64_t PaceInputPump() {
-  // Unthrottled, RestAfterEnginePump() sets the pace; 240 Hz is too coarse.
-  if (!g_state.initialised || UnthrottledPresentationRequested()) {
+  // While drawing unthrottled, RestAfterEnginePump() sets the pace; 240 Hz is
+  // too coarse.
+  if (!g_state.initialised || EngineNeedsFastPump(SDL_GetTicksNS())) {
     return 0;
   }
   if (__builtin_expect(SDL_HasEvents(SDL_EVENT_FIRST, SDL_EVENT_LAST), 0)) {
