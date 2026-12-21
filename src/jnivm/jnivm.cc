@@ -891,8 +891,10 @@ void HandleRobloxDidSwitchAccount(jobject obj, const char* name) {
 
 void HandleRobloxDidLogOut(jobject obj, const char* name) {
   VM* vm = CurrentVM();
+  // A fresh sign-in has a credential before its identity lookup finishes.
   const bool was_signed_in =
-      vm != nullptr && vm->GetRobloxAuthIdentitySnapshot().user_id > 0;
+      vm != nullptr && (vm->GetRobloxAuthIdentitySnapshot().user_id > 0 ||
+                        vm->HasDispatchedRobloxCredential());
   std::string before = CookieHeaderForJava();
   std::string signed_out_value = CookieValueFromHeader(before);
   ClearCookieString(&before);
@@ -5834,6 +5836,11 @@ bool VM::DispatchRobloxCredential(const char* data, std::size_t size) {
   }
   ClearCookieString(&accepted);
   return true;
+}
+
+bool VM::HasDispatchedRobloxCredential() const {
+  std::lock_guard<std::mutex> lock(roblox_credential_provider_mutex_);
+  return !roblox_credential_override_.empty();
 }
 
 JNIEnv* VM::GetJNIEnv() {

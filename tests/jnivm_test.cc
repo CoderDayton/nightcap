@@ -2507,6 +2507,31 @@ TEST_F(JniVmTest, DidLogOutAsGuestDoesNotNotifyHost) {
   EXPECT_EQ(switch_probe.calls, 0);
 }
 
+TEST_F(JniVmTest, DidLogOutBeforeTheIdentityArrivesNotifiesHostSignedOut) {
+  const std::string guest;
+  vm_->SetRobloxCredentialProvider(&guest, &TestCredentialProvider);
+  auto credential_probe = std::make_shared<CredentialSinkProbe>();
+  vm_->SetRobloxCredentialSink(
+      credential_probe, RobloxCredentialSinkCallbacks{&ProbeCredentialStore});
+  AccountSwitchProbe switch_probe;
+  switch_probe.credential = credential_probe.get();
+  vm_->SetRobloxAccountSwitchHandler(&switch_probe, &ProbeAccountSwitch);
+  const std::string cookie = ".ROBLOSECURITY=_|just-signed-in";
+  ASSERT_TRUE(vm_->DispatchRobloxCredential(cookie.data(), cookie.size()));
+
+  JNIEnv* env = vm_->GetJNIEnv();
+  jclass helper_class =
+      env->FindClass("com/roblox/client/startup/NativeHelper");
+  jobject helper = env->AllocObject(helper_class);
+  jmethodID did_log_out = env->GetMethodID(
+      helper_class, "gameActivity_onDidLogOutReceived", "()V");
+  ASSERT_NE(did_log_out, nullptr);
+
+  env->CallVoidMethod(helper, did_log_out);
+  EXPECT_EQ(switch_probe.calls, 1);
+  EXPECT_FALSE(switch_probe.signed_in);
+}
+
 TEST_F(JniVmTest, LuaDidLogOutBroadcastNotifiesHostSignedOut) {
   RobloxAuthIdentity identity;
   identity.user_id = 123456789;

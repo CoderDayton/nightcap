@@ -5,6 +5,10 @@ Release notes on GitHub are taken from the matching section here.
 
 ## [Unreleased]
 
+### Sign-in
+
+- Signing in no longer freezes the window while your account is looked up on a slow connection.
+
 ### Input
 
 - The cursor is centered again when a game locks it on niri, even when frames are slow to render.
