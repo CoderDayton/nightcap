@@ -5,6 +5,10 @@ Release notes on GitHub are taken from the matching section here.
 
 ## [Unreleased]
 
+### VR
+
+- The left VR menu button no longer toggles Roblox's VR bar twice per press, which made it flicker on and off.
+
 ### Input
 
 - The cursor is centered again when a game locks it on niri, even when frames are slow to render.
