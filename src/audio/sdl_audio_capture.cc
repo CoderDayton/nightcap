@@ -257,7 +257,13 @@ class SdlAudioCapture final : public AudioCapture {
     return frames_per_buffer_;
   }
 
-  void AdoptStream(SDL_AudioStream* stream) { stream_ = stream; }
+  void AdoptStream(SDL_AudioStream* stream, std::uint32_t device_id) {
+    stream_ = stream;
+    device_id_ = device_id;
+  }
+
+  // Under operation_mutex(). 0 is the default device.
+  std::uint32_t device_id() const { return device_id_; }
 
   void MarkRegistered() { registered_ = true; }
 
@@ -340,6 +346,7 @@ class SdlAudioCapture final : public AudioCapture {
     spec.format = ToSdlFormat(output_spec_.format);
     spec.channels = output_spec_.channels;
     spec.freq = output_spec_.sample_rate_hz;
+    replacement_device_id_ = id;
     replacement_ = OpenRecordingStream(
         id == 0 ? SDL_AUDIO_DEVICE_DEFAULT_RECORDING : id, spec,
         frames_per_buffer_, short_period_, &OnAudioAvailable, this);
@@ -381,6 +388,7 @@ class SdlAudioCapture final : public AudioCapture {
   void CommitSwitch() {
     SDL_DestroyAudioStream(stream_);
     stream_ = std::exchange(replacement_, nullptr);
+    device_id_ = replacement_device_id_;
   }
 
   static void SDLCALL OnAudioAvailable(void* userdata,
@@ -419,6 +427,8 @@ class SdlAudioCapture final : public AudioCapture {
   bool delivery_started_ = false;
   SDL_AudioStream* stream_ = nullptr;
   SDL_AudioStream *replacement_ = nullptr;
+  std::uint32_t device_id_ = 0;
+  std::uint32_t replacement_device_id_ = 0;
   std::mutex operation_mutex_;
   std::atomic<bool> running_{false};
   std::atomic<bool> stopping_{false};
@@ -653,7 +663,7 @@ Status CreateSdlAudioCapture(const SdlAudioCaptureOptions& options,
     return SdlError("SDL_OpenAudioDeviceStream(recording)");
   }
 
-  implementation->AdoptStream(stream);
+  implementation->AdoptStream(stream, recording_device_id);
   state.live_captures.push_back(implementation);
   implementation->MarkRegistered();
   capture->reset(implementation);
@@ -687,6 +697,16 @@ Status SwitchSdlRecordingDevice(std::uint32_t recording_device_id,
   locks.reserve(state.live_captures.size());
   for (auto *capture : state.live_captures)
     locks.emplace_back(capture->operation_mutex());
+  // Roblox's menu switches directly and again through the config it writes.
+  if (state.configured_device_id == resolved_id &&
+      std::all_of(state.live_captures.begin(), state.live_captures.end(),
+                  [resolved_id](SdlAudioCapture *capture) {
+                    return capture->device_id() == resolved_id;
+                  })) {
+    state.configured_device_name = name;
+    *resolved_name = name;
+    return Status::Ok();
+  }
   // Keep the old streams alive until every replacement is ready and running.
   for (auto *capture : state.live_captures) {
     status = capture->PrepareSwitch(resolved_id);

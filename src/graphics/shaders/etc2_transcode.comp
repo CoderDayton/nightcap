@@ -43,13 +43,11 @@ const uint kAnchor2[64] = uint[64](
     15u, 15u, 6u, 8u, 2u, 8u, 15u, 15u, 2u, 8u, 2u, 2u, 2u, 15u, 15u, 6u,
     6u, 2u, 6u, 8u, 15u, 15u, 2u, 2u, 15u, 15u, 15u, 15u, 15u, 2u, 2u, 15u);
 
-const int kWeights2[4] = int[4](0, 21, 43, 64);
-const int kWeights3[8] = int[8](0, 9, 18, 27, 37, 46, 55, 64);
-const int kWeights4[16] = int[16](0, 4, 9, 13, 17, 21, 26, 30, 34, 38, 43, 47, 51, 55, 60, 64);
-
 const uint kInvalid = 0xFFFFFFFFu;
-// Job format of RGBA8 texels, one word each, encoded as BC7.
-const uint kRgbaTexels = 7u;
+// Whether this pipeline encodes RGBA8 texels, one word each, as BC7, or
+// ETC2 and EAC blocks. One pipeline for both takes the driver twice as long
+// to compile.
+layout(constant_id = 0) const bool kNightcapTexels = false;
 // Opaque error below which mode 6 is not tried: an RMS of 2 levels per
 // channel over the block (16 texels x weight 256 x 3 channels x 2^2).
 const uint kGoodEnough = 16u * 256u * 12u;
@@ -92,8 +90,11 @@ ivec4 Texel(uint i) {
                int(v >> 24u));
 }
 
+// BC7's interpolation weights. As lookup tables they cost NVIDIA up to 40% of
+// the encode.
 int Weight(int bits, int index) {
-  return bits == 2 ? kWeights2[index] : bits == 3 ? kWeights3[index] : kWeights4[index];
+  return bits == 2 ? index * 21 + (index >> 1)
+         : bits == 3 ? index * 9 + (index >> 2) : (index * 273 + 32) >> 6;
 }
 
 ivec4 Interpolate(ivec4 e0, ivec4 e1, int weight) {
@@ -939,7 +940,7 @@ void main() {
   uint out_word = job.dst_offset + layer * job.dst_layer_words +
                   (by * job.blocks_wide + bx) * out_words;
 
-  if (job.format == kRgbaTexels) {
+  if (kNightcapTexels) {
     uint row = job.src_row_blocks * 4u;
     uint first = job.src_offset + layer * job.src_layer_blocks * 16u +
                  by * 4u * row + bx * 4u;

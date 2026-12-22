@@ -814,6 +814,51 @@ GetDeviceProcAddrRejectingBc(VkDevice device, const char* name) {
   return g_real_get_device_proc_addr(device, name);
 }
 
+PFN_vkCreateBuffer g_real_create_buffer = nullptr;
+std::atomic<int> g_large_buffers{0};
+
+VKAPI_ATTR VkResult VKAPI_CALL RecordCreateBuffer(
+    VkDevice device, const VkBufferCreateInfo* info,
+    const VkAllocationCallbacks* allocator, VkBuffer* buffer) {
+  if (info->size >= VkDeviceSize{16} << 20) {
+    ++g_large_buffers;
+  }
+  return g_real_create_buffer(device, info, allocator, buffer);
+}
+
+VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL
+GetDeviceProcAddrRecordingBuffers(VkDevice device, const char* name) {
+  if (std::strcmp(name, "vkCreateBuffer") == 0) {
+    return reinterpret_cast<PFN_vkVoidFunction>(&RecordCreateBuffer);
+  }
+  return g_real_get_device_proc_addr(device, name);
+}
+
+// One block for the ETC2 blocks and one for the decoded texels.
+TEST(VulkanEtc2GpuEmulationTest, MakesBothStagingBlocksBeforeTheFirstUpload) {
+  std::vector<VulkanTestDevice> devices = OpenTestDevices();
+  if (devices.empty()) {
+    GTEST_SKIP() << "no Vulkan device with a graphics and compute queue";
+  }
+  for (VulkanTestDevice& vk : devices) {
+    SCOPED_TRACE(vk.name);
+    if (!vk.timeline) {
+      continue;
+    }
+    g_real_get_device_proc_addr = vk.get_device_proc_addr;
+    g_real_create_buffer = vk.Device<PFN_vkCreateBuffer>("vkCreateBuffer");
+    g_large_buffers = 0;
+    VulkanEtc2Emulation emulation;
+    emulation.RegisterDevice(vk.device, vk.physical_device, true, vk.memory,
+                             &GetDeviceProcAddrRecordingBuffers, true, true);
+    emulation.RegisterQueue(vk.device, vk.queue, vk.family);
+    ASSERT_TRUE(emulation.EnableGpuDecode(vk.device, vk.queue, vk.family));
+    emulation.DestroyDevice(vk.device);
+    EXPECT_EQ(g_large_buffers, 2);
+  }
+  CloseTestDevices(&devices);
+}
+
 // A driver that cannot create the BC image still gets a usable texture.
 TEST(VulkanEtc2GpuEmulationTest, KeepsTheImageDecodedWhenBcCreationFails) {
   std::vector<VulkanTestDevice> devices = OpenTestDevices();
@@ -5122,6 +5167,94 @@ TEST(VulkanEtc2GpuEmulationTest, EncoderBuiltInTheBackgroundStartsAtASubmit) {
       emulation.DestroyImage(vk.device, late, nullptr);
     }
     emulation.DestroyImage(vk.device, early, nullptr);
+    emulation.DestroyDevice(vk.device);
+  }
+  CloseTestDevices(&devices);
+}
+
+// A texture made while the encoder compiles stays decoded, but on the GPU,
+// and its kept blocks still reach a BC image once the encoder is ready.
+TEST(VulkanEtc2GpuEmulationTest, DecodesOnTheGpuWhileTheEncoderBuilds) {
+  std::vector<VulkanTestDevice> devices = OpenTestDevices();
+  if (devices.empty()) {
+    GTEST_SKIP() << "no Vulkan device with a graphics and compute queue";
+  }
+  for (VulkanTestDevice& vk : devices) {
+    SCOPED_TRACE(vk.name);
+    if (!vk.bc_textures || !vk.timeline) {
+      continue;
+    }
+    ScopedEncodeBudget budget;
+    VulkanEtc2Emulation emulation;
+    emulation.SetEncoderBuildWait(std::chrono::milliseconds(0));
+    StartBcEmulation(&emulation, vk, true);
+    constexpr std::uint32_t kSize = 128;
+    const TestImage early = CreateTestImage(
+        &emulation, vk, VK_FORMAT_ETC2_R8G8B8_UNORM_BLOCK, kSize, 1);
+    const HostBuffer source = CreateRandomEtcSource(&emulation, vk, kSize);
+    HostBuffer readback = CreateHostBuffer(vk, Bc7MipBytes(kSize),
+                                           VK_BUFFER_USAGE_TRANSFER_DST_BIT);
+    BindAndMap(vk, &readback);
+    const auto submit = [&](VkCommandBuffer commands) {
+      vk.Device<PFN_vkEndCommandBuffer>("vkEndCommandBuffer")(commands);
+      const Etc2SubmitWait wait =
+          emulation.PrepareSubmit(&commands, 1, true, vk.queue);
+      if (wait.semaphore != VK_NULL_HANDLE) {
+        VkSemaphoreWaitInfo info{};
+        info.sType = VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO;
+        info.semaphoreCount = 1;
+        info.pSemaphores = &wait.semaphore;
+        info.pValues = &wait.value;
+        EXPECT_EQ(vk.Device<PFN_vkWaitSemaphores>("vkWaitSemaphores")(
+                      vk.device, &info, UINT64_MAX),
+                  VK_SUCCESS);
+      }
+      std::vector<VkCommandBuffer> submitted = wait.decode_commands;
+      submitted.push_back(commands);
+      EXPECT_TRUE(SubmitAndWait(vk, submitted));
+      return wait;
+    };
+
+    TestCommands upload = BeginTestCommands(vk);
+    UploadLevel(&emulation, vk, upload.buffer, source.buffer, early.image,
+                kSize);
+    const Etc2SubmitWait wait = submit(upload.buffer);
+    EXPECT_FALSE(wait.decode_commands.empty()) << "decoded on the CPU";
+    // The GPU waits until the blocks to keep have been read.
+    EXPECT_NE(wait.semaphore, VK_NULL_HANDLE);
+
+    const auto deadline =
+        std::chrono::steady_clock::now() + std::chrono::seconds(60);
+    while (emulation.EncoderPending() &&
+           std::chrono::steady_clock::now() < deadline) {
+      emulation.FinishEncoder(vk.queue);
+      std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    ASSERT_FALSE(emulation.EncoderPending());
+    const TestImage late = CreateTestImage(
+        &emulation, vk, VK_FORMAT_ETC2_R8G8B8_UNORM_BLOCK, kSize, 1);
+    TestCommands copy = BeginTestCommands(vk);
+    CopyImage(&emulation, vk, copy.buffer, early.image, 0, {0, 0, 0},
+              late.image, 0, {0, 0, 0}, kSize);
+    ReadMipBc7(vk, copy.buffer, late.image, 0, kSize, readback.buffer, 0);
+    HostReadBarrier(vk, copy.buffer, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                    VK_ACCESS_TRANSFER_WRITE_BIT);
+    submit(copy.buffer);
+    EXPECT_NEAR(MeanRgb(DecodeBcReadback(
+                    Rgb8Case(kSize),
+                    static_cast<std::uint8_t*>(readback.mapped))),
+                MeanRgb(DecodeOnCpu(
+                    Rgb8Case(kSize), static_cast<std::uint8_t*>(source.mapped))),
+                12.0);
+
+    emulation.ReleaseCommandBuffer(upload.buffer);
+    emulation.ReleaseCommandBuffer(copy.buffer);
+    DestroyTestCommands(vk, upload);
+    DestroyTestCommands(vk, copy);
+    DestroyHostBuffer(vk, readback);
+    DestroyEtcSource(&emulation, vk, source);
+    DestroyTestImage(&emulation, vk, late);
+    DestroyTestImage(&emulation, vk, early);
     emulation.DestroyDevice(vk.device);
   }
   CloseTestDevices(&devices);
