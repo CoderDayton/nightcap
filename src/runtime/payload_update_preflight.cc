@@ -478,12 +478,14 @@ PayloadUpdatePreflightResult RunPayloadUpdatePreflight(
   return result;
 }
 
+bool RobloxUpdateChecksOff(const Environment& environment) {
+  return Enabled(environment, "MOCKTAIL_SKIP_UPDATE_CHECK") ||
+         environment.HasNonEmpty("ROBLOX_LIB_PATH");
+}
+
 LatestRoblox CheckLatestRoblox(const Environment& environment,
                                const RuntimePaths& paths) {
-  if (Enabled(environment, "MOCKTAIL_SKIP_UPDATE_CHECK") ||
-      environment.HasNonEmpty("ROBLOX_LIB_PATH")) {
-    return {};
-  }
+  if (RobloxUpdateChecksOff(environment)) return {};
   const std::filesystem::path helper = UpdateHelper(environment);
   if (helper.empty()) return {};
   std::string output;

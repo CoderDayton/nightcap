@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <array>
 #include <charconv>
+#include <fstream>
 #include <set>
 
 namespace nightcap::ui {
@@ -230,6 +231,22 @@ bool InstallsRobloxNow(const UpdateStripFacts& facts, std::string_view tried) {
          !facts.game_running && !facts.nightcap_installing &&
          !facts.roblox_installed.empty() && !facts.roblox_newer.empty() &&
          facts.roblox_newer != tried;
+}
+
+std::string ReadAutoInstallTried(const std::filesystem::path& marker) {
+  std::ifstream file(marker);
+  std::string version;
+  file >> version;
+  return version;
+}
+
+bool RememberAutoInstallTried(const std::filesystem::path& marker,
+                              std::string_view version) {
+  std::error_code error;
+  std::filesystem::create_directories(marker.parent_path(), error);
+  std::ofstream file(marker);
+  file << version << '\n';
+  return file.flush().good();
 }
 
 UpdateStrip DescribeUpdateStrip(const UpdateStripFacts& facts) {

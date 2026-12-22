@@ -40,6 +40,9 @@ struct LatestRoblox {
   std::uint64_t version_code = 0;
 };
 
+// MOCKTAIL_SKIP_UPDATE_CHECK, or a Roblox of the user's own.
+bool RobloxUpdateChecksOff(const Environment& environment);
+
 // Asks the mirror for its newest Roblox. Downloads nothing and takes no update
 // lock. Empty on failure, or when update checks are off.
 LatestRoblox CheckLatestRoblox(const Environment& environment,

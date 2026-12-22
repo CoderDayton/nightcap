@@ -121,6 +121,11 @@ UpdateStrip DescribeUpdateStrip(const UpdateStripFacts& facts);
 // `tried` is the last release installed this way.
 bool InstallsRobloxNow(const UpdateStripFacts& facts, std::string_view tried);
 
+// On disk, so a release that will not install is not retried on every start.
+std::string ReadAutoInstallTried(const std::filesystem::path& marker);
+bool RememberAutoInstallTried(const std::filesystem::path& marker,
+                              std::string_view version);
+
 std::string DownloadSizeText(std::uint64_t bytes);
 std::string HomeStatusText(bool game_running, std::string_view roblox_version,
                            std::uint64_t download_bytes);

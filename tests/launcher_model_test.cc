@@ -4,6 +4,7 @@
 #include <stdlib.h>
 #include <time.h>
 
+#include <filesystem>
 #include <string>
 #include <vector>
 
@@ -295,6 +296,17 @@ TEST(UpdateStripTest, AutomaticInstallWaitsItsTurn) {
   facts = ready;
   facts.roblox_newer.clear();
   EXPECT_FALSE(InstallsRobloxNow(facts, ""));
+}
+
+TEST(UpdateStripTest, TheAutomaticallyTriedReleaseOutlivesTheWindow) {
+  std::string root =
+      (std::filesystem::temp_directory_path() / "nightcap-tried-XXXXXX").string();
+  ASSERT_NE(mkdtemp(root.data()), nullptr);
+  const auto marker = std::filesystem::path(root) / "state" / "tried";
+  EXPECT_EQ(ReadAutoInstallTried(marker), "");
+  ASSERT_TRUE(RememberAutoInstallTried(marker, "2.750.100"));
+  EXPECT_EQ(ReadAutoInstallTried(marker), "2.750.100");
+  std::filesystem::remove_all(root);
 }
 
 TEST(UpdateStripTest, RobloxComesBeforeNightcap) {
