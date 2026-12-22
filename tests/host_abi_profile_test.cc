@@ -72,6 +72,35 @@ TEST(HostAbiProfileTest, CurrentPayloadHasDerivedBringupBoundaries) {
             HostAllocatorStrategy::kNativeMimalloc);
 }
 
+TEST(HostAbiProfileTest, Payload25104HasDerivedBringupBoundaries) {
+  const HostAbiProfile* profile =
+      FindHostAbiProfile("13370089d386084707905b264a71676e09fdd532");
+
+  ASSERT_NE(profile, nullptr);
+  ASSERT_EQ(profile->bridge_entry_count, 6U);
+  EXPECT_EQ(profile->bridge_entries[0].rva, 0x1b9830eU);
+  EXPECT_EQ(profile->bridge_entries[4].kind, HostBridgeKind::kAlignedAllocate);
+  EXPECT_EQ(profile->bridge_entries[5].rva, 0x1b9d37fU);
+  EXPECT_EQ(profile->init_array_offset, 0x7367940U);
+  EXPECT_EQ(profile->init_array_count, 2378U);
+
+  EXPECT_TRUE(profile->HasValidConstructorRanges());
+  EXPECT_FALSE(profile->AllowsConstructor(4U));
+  EXPECT_TRUE(profile->AllowsConstructor(2377U));
+  EXPECT_FALSE(profile->AllowsConstructor(2378U));
+
+  EXPECT_TRUE(profile->HasValidNativeMimallocConstructorRanges());
+  EXPECT_EQ(profile->NativeMimallocConstructorRangeBegin(), 2U);
+  EXPECT_EQ(profile->NativeMimallocConstructorRangeEndExclusive(), 2378U);
+  EXPECT_TRUE(
+      profile->ShouldInitializeNativeMimallocThreadAfterConstructor(6U));
+  EXPECT_TRUE(profile->HasVerifiedConstructorPolicy(3U));
+
+  EXPECT_TRUE(profile->HasValidNativePreJniBootstrap());
+  EXPECT_EQ(profile->native_pre_jni_bootstrap.registry_initializer, 0x205156fU);
+  EXPECT_EQ(profile->native_pre_jni_bootstrap.registry_slot, 0x7ac14e0U);
+}
+
 TEST(HostAbiProfileTest, Payload24086HasDerivedBringupBoundaries) {
   const HostAbiProfile* profile =
       FindHostAbiProfile("b058394e9f1c8a45e8f7a212beed941c1bf69554");
@@ -1124,7 +1153,7 @@ TEST(HostAbiProfileCatalogTest, EveryShippedProfileIsBuiltIn) {
     EXPECT_EQ(builtin->init_array_count,
               entry["host_abi_profile"]["init_array_count"].get<size_t>());
   }
-  EXPECT_EQ(profiles, 3);
+  EXPECT_EQ(profiles, 4);
 }
 
 }  // namespace

@@ -5,6 +5,11 @@ Release notes on GitHub are taken from the matching section here.
 
 ## [Unreleased]
 
+### Roblox
+
+- Runs Roblox 2.750.2046, and new installs start on it. If it can't be downloaded or fails its test launch,
+  the updater installs 2.749.1427 instead. ARM64 stays on 2.748.1527.
+
 ### VR
 
 - The left VR menu button no longer toggles Roblox's VR bar twice per press, which made it flicker on and off.
