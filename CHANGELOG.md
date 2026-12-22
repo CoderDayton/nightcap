@@ -14,6 +14,10 @@ Release notes on GitHub are taken from the matching section here.
 - Signing in no longer freezes the window while your account is looked up on a slow connection.
 - Signing in after starting signed out no longer fails with "BrowserTrackerID is missing or invalid".
 
+### Window
+
+- Roblox's title bar no longer drops down at the top of the screen in fullscreen. Its buttons did nothing.
+
 ### Input
 
 - The cursor is centered again when a game locks it on niri, even when frames are slow to render.

@@ -334,6 +334,9 @@ bool MergeDesktopAppPolicyClientSettingsOverride(std::string_view policy_json,
   // after fast navigation. One batch at a time, 4 a second, stays under it.
   overrides.emplace("DFIntBatchThumbnailMaxReqests", "1");
   overrides.emplace("DFIntBatchThumbnailJobRunsPerSecond", "4");
+  // The desktop fullscreen title bar's buttons call GuiService:ToggleFullscreen
+  // and game:Shutdown, which do nothing on Android. Delay it forever.
+  overrides.emplace("FIntFullscreenTitleBarTriggerDelayMillis", "2147483647");
   *merged_json = overrides.dump();
   return true;
 }

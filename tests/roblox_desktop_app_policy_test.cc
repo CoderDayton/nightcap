@@ -307,6 +307,25 @@ TEST(RobloxDesktopAppPolicyTest, PacesThumbnailBatchesUnlessOverridden) {
   EXPECT_EQ(flags["DFIntBatchThumbnailJobRunsPerSecond"], "60");
 }
 
+TEST(RobloxDesktopAppPolicyTest, HidesFullscreenTitleBarUnlessOverridden) {
+  const std::string policy =
+      nlohmann::json({{"PlatformGroup", "Desktop"}}).dump();
+  std::string merged;
+  std::string error;
+  ASSERT_TRUE(MergeDesktopAppPolicyClientSettingsOverride(policy, "{}", &merged,
+                                                          &error))
+      << error;
+  EXPECT_EQ(nlohmann::json::parse(merged)["FIntFullscreenTitleBarTriggerDelayMillis"],
+            "2147483647");
+
+  ASSERT_TRUE(MergeDesktopAppPolicyClientSettingsOverride(
+      policy, R"({"FIntFullscreenTitleBarTriggerDelayMillis":"0"})", &merged,
+      &error))
+      << error;
+  EXPECT_EQ(nlohmann::json::parse(merged)["FIntFullscreenTitleBarTriggerDelayMillis"],
+            "0");
+}
+
 TEST(RobloxDesktopAppPolicyTest, DefaultsLuauCodegenAllUnlessOverridden) {
   const std::string policy =
       nlohmann::json({{"PlatformGroup", "Desktop"}}).dump();
