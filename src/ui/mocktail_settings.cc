@@ -32,6 +32,7 @@
 #include "compat/elf_build_id.h"
 #include "runtime/payload_update_preflight.h"
 #include "update/roblox_update_offer.h"
+#include "update/update_config.h"
 #include "runtime/roblox_launch_uri.h"
 #include "runtime/session_log.h"
 #include "runtime/roblox_cache.h"
@@ -364,6 +365,9 @@ struct SettingsWindow {
   nightcap::ui::UpdateStripAction strip_action = nightcap::ui::UpdateStripAction::kNone;
   std::filesystem::path catalog;
   std::string runtime_build_id;
+  std::string automatic_roblox_tried;
+  // The mirror's newest, so an install pass offers what the check found.
+  mocktail::runtime::LatestRoblox latest_roblox;
   std::uint64_t roblox_download_bytes = 0;
 };
 
@@ -1975,6 +1979,8 @@ struct RobloxJob {
   std::filesystem::path catalog;
   std::string runtime_build_id;
   mocktail::update::RobloxUpdateOffer offer;
+  bool automatic = false;
+  mocktail::runtime::LatestRoblox latest;
   bool refused = false;
   std::string error;
 };
@@ -1989,12 +1995,31 @@ void RunRobloxJob(GTask* task, gpointer, gpointer task_data, GCancellable*) {
       job->error = updated.details.empty() ? updated.error : updated.details;
     }
   }
+  job->automatic =
+      mocktail::update::LoadUpdateConfig(paths.config_file()).config.automatic;
+  if (job->automatic && !job->install) {
+    const auto latest = mocktail::runtime::CheckLatestRoblox(environment, paths);
+    if (latest.version_code != 0) job->latest = latest;
+  }
   job->offer = mocktail::update::ReadRobloxUpdateOffer(
-      paths.data_root(), job->catalog, job->runtime_build_id);
+      paths.data_root(), job->catalog, job->runtime_build_id,
+      job->latest.version_name, job->latest.version_code);
   job->refused = !job->offer.installed_name.empty() && !job->offer.newer_name.empty() &&
                  mocktail::runtime::QueryRobloxUpgradeAction(
                      job->offer.installed_name, nullptr) == "Required";
   g_task_return_boolean(task, TRUE);
+}
+
+void StartRobloxJob(SettingsWindow* window, bool install);
+
+// Installs what `updates.automatic` should, once per release.
+void InstallRobloxIfAutomatic(SettingsWindow* window) {
+  if (!nightcap::ui::InstallsRobloxNow(window->strip_facts,
+                                       window->automatic_roblox_tried)) {
+    return;
+  }
+  window->automatic_roblox_tried = window->strip_facts.roblox_newer;
+  StartRobloxJob(window, true);
 }
 
 void OnRobloxJobDone(GObject*, GAsyncResult* result, gpointer user_data) {
@@ -2012,6 +2037,8 @@ void OnRobloxJobDone(GObject*, GAsyncResult* result, gpointer user_data) {
   facts.roblox_installed = job->offer.installed_name;
   facts.roblox_newer = job->offer.newer_name;
   facts.roblox_refused = job->refused;
+  facts.roblox_automatic = job->automatic;
+  window->latest_roblox = job->latest;
   if (job->offer.installed_name != window->roblox_version) {
     window->roblox_version = job->offer.installed_name;
     if (window->launcher_roblox_version) {
@@ -2024,6 +2051,7 @@ void OnRobloxJobDone(GObject*, GAsyncResult* result, gpointer user_data) {
     Toast(window, "Roblox " + job->offer.installed_name + " is installed.");
   }
   ShowUpdateStrip(window);
+  InstallRobloxIfAutomatic(window);
 }
 
 void StartRobloxJob(SettingsWindow* window, bool install) {
@@ -2038,6 +2066,7 @@ void StartRobloxJob(SettingsWindow* window, bool install) {
   job->install = install;
   job->catalog = window->catalog;
   job->runtime_build_id = window->runtime_build_id;
+  job->latest = window->latest_roblox;
   GTask* task = g_task_new(nullptr, nullptr, OnRobloxJobDone, window);
   g_task_set_task_data(task, job,
                        [](gpointer data) { delete static_cast<RobloxJob*>(data); });

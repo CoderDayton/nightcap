@@ -1335,8 +1335,9 @@ const std::vector<SettingsPage>& SettingsPages() {
             {
                 {"updates.automatic",
                  "Update Roblox automatically",
-                 "Off keeps the Roblox build you have. Roblox stops old "
-                 "builds from joining after a while.",
+                 "The launcher installs new Roblox builds when it opens, never "
+                 "while you play. Off keeps the build you have, and Roblox stops "
+                 "old builds from joining after a while.",
                  SettingKind::kToggle,
                  {},
                  "true",

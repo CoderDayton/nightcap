@@ -224,6 +224,14 @@ std::string ServerKind(const PastServer& server) {
   return server.join_type == "reserved" ? "Reserved" : "Private";
 }
 
+bool InstallsRobloxNow(const UpdateStripFacts& facts, std::string_view tried) {
+  // No installed Roblox means a first install, which waits for the user.
+  return facts.roblox_automatic && !facts.roblox_updating &&
+         !facts.game_running && !facts.nightcap_installing &&
+         !facts.roblox_installed.empty() && !facts.roblox_newer.empty() &&
+         facts.roblox_newer != tried;
+}
+
 UpdateStrip DescribeUpdateStrip(const UpdateStripFacts& facts) {
   UpdateStrip strip;
   constexpr std::string_view kWaits = " Update once the game closes.";
