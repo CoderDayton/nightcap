@@ -83,7 +83,9 @@ std::filesystem::path RobloxCatalogPath(const std::filesystem::path& executable,
 
 RobloxUpdateOffer ReadRobloxUpdateOffer(const std::filesystem::path& data_root,
                                         const std::filesystem::path& catalog,
-                                        std::string_view runtime_build_id) {
+                                        std::string_view runtime_build_id,
+                                        std::string_view checked_name,
+                                        std::uint64_t checked_code) {
   RobloxUpdateOffer offer;
   const Version installed = ReadVersion(ReadStateFile(data_root / "current.json"));
   offer.installed_name = installed.name;
@@ -100,6 +102,7 @@ RobloxUpdateOffer ReadRobloxUpdateOffer(const std::filesystem::path& data_root,
   for (const Version& known :
        {ReadVersion(Field(state, "latest_seen")),
         ReadVersion(Field(state, "latest_downloaded")),
+        Version{std::string(checked_name), checked_code},
         pinned ? Version{pinned->version_name, pinned->version_code} : Version{}}) {
     if (known.code > newest.code) newest = known;
   }

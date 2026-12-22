@@ -19,6 +19,7 @@
 #include <filesystem>
 #include <fstream>
 #include <optional>
+#include <sstream>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -475,6 +476,26 @@ PayloadUpdatePreflightResult RunPayloadUpdatePreflight(
                                      : "Roblox update preflight failed";
   }
   return result;
+}
+
+LatestRoblox CheckLatestRoblox(const Environment& environment,
+                               const RuntimePaths& paths) {
+  if (Enabled(environment, "MOCKTAIL_SKIP_UPDATE_CHECK") ||
+      environment.HasNonEmpty("ROBLOX_LIB_PATH")) {
+    return {};
+  }
+  const std::filesystem::path helper = UpdateHelper(environment);
+  if (helper.empty()) return {};
+  std::string output;
+  const UpdaterRun run = RunUpdater(environment, paths, helper, {"check-latest"},
+                                    false, "Roblox update check", &output);
+  LatestRoblox latest;
+  std::istringstream line(output);
+  if (!run.error.empty() ||
+      !(line >> latest.version_name >> latest.version_code)) {
+    return {};
+  }
+  return latest;
 }
 
 PayloadUpdatePreflightResult RunRobloxUpdate(const Environment& environment,

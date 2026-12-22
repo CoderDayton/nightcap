@@ -266,6 +266,37 @@ TEST(UpdateStripTest, AnUpdateWaitsForTheGameToClose) {
   EXPECT_FALSE(strip.button_enabled);
 }
 
+TEST(UpdateStripTest, AutomaticInstallsANewerRobloxOnce) {
+  UpdateStripFacts facts = Behind();
+  EXPECT_FALSE(InstallsRobloxNow(facts, ""));
+  facts.roblox_automatic = true;
+  EXPECT_TRUE(InstallsRobloxNow(facts, ""));
+  EXPECT_TRUE(InstallsRobloxNow(facts, "2.749.9"));
+  // A failed install is not retried in a loop.
+  EXPECT_FALSE(InstallsRobloxNow(facts, "2.750.100"));
+}
+
+TEST(UpdateStripTest, AutomaticInstallWaitsItsTurn) {
+  UpdateStripFacts ready = Behind();
+  ready.roblox_automatic = true;
+  UpdateStripFacts facts = ready;
+  facts.game_running = true;
+  EXPECT_FALSE(InstallsRobloxNow(facts, ""));
+  facts = ready;
+  facts.roblox_updating = true;
+  EXPECT_FALSE(InstallsRobloxNow(facts, ""));
+  facts = ready;
+  facts.nightcap_installing = true;
+  EXPECT_FALSE(InstallsRobloxNow(facts, ""));
+  // The first install waits for the user.
+  facts = ready;
+  facts.roblox_installed.clear();
+  EXPECT_FALSE(InstallsRobloxNow(facts, ""));
+  facts = ready;
+  facts.roblox_newer.clear();
+  EXPECT_FALSE(InstallsRobloxNow(facts, ""));
+}
+
 TEST(UpdateStripTest, RobloxComesBeforeNightcap) {
   UpdateStripFacts facts = Behind();
   facts.nightcap_latest = "0.6.2";
