@@ -5,6 +5,16 @@ Release notes on GitHub are taken from the matching section here.
 
 ## [Unreleased]
 
+### Roblox
+
+- Runs Roblox 2.750.2046 on x86_64 and ARM64, and new installs start on it. Older builds are no longer
+  listed.
+
+### Updates
+
+- With automatic Roblox updates on, the launcher now installs a newer Roblox when it opens, and after the game
+  closes, without waiting for Update. Each release is tried once, and the first install still waits for you.
+
 ### VR
 
 - The left VR menu button no longer toggles Roblox's VR bar twice per press, which made it flicker on and off.

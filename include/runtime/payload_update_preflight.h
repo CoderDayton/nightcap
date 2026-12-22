@@ -4,6 +4,7 @@
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
+#include <cstdint>
 #include <functional>
 #include <mutex>
 #include <string>
@@ -33,6 +34,19 @@ struct PayloadUpdatePreflightResult {
 PayloadUpdatePreflightResult RunPayloadUpdatePreflight(
     const Environment& environment, const RuntimePaths& paths,
     bool force_run_latest = false, bool install_waiting = false);
+
+struct LatestRoblox {
+  std::string version_name;
+  std::uint64_t version_code = 0;
+};
+
+// MOCKTAIL_SKIP_UPDATE_CHECK, or a Roblox of the user's own.
+bool RobloxUpdateChecksOff(const Environment& environment);
+
+// Asks the mirror for its newest Roblox. Downloads nothing and takes no update
+// lock. Empty on failure, or when update checks are off.
+LatestRoblox CheckLatestRoblox(const Environment& environment,
+                               const RuntimePaths& paths);
 
 // Home's Update: checks, downloads, installs and tests the newest Roblox.
 PayloadUpdatePreflightResult RunRobloxUpdate(const Environment& environment,

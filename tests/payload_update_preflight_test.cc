@@ -492,6 +492,14 @@ TEST(BackgroundPayloadUpdateTest, SkipsExplicitPayloadsAndIsolatedCanaries) {
   EXPECT_FALSE(std::filesystem::exists(capture));
 }
 
+TEST(PayloadUpdatePreflightTest, SaysWhenRobloxUpdateChecksAreOff) {
+  EXPECT_FALSE(RobloxUpdateChecksOff(NativeEnvironment()));
+  EXPECT_TRUE(RobloxUpdateChecksOff(
+      NativeEnvironment({{"MOCKTAIL_SKIP_UPDATE_CHECK", "1"}})));
+  EXPECT_TRUE(RobloxUpdateChecksOff(
+      NativeEnvironment({{"ROBLOX_LIB_PATH", "/x/libroblox.so"}})));
+}
+
 TEST(PayloadUpdatePreflightTest, RunsNativeUpdater) {
   TemporaryDirectory temporary;
   const MapEnvironment environment = NativeEnvironment();

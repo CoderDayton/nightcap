@@ -4,6 +4,7 @@
 #include <stdlib.h>
 #include <time.h>
 
+#include <filesystem>
 #include <string>
 #include <vector>
 
@@ -264,6 +265,48 @@ TEST(UpdateStripTest, AnUpdateWaitsForTheGameToClose) {
   strip = DescribeUpdateStrip(facts);
   EXPECT_EQ(strip.title, "Nightcap 0.6.2 is out. Update once the game closes.");
   EXPECT_FALSE(strip.button_enabled);
+}
+
+TEST(UpdateStripTest, AutomaticInstallsANewerRobloxOnce) {
+  UpdateStripFacts facts = Behind();
+  EXPECT_FALSE(InstallsRobloxNow(facts, ""));
+  facts.roblox_automatic = true;
+  EXPECT_TRUE(InstallsRobloxNow(facts, ""));
+  EXPECT_TRUE(InstallsRobloxNow(facts, "2.749.9"));
+  // A failed install is not retried in a loop.
+  EXPECT_FALSE(InstallsRobloxNow(facts, "2.750.100"));
+}
+
+TEST(UpdateStripTest, AutomaticInstallWaitsItsTurn) {
+  UpdateStripFacts ready = Behind();
+  ready.roblox_automatic = true;
+  UpdateStripFacts facts = ready;
+  facts.game_running = true;
+  EXPECT_FALSE(InstallsRobloxNow(facts, ""));
+  facts = ready;
+  facts.roblox_updating = true;
+  EXPECT_FALSE(InstallsRobloxNow(facts, ""));
+  facts = ready;
+  facts.nightcap_installing = true;
+  EXPECT_FALSE(InstallsRobloxNow(facts, ""));
+  // The first install waits for the user.
+  facts = ready;
+  facts.roblox_installed.clear();
+  EXPECT_FALSE(InstallsRobloxNow(facts, ""));
+  facts = ready;
+  facts.roblox_newer.clear();
+  EXPECT_FALSE(InstallsRobloxNow(facts, ""));
+}
+
+TEST(UpdateStripTest, TheAutomaticallyTriedReleaseOutlivesTheWindow) {
+  std::string root =
+      (std::filesystem::temp_directory_path() / "nightcap-tried-XXXXXX").string();
+  ASSERT_NE(mkdtemp(root.data()), nullptr);
+  const auto marker = std::filesystem::path(root) / "state" / "tried";
+  EXPECT_EQ(ReadAutoInstallTried(marker), "");
+  ASSERT_TRUE(RememberAutoInstallTried(marker, "2.750.100"));
+  EXPECT_EQ(ReadAutoInstallTried(marker), "2.750.100");
+  std::filesystem::remove_all(root);
 }
 
 TEST(UpdateStripTest, RobloxComesBeforeNightcap) {

@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <array>
 #include <charconv>
+#include <fstream>
 #include <set>
 
 namespace nightcap::ui {
@@ -222,6 +223,30 @@ std::string ServerName(const PastServer& server) {
 std::string ServerKind(const PastServer& server) {
   if (server.public_server) return "Public";
   return server.join_type == "reserved" ? "Reserved" : "Private";
+}
+
+bool InstallsRobloxNow(const UpdateStripFacts& facts, std::string_view tried) {
+  // No installed Roblox means a first install, which waits for the user.
+  return facts.roblox_automatic && !facts.roblox_updating &&
+         !facts.game_running && !facts.nightcap_installing &&
+         !facts.roblox_installed.empty() && !facts.roblox_newer.empty() &&
+         facts.roblox_newer != tried;
+}
+
+std::string ReadAutoInstallTried(const std::filesystem::path& marker) {
+  std::ifstream file(marker);
+  std::string version;
+  file >> version;
+  return version;
+}
+
+bool RememberAutoInstallTried(const std::filesystem::path& marker,
+                              std::string_view version) {
+  std::error_code error;
+  std::filesystem::create_directories(marker.parent_path(), error);
+  std::ofstream file(marker);
+  file << version << '\n';
+  return file.flush().good();
 }
 
 UpdateStrip DescribeUpdateStrip(const UpdateStripFacts& facts) {

@@ -106,6 +106,18 @@ TEST_F(RobloxUpdateOfferTest, HidesABuildThatFailedWithThisNightcapOnly) {
             "2.310.0");
 }
 
+TEST_F(RobloxUpdateOfferTest, OffersABuildJustCheckedUnlessItFailedHere) {
+  Install(300, "2.300.0");
+  EXPECT_EQ(
+      ReadRobloxUpdateOffer(root, catalog, runtime, "2.320.0", 320).newer_name,
+      "2.320.0");
+  nlohmann::json rejected = Version(320, "2.320.0");
+  rejected["runtime_build_id"] = runtime;
+  State({{"latest_rejected", rejected}});
+  EXPECT_TRUE(ReadRobloxUpdateOffer(root, catalog, runtime, "2.320.0", 320)
+                  .newer_name.empty());
+}
+
 TEST_F(RobloxUpdateOfferTest, FindsTheInstalledCatalogBeforeTheSourceTree) {
   unsetenv("MOCKTAIL_UPDATE_COMPATIBILITY_PATH");
   unsetenv("MOCKTAIL_COMPATIBILITY_MANIFEST");

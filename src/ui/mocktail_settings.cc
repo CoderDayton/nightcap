@@ -32,6 +32,7 @@
 #include "compat/elf_build_id.h"
 #include "runtime/payload_update_preflight.h"
 #include "update/roblox_update_offer.h"
+#include "update/update_config.h"
 #include "runtime/roblox_launch_uri.h"
 #include "runtime/session_log.h"
 #include "runtime/roblox_cache.h"
@@ -364,6 +365,10 @@ struct SettingsWindow {
   nightcap::ui::UpdateStripAction strip_action = nightcap::ui::UpdateStripAction::kNone;
   std::filesystem::path catalog;
   std::string runtime_build_id;
+  std::string automatic_roblox_tried;
+  std::filesystem::path automatic_roblox_marker;
+  // The mirror's newest, so an install pass offers what the check found.
+  mocktail::runtime::LatestRoblox latest_roblox;
   std::uint64_t roblox_download_bytes = 0;
 };
 
@@ -1972,9 +1977,14 @@ void ShowUpdateStrip(SettingsWindow* window) {
 
 struct RobloxJob {
   bool install = false;
+  // A second pass, so a slow mirror does not hold back what is known locally.
+  bool ask_mirror = false;
+  std::string previous_name;
   std::filesystem::path catalog;
   std::string runtime_build_id;
   mocktail::update::RobloxUpdateOffer offer;
+  bool automatic = false;
+  mocktail::runtime::LatestRoblox latest;
   bool refused = false;
   std::string error;
 };
@@ -1989,12 +1999,37 @@ void RunRobloxJob(GTask* task, gpointer, gpointer task_data, GCancellable*) {
       job->error = updated.details.empty() ? updated.error : updated.details;
     }
   }
+  job->automatic =
+      mocktail::update::LoadUpdateConfig(paths.config_file()).config.automatic &&
+      !mocktail::runtime::RobloxUpdateChecksOff(environment);
+  if (job->ask_mirror) {
+    const auto latest = mocktail::runtime::CheckLatestRoblox(environment, paths);
+    if (latest.version_code != 0) job->latest = latest;
+  }
   job->offer = mocktail::update::ReadRobloxUpdateOffer(
-      paths.data_root(), job->catalog, job->runtime_build_id);
+      paths.data_root(), job->catalog, job->runtime_build_id,
+      job->latest.version_name, job->latest.version_code);
   job->refused = !job->offer.installed_name.empty() && !job->offer.newer_name.empty() &&
                  mocktail::runtime::QueryRobloxUpgradeAction(
                      job->offer.installed_name, nullptr) == "Required";
   g_task_return_boolean(task, TRUE);
+}
+
+void StartRobloxJob(SettingsWindow* window, bool install,
+                    bool ask_mirror = false);
+
+// Installs what `updates.automatic` should, once per release.
+void InstallRobloxIfAutomatic(SettingsWindow* window) {
+  // The switch may have been turned off while the mirror was asked.
+  if (!window->document.IsActive("updates.automatic") ||
+      !nightcap::ui::InstallsRobloxNow(window->strip_facts,
+                                       window->automatic_roblox_tried)) {
+    return;
+  }
+  window->automatic_roblox_tried = window->strip_facts.roblox_newer;
+  nightcap::ui::RememberAutoInstallTried(window->automatic_roblox_marker,
+                                         window->automatic_roblox_tried);
+  StartRobloxJob(window, true);
 }
 
 void OnRobloxJobDone(GObject*, GAsyncResult* result, gpointer user_data) {
@@ -2012,6 +2047,8 @@ void OnRobloxJobDone(GObject*, GAsyncResult* result, gpointer user_data) {
   facts.roblox_installed = job->offer.installed_name;
   facts.roblox_newer = job->offer.newer_name;
   facts.roblox_refused = job->refused;
+  facts.roblox_automatic = job->automatic;
+  window->latest_roblox = job->latest;
   if (job->offer.installed_name != window->roblox_version) {
     window->roblox_version = job->offer.installed_name;
     if (window->launcher_roblox_version) {
@@ -2021,12 +2058,20 @@ void OnRobloxJobDone(GObject*, GAsyncResult* result, gpointer user_data) {
   if (!job->error.empty()) {
     ShowError(window, "Roblox could not update: " + job->error);
   } else if (job->install) {
-    Toast(window, "Roblox " + job->offer.installed_name + " is installed.");
+    // The updater also succeeds when it keeps the build it had.
+    Toast(window, job->offer.installed_name != job->previous_name
+                      ? "Roblox " + job->offer.installed_name + " is installed."
+                      : "Roblox stayed on " + job->offer.installed_name + ".");
   }
   ShowUpdateStrip(window);
+  if (!job->install && !job->ask_mirror && job->automatic) {
+    StartRobloxJob(window, false, true);
+  } else {
+    InstallRobloxIfAutomatic(window);
+  }
 }
 
-void StartRobloxJob(SettingsWindow* window, bool install) {
+void StartRobloxJob(SettingsWindow* window, bool install, bool ask_mirror) {
   if (window->strip_facts.roblox_updating) return;
   if (install) {
     g_application_hold(g_application_get_default());
@@ -2036,8 +2081,11 @@ void StartRobloxJob(SettingsWindow* window, bool install) {
   }
   auto* job = new RobloxJob;
   job->install = install;
+  job->ask_mirror = ask_mirror;
+  job->previous_name = window->strip_facts.roblox_installed;
   job->catalog = window->catalog;
   job->runtime_build_id = window->runtime_build_id;
+  job->latest = window->latest_roblox;
   GTask* task = g_task_new(nullptr, nullptr, OnRobloxJobDone, window);
   g_task_set_task_data(task, job,
                        [](gpointer data) { delete static_cast<RobloxJob*>(data); });
@@ -3371,6 +3419,9 @@ int main(int argc, char* argv[]) {
   window.servers_file =
       nightcap::session::ServerHistoryFile(paths.state_root());
   window.links_marker = nightcap::ui::LinksAskedMarker(paths.state_root());
+  window.automatic_roblox_marker = paths.state_root() / "roblox-auto-install";
+  window.automatic_roblox_tried =
+      nightcap::ui::ReadAutoInstallTried(window.automatic_roblox_marker);
   window.place_cache = nightcap::places::PlaceCacheDir(paths.cache_root());
   window.play_program = absolute_path(nightcap::launcher::kPlayProgramVariable);
   window.launcher_renderer = launcher_renderer;

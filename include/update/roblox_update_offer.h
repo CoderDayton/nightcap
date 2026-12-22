@@ -24,9 +24,13 @@ struct RobloxUpdateOffer {
 std::filesystem::path RobloxCatalogPath(const std::filesystem::path& executable,
                                         const std::filesystem::path& fallback);
 
+// `checked_name` and `checked_code` are a release just asked of the mirror,
+// which the update state does not record.
 RobloxUpdateOffer ReadRobloxUpdateOffer(const std::filesystem::path& data_root,
                                         const std::filesystem::path& catalog,
-                                        std::string_view runtime_build_id);
+                                        std::string_view runtime_build_id,
+                                        std::string_view checked_name = {},
+                                        std::uint64_t checked_code = 0);
 
 }
 

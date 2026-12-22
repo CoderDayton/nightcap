@@ -27,7 +27,7 @@ TEST(HostAbiExperimentTest, InstallNeverWritesIntoTheLibrary) {
                      MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
   ASSERT_NE(image, MAP_FAILED);
   HostAbiProfile profile =
-      *FindHostAbiProfile("00ce2627eafafafe6257fdf5a544879fa2da7424");
+      *FindHostAbiProfile("13370089d386084707905b264a71676e09fdd532");
   profile.host_allocator_bridges_supported = true;
   profile.bridge_entry_count = 1;
   profile.bridge_entries[0] = {64, HostBridgeKind::kAllocate, "allocate"};

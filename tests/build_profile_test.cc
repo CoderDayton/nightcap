@@ -21,7 +21,7 @@ namespace {
 
 const std::string kManifestPath =
     std::string(MOCKTAIL_TEST_SOURCE_DIR) + "/config/roblox_compatibility.json";
-constexpr char kCurrentBuildId[] = "00ce2627eafafafe6257fdf5a544879fa2da7424";
+constexpr char kCurrentBuildId[] = "13370089d386084707905b264a71676e09fdd532";
 
 nlohmann::json ReadManifest() {
   nlohmann::json document;
@@ -48,8 +48,8 @@ TEST(BuildProfileTest, FindsCurrentPayloadAsSupported) {
 
   ASSERT_TRUE(result) << result.error;
   ASSERT_TRUE(result.profile.has_value());
-  EXPECT_EQ(result.profile->version_name, "2.748.1527");
-  EXPECT_EQ(result.profile->version_code, 22294);
+  EXPECT_EQ(result.profile->version_name, "2.750.2046");
+  EXPECT_EQ(result.profile->version_code, 25104);
   EXPECT_EQ(result.profile->status, BuildStatus::kSupported);
   EXPECT_TRUE(result.profile->default_allowed);
   EXPECT_FALSE(result.profile->allow_legacy_binary_patches);
@@ -58,17 +58,17 @@ TEST(BuildProfileTest, FindsCurrentPayloadAsSupported) {
   ASSERT_TRUE(
       result.profile->user_game_settings_fullscreen_setter_rva.has_value());
   EXPECT_EQ(*result.profile->user_game_settings_fullscreen_setter_rva,
-            0x59ec602U);
+            0x5c8908eU);
   ASSERT_TRUE(result.profile->fmod_output_device_bridge.has_value());
   const auto& bridge = *result.profile->fmod_output_device_bridge;
-  EXPECT_EQ(bridge.vtable_rva, 0x6b50230U);
-  EXPECT_EQ(bridge.string_constructor_rva, 0x1af4080U);
-  EXPECT_EQ(bridge.count_method_rva, 0x2ce4c34U);
-  EXPECT_EQ(bridge.info_method_rva, 0x2ce4cd4U);
-  EXPECT_EQ(bridge.current_method_rva, 0x2ce4c84U);
-  EXPECT_EQ(bridge.select_method_rva, 0x2ce452aU);
+  EXPECT_EQ(bridge.vtable_rva, 0x6eb0a68U);
+  EXPECT_EQ(bridge.string_constructor_rva, 0x1ba297aU);
+  EXPECT_EQ(bridge.count_method_rva, 0x2d673a8U);
+  EXPECT_EQ(bridge.info_method_rva, 0x2d67448U);
+  EXPECT_EQ(bridge.current_method_rva, 0x2d673f8U);
+  EXPECT_EQ(bridge.select_method_rva, 0x2d66c70U);
   ASSERT_TRUE(bridge.has_input_devices());
-  EXPECT_EQ(bridge.input_method_rvas[0], 0x2ce5084U);
+  EXPECT_EQ(bridge.input_method_rvas[0], 0x2d677f8U);
   EXPECT_EQ(bridge.current_vtable_index(), 8U);
 }
 
@@ -88,7 +88,7 @@ TEST(BuildProfileTest, RejectsInvalidBuildId) {
 }
 
 TEST(BuildProfileTest, PinnedPayloadPublishesInputRoutesInItsManifest) {
-  constexpr const char* build_id = "00ce2627eafafafe6257fdf5a544879fa2da7424";
+  constexpr const char* build_id = kCurrentBuildId;
   nlohmann::json document;
   std::ifstream(kManifestPath) >> document;
   const auto& profiles = document.at("profiles");
@@ -107,8 +107,8 @@ TEST(BuildProfileTest, PinnedPayloadPublishesInputRoutesInItsManifest) {
   const auto& parsed = *result.profile->fmod_output_device_bridge;
   EXPECT_TRUE(parsed.has_input_devices());
   EXPECT_EQ(parsed.input_method_rvas,
-            (std::array<std::uintptr_t, 4>{0x2ce5084, 0x2ce5092,
-                                          0x2ce54ec, 0x2ce42c8}));
+            (std::array<std::uintptr_t, 4>{0x2d677f8, 0x2d67808,
+                                          0x2d67cf2, 0x2d66a0c}));
 }
 
 TEST(BuildProfileTest, RestoresCached3222InputOnlyForTheExactVtableLayout) {
