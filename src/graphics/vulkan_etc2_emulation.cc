@@ -272,6 +272,8 @@ struct HostDevice {
   std::uint32_t decode_family = 0;
   std::future<bool> encoder_build;
   std::future<bool> encoder_check;
+  // The self-test's comparison, held until the speed probe is done.
+  std::function<bool()> encoder_test;
   std::chrono::steady_clock::time_point encoder_started;
   std::chrono::steady_clock::duration encoder_blocking{};
   std::atomic<bool> encoder_pending{false};
@@ -316,8 +318,8 @@ struct ImageRecord {
   EmulatedTextureBytes bytes;
   // The host image is BC7/BC4/BC5 and uploads are transcoded on the GPU.
   bool transcoded = false;
-  // Created while new images were BC. Fixed at creation, so images made
-  // before video memory ran low keep decoding on the GPU.
+  // Created while new images were BC, so a decoded one keeps its blocks for
+  // copies into them.
   bool beside_bc = false;
   // Encode budget taken at creation and not yet spent by an upload.
   double prepaid_ns = 0;
@@ -455,6 +457,9 @@ constexpr std::size_t kMaxSpareBatches = 8;
 // Device-local staging for one GPU upload is capped at this many blocks,
 // 128 MiB at the default block size.
 constexpr VkDeviceSize kMaxGpuStagingBlocks = 8;
+// Kept blocks up to this size are read on the submitting thread. Every small
+// mip's fit: 64x64 texels at 16 bytes a block.
+constexpr VkDeviceSize kMaxInlineKeepBytes = 4096;
 
 // A growable byte buffer that leaves new bytes uninitialized. The gather
 // writes every byte it later reads, and zeroing a multi-megabyte buffer is
@@ -660,26 +665,23 @@ bool CompressesTextures(const HostDevice& dev) {
          (dev.bc_fallback && dev.bc_low_memory.load(std::memory_order_acquire));
 }
 
-// Uploads the CPU decodes rather than the GPU. A decoded image beside BC
-// ones is one, so its blocks are kept for copies into a BC image.
 bool DecodesOnCpu(const HostDevice& dev, const ImageRecord& record) {
-  const bool decoded_beside_bc =
-      !record.transcoded && IsColorFormat(record.format.etc_format) &&
-      record.beside_bc && dev.gpu != nullptr && dev.gpu->TranscodeExpected();
   return dev.gpu == nullptr || dev.copy_buffer == nullptr ||
-         record.scale != 1 || record.may_override || decoded_beside_bc;
+         record.scale != 1 || record.may_override;
 }
 
 // Mips whose ETC2 blocks stay on the CPU, so a copy out of them can be
-// scaled or encoded again: every mip of an upscaled image or of a colour
-// image the CPU decodes, and the small mips of the rest.
+// scaled or encoded again: every mip of an upscaled image, of a colour image
+// the CPU decodes and of a decoded one beside BC images, and the small mips
+// of the rest.
 bool KeepsMipBlocks(const HostDevice& dev, const ImageRecord& record,
                     std::uint32_t mip) {
   if (record.scale > 1) {
     return true;
   }
   if (!record.transcoded && IsColorFormat(record.format.etc_format) &&
-      DecodesOnCpu(dev, record)) {
+      (DecodesOnCpu(dev, record) ||
+       (record.beside_bc && dev.gpu->TranscodeExpected()))) {
     return true;
   }
   return IsSmallMip(record, mip);
@@ -792,8 +794,8 @@ struct DecodeBatch {
   // The application's mapped pointer for each upload, parallel to `uploads`.
   // Non-empty when the gather was deferred to the dispatcher, which Vulkan
   // allows: the application may not write these bytes between the submit and
-  // the copy's completion. Unmapping or freeing that memory drains pending
-  // decodes first, so the pointers stay dereferenceable.
+  // the copy's completion. Unmapping or freeing that memory waits for the
+  // gather first, so the pointers stay dereferenceable.
   std::vector<const std::uint8_t*> deferred_sources;
   std::vector<BlockCopy> block_copies;
 };
@@ -3410,6 +3412,8 @@ struct VulkanEtc2Emulation::State {
   std::uint64_t issued_ticket = 0;
   // Written under queue_mutex; atomic so a satisfied wait skips the lock.
   std::atomic<std::uint64_t> completed_ticket{0};
+  // The last batch done reading the application's memory.
+  std::atomic<std::uint64_t> gathered_ticket{0};
   bool stopping = false;
   std::thread dispatcher;
 
@@ -3491,6 +3495,11 @@ struct VulkanEtc2Emulation::State {
       GatherCompressed(batch.uploads, batch.deferred_sources,
                        batch.source.data());
       batch.deferred_sources.clear();
+    }
+    {
+      std::lock_guard<std::mutex> lock(queue_mutex);
+      gathered_ticket.store(batch.ticket, std::memory_order_release);
+      queue_done.notify_all();
     }
     DecodeAndEmit(batch.uploads, batch.source.data(), batch.decoded.data(),
                   batch.block_copies);
@@ -3823,18 +3832,23 @@ struct VulkanEtc2Emulation::State {
 
   // Blocks until every batch up to `ticket` has been decoded and emitted.
   void WaitForTicket(std::uint64_t ticket) {
+    WaitUntil(completed_ticket, ticket);
+  }
+
+  void WaitUntil(const std::atomic<std::uint64_t>& reached,
+                 std::uint64_t ticket) {
     // Every command-buffer reset lands here, almost always after its decode.
-    if (ticket == 0 ||
-        completed_ticket.load(std::memory_order_acquire) >= ticket) {
+    if (ticket == 0 || reached.load(std::memory_order_acquire) >= ticket) {
       return;
     }
     std::unique_lock<std::mutex> lock(queue_mutex);
-    queue_done.wait(lock, [this, ticket] {
-      return completed_ticket.load(std::memory_order_relaxed) >= ticket ||
-             stopping;
+    queue_done.wait(lock, [this, &reached, ticket] {
+      return reached.load(std::memory_order_relaxed) >= ticket || stopping;
     });
   }
 
+  // Blocks until the dispatcher has copied out what it reads of `memory`.
+  // The decode after that uses its own copy.
   void WaitForReadsOf(VkDeviceMemory memory) {
     std::uint64_t ticket = 0;
     {
@@ -3845,7 +3859,7 @@ struct VulkanEtc2Emulation::State {
       }
       ticket = found->second;
     }
-    WaitForTicket(ticket);
+    WaitUntil(gathered_ticket, ticket);
     std::lock_guard<std::mutex> lock(mutex);
     const auto found = deferred_reads.find(memory);
     if (found != deferred_reads.end() && found->second <= ticket) {
@@ -5956,32 +5970,58 @@ void VulkanEtc2Emulation::SetEncoderBuildWait(std::chrono::milliseconds wait) {
 
 namespace {
 
-void ReportEncoder(HostDevice& dev, Etc2GpuDecoder& decoder, VkQueue queue,
-                   std::uint32_t queue_family, bool encode_budget,
-                   std::uint32_t upscale) {
-  std::string error;
+void ReportEncoder(const HostDevice& dev, bool encode_budget) {
+  const bool built = dev.gpu->TranscodeBuilt();
   if (dev.bc_textures) {
     std::fprintf(stderr,
-                 decoder.TranscodeBuilt()
-                     ? "  [vulkan] ETC2/EAC textures stay compressed as "
-                       "BC7/BC4/BC5\n"
-                     : "  [vulkan] BC transcode unavailable or failed its "
-                       "self-test; "
-                       "textures stay decoded\n");
+                 built ? "  [vulkan] ETC2/EAC textures stay compressed as "
+                         "BC7/BC4/BC5\n"
+                       : "  [vulkan] BC transcode unavailable or failed its "
+                         "self-test; textures stay decoded\n");
   } else if (dev.bc_fallback) {
     std::fprintf(stderr,
-                 decoder.TranscodeBuilt()
-                     ? "  [vulkan] ETC2/EAC textures stay decoded until video "
-                       "memory runs low\n"
-                     : "  [vulkan] BC transcode unavailable or failed its "
-                       "self-test; textures stay decoded even when video "
-                       "memory runs low\n");
+                 built ? "  [vulkan] ETC2/EAC textures stay decoded until video "
+                         "memory runs low\n"
+                       : "  [vulkan] BC transcode unavailable or failed its "
+                         "self-test; textures stay decoded even when video "
+                         "memory runs low\n");
   }
-  if (dev.bc_textures && decoder.TranscodeBuilt() && decoder.CanScale() &&
-      encode_budget) {
-    Etc2GpuSpeed speed;
-    if (decoder.MeasureSpeed(queue, queue_family, dev.memory, true, &speed,
-                             &error)) {
+  if (dev.bc_textures && !encode_budget) {
+    std::fprintf(stderr, "  [vulkan] BC encode budget off\n");
+  }
+}
+
+void ReportProbeFailure(const std::string& error) {
+  std::fprintf(stderr,
+               "  [vulkan] BC encode speed probe failed (%s); encodes "
+               "are not budgeted\n",
+               error.c_str());
+}
+
+void PrepareProbe(Etc2GpuDecoder& decoder, std::uint32_t queue_family,
+                  const VkPhysicalDeviceMemoryProperties& memory) {
+  std::string error;
+  if (!decoder.PrepareSpeedProbe(queue_family, memory, true, &error)) {
+    ReportProbeFailure(error);
+  }
+}
+
+// Runs the next part of the speed probe. True once none is left, or when
+// there is no probe.
+bool StepProbe(HostDevice& dev, VkQueue queue, std::uint32_t upscale) {
+  if (!dev.gpu->SpeedProbePrepared()) {
+    return true;
+  }
+  const auto started = std::chrono::steady_clock::now();
+  Etc2GpuSpeed speed;
+  std::string error;
+  const Etc2GpuDecoder::ProbeStep step =
+      dev.gpu->StepSpeedProbe(queue, &speed, &error);
+  dev.encoder_blocking += std::chrono::steady_clock::now() - started;
+  switch (step) {
+    case Etc2GpuDecoder::ProbeStep::kMore:
+      return false;
+    case Etc2GpuDecoder::ProbeStep::kDone:
       dev.speed = speed;
       std::fprintf(stderr,
                    "  [vulkan] BC encode speed: transcode %.1f ns/block "
@@ -5989,33 +6029,26 @@ void ReportEncoder(HostDevice& dev, Etc2GpuDecoder& decoder, VkQueue queue,
                    "%ux; encode budget on\n",
                    speed.transcode_ns, speed.fast_transcode_ns,
                    speed.upscale_ns, upscale);
-    } else {
-      std::fprintf(stderr,
-                   "  [vulkan] BC encode speed probe failed (%s); encodes "
-                   "are not budgeted\n",
-                   error.c_str());
-    }
-  } else if (dev.bc_textures && !encode_budget) {
-    std::fprintf(stderr, "  [vulkan] BC encode budget off\n");
+      break;
+    case Etc2GpuDecoder::ProbeStep::kFailed:
+      ReportProbeFailure(error);
+      break;
   }
+  return true;
 }
 
-std::function<bool()> StartEncoder(HostDevice& dev, VkQueue queue,
-                                   bool encode_budget, std::uint32_t upscale) {
+// Runs the built encoder's self-test on the queue and leaves its comparison
+// in `encoder_test`, or none when it failed.
+void StartEncoder(HostDevice& dev, VkQueue queue, bool encode_budget) {
   const auto started = std::chrono::steady_clock::now();
-  Etc2GpuDecoder& decoder = *dev.gpu;
-  const bool built = dev.encoder_build.get();
-  decoder.UseBuiltTranscode();
-  std::function<bool()> check;
   std::string error;
-  if (built && !decoder.SelfTest(queue, dev.decode_family, dev.memory, &error,
-                                 &check)) {
-    decoder.DisableTranscode();
+  if (dev.encoder_build.get() &&
+      !dev.gpu->SelfTest(queue, dev.decode_family, dev.memory, &error,
+                         &dev.encoder_test)) {
+    dev.gpu->DisableTranscode();
   }
-  ReportEncoder(dev, decoder, queue, dev.decode_family, encode_budget,
-                upscale);
+  ReportEncoder(dev, encode_budget);
   dev.encoder_blocking += std::chrono::steady_clock::now() - started;
-  return check;
 }
 
 void EndEncoder(HostDevice& dev, bool passed) {
@@ -6045,6 +6078,16 @@ bool VulkanEtc2Emulation::EnableGpuDecode(VkDevice device, VkQueue queue,
   if (dev == nullptr || !dev->emulated || queue == VK_NULL_HANDLE) {
     return false;
   }
+  const auto premake_staging = [this, device](bool device_local) {
+    if (state_->background_staging) {
+      state_->RequestSpare(device, device_local);
+    }
+  };
+  premake_staging(false);
+  const auto enabled = [&premake_staging] {
+    premake_staging(true);
+    return true;
+  };
   if (GpuDecodeDisabledByEnvironment()) {
     std::fprintf(stderr,
                  "  [vulkan] ETC2 GPU decode off (MOCKTAIL_ETC2_GPU_DECODE=0)\n");
@@ -6073,7 +6116,7 @@ bool VulkanEtc2Emulation::EnableGpuDecode(VkDevice device, VkQueue queue,
                  "  [vulkan] ETC2 GPU decode enabled; reusing the decoder%s of "
                  "the kept device\n",
                  dev->gpu->TranscodeBuilt() ? " and BC encoder" : "");
-    return true;
+    return enabled();
   }
   const bool any_bc = dev->bc_textures || dev->bc_fallback;
   const bool background = any_bc && state_->encoder_build_wait.has_value();
@@ -6096,25 +6139,46 @@ bool VulkanEtc2Emulation::EnableGpuDecode(VkDevice device, VkQueue queue,
   }
   std::fprintf(stderr, "  [vulkan] ETC2 GPU decode enabled\n");
   dev->decode_family = queue_family;
-  if (!background) {
-    ReportEncoder(*dev, *decoder, queue, queue_family, state_->encode_budget,
-                  state_->upscale);
-    dev->gpu = std::move(decoder);
-    return true;
-  }
-  Etc2GpuDecoder* const building = decoder.get();
-  dev->encoder_started = std::chrono::steady_clock::now();
-  dev->encoder_build = std::async(std::launch::async, [building] {
-    return building->BuildTranscode();
-  });
   dev->gpu = std::move(decoder);
+  Etc2GpuDecoder* const building = dev->gpu.get();
+  const bool probes =
+      dev->bc_textures && state_->encode_budget && building->CanScale();
+  if (!background) {
+    ReportEncoder(*dev, state_->encode_budget);
+    if (probes && building->TranscodeBuilt()) {
+      PrepareProbe(*building, queue_family, dev->memory);
+      while (!StepProbe(*dev, queue, state_->upscale)) {
+      }
+      building->DropSpeedProbe();
+    }
+    return enabled();
+  }
+  dev->encoder_started = std::chrono::steady_clock::now();
+  dev->encoder_build = std::async(
+      std::launch::async,
+      [building, probes, queue_family, memory = dev->memory] {
+        if (!building->BuildTranscode()) {
+          return false;
+        }
+        if (probes) {
+          PrepareProbe(*building, queue_family, memory);
+        }
+        return true;
+      });
   const std::chrono::milliseconds wait = *state_->encoder_build_wait;
   if (wait.count() > 0 &&
       dev->encoder_build.wait_for(wait) == std::future_status::ready) {
-    const std::function<bool()> check =
-        StartEncoder(*dev, queue, state_->encode_budget, state_->upscale);
-    EndEncoder(*dev, check && check());
-    return true;
+    StartEncoder(*dev, queue, state_->encode_budget);
+    bool passed = false;
+    if (dev->encoder_test) {
+      while (!StepProbe(*dev, queue, state_->upscale)) {
+      }
+      building->DropSpeedProbe();
+      passed = dev->encoder_test();
+      dev->encoder_test = nullptr;
+    }
+    EndEncoder(*dev, passed);
+    return enabled();
   }
   dev->encoder_pending.store(true, std::memory_order_release);
   state_->encoders_pending.fetch_add(1, std::memory_order_acq_rel);
@@ -6122,7 +6186,7 @@ bool VulkanEtc2Emulation::EnableGpuDecode(VkDevice device, VkQueue queue,
                "  [vulkan] BC7 encoder still compiling after %lld ms; textures "
                "load uncompressed until it is ready\n",
                static_cast<long long>(wait.count()));
-  return true;
+  return enabled();
 }
 
 bool VulkanEtc2Emulation::EncoderBuilding(VkDevice device) {
@@ -6175,14 +6239,25 @@ void VulkanEtc2Emulation::FinishEncoder(VkQueue queue) {
       return;
     }
     passed = dev->encoder_check.get();
+  } else if (dev->encoder_test) {
+    if (!StepProbe(*dev, queue, state_->upscale)) {
+      return;
+    }
+    // Freeing the probe takes the driver a few ms, so it goes there too.
+    dev->encoder_check = std::async(
+        std::launch::async,
+        [decoder = dev->gpu.get(), test = std::move(dev->encoder_test)] {
+          decoder->DropSpeedProbe();
+          return test();
+        });
+    dev->encoder_test = nullptr;
+    return;
   } else {
     if (!ready(dev->encoder_build)) {
       return;
     }
-    std::function<bool()> check =
-        StartEncoder(*dev, queue, state_->encode_budget, state_->upscale);
-    if (check) {
-      dev->encoder_check = std::async(std::launch::async, std::move(check));
+    StartEncoder(*dev, queue, state_->encode_budget);
+    if (dev->encoder_test) {
       return;
     }
   }
@@ -6326,7 +6401,7 @@ Etc2SubmitWait VulkanEtc2Emulation::PrepareSubmit(
                      batch_dev->timeline != VK_NULL_HANDLE &&
                      batch_dev->signal_semaphore != nullptr;
   // Copies that touch no mip this batch keeps blocks of run now, as they do
-  // in a submit without uploads, so kept blocks alone never hold the GPU.
+  // in a submit without uploads, so small kept blocks never hold the GPU.
   if (async && !work.empty() && !block_copies.empty() &&
       std::all_of(work.begin(), work.end(),
                   [](const Work& item) { return item.upload.keep_only; })) {
@@ -6349,11 +6424,15 @@ Etc2SubmitWait VulkanEtc2Emulation::PrepareSubmit(
   }
   // Kept blocks feed only later copies, which run after them in ticket
   // order, so a batch that only keeps blocks writes nothing the GPU reads.
-  // Its bytes are gathered now, so the GPU need not wait for it.
+  // Small ones are gathered now, so the GPU need not wait for them. Large
+  // ones are left to the dispatcher, and the GPU waits: once the submit
+  // completes, the application may reuse the memory they are read from.
   const bool gpu_waits =
       !block_copies.empty() ||
-      std::any_of(work.begin(), work.end(),
-                  [](const Work& item) { return !item.upload.keep_only; });
+      std::any_of(work.begin(), work.end(), [](const Work& item) {
+        return !item.upload.keep_only ||
+               item.upload.compressed > kMaxInlineKeepBytes;
+      });
   std::vector<VkImage> touched;
   touched.reserve(work.size() + 2 * block_copies.size());
   for (const Work& item : work) {

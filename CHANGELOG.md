@@ -28,6 +28,11 @@ Release notes on GitHub are taken from the matching section here.
   and 0.7.1 did, but only while the window is drawing.
 - Overlays that change often, such as plugin panels, take less time to draw.
 - The `[perf] present_sample` log line now has `worst_ms`, the longest frame since the previous line.
+- On the first launch after an install or driver update, the texture encoder compiles over twice as fast.
+  Until it is ready, textures decode on the graphics card instead of the CPU.
+- Compressing textures takes 10 to 40% less GPU time, measured on an RTX 4090.
+- Texture setup and loading hold up fewer frames. Up to 32 MiB of upload memory is now reserved at startup.
+- Changing the microphone in Roblox's menu reopens it once instead of twice.
 
 ## [0.7.1] - 2026-12-20
 

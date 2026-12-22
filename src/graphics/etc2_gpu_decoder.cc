@@ -1,12 +1,15 @@
 #include "mocktail/graphics/etc2_gpu_decoder.h"
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <future>
 #include <iterator>
 #include <limits>
+#include <thread>
 #include <vector>
 
 #include "generated/etc2_decode_spv.h"
@@ -108,9 +111,18 @@ bool TranscodeCloseToCpu(const Etc2GpuJob& job, const std::uint8_t* source,
     const std::size_t layer = b / job.blocks_wide / job.blocks_high;
     const std::size_t read = layer * job.source_layer_blocks +
                              row * job.source_row_blocks + column;
-    if (!DecodeEtcImage(job.format, source + read * EtcBlockBytes(job.format),
-                        EtcBlockBytes(job.format), 4, 4, want, sizeof(want)) ||
-        !DecodeBcBlock(bc, output + b * BcBlockBytes(bc), got)) {
+    if (job.rgba_source) {
+      const std::size_t pitch = std::size_t{job.source_row_blocks} * 16;
+      for (std::size_t y = 0; y < 4; ++y) {
+        std::memcpy(want + y * 16,
+                    source + (row * 4 + y) * pitch + column * 16, 16);
+      }
+    } else if (!DecodeEtcImage(
+                   job.format, source + read * EtcBlockBytes(job.format),
+                   EtcBlockBytes(job.format), 4, 4, want, sizeof(want))) {
+      return false;
+    }
+    if (!DecodeBcBlock(bc, output + b * BcBlockBytes(bc), got)) {
       return false;
     }
     const std::size_t values = color ? 64 : 16 * texel_bytes / 2;
@@ -287,7 +299,6 @@ std::unique_ptr<Etc2GpuDecoder> Etc2GpuDecoder::Create(
     if (!build_transcode) {
       decoder->transcode_awaited_.store(true, std::memory_order_release);
     } else if (decoder->BuildTranscode()) {
-      decoder->UseBuiltTranscode();
       decoder->EnableTranscode();
     }
   }
@@ -306,32 +317,46 @@ std::unique_ptr<Etc2GpuDecoder> Etc2GpuDecoder::Create(
 }
 
 bool Etc2GpuDecoder::BuildTranscode() {
-  if (transcode_shader_ == VK_NULL_HANDLE) {
-    return false;
+  std::array<VkPipeline, 2> built{};
+  const auto build = [this, &built](VkBool32 texels) {
+    const VkSpecializationMapEntry entry{0, 0, sizeof(texels)};
+    const VkSpecializationInfo constants{1, &entry, sizeof(texels), &texels};
+    VkComputePipelineCreateInfo pipeline{};
+    pipeline.sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO;
+    pipeline.stage.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+    pipeline.stage.stage = VK_SHADER_STAGE_COMPUTE_BIT;
+    pipeline.stage.module = transcode_shader_;
+    pipeline.stage.pName = "main";
+    pipeline.stage.pSpecializationInfo = &constants;
+    pipeline.layout = pipeline_layout_;
+    if (procs_->create_compute_pipelines(device_, VK_NULL_HANDLE, 1, &pipeline,
+                                         nullptr, &built[texels]) !=
+        VK_SUCCESS) {
+      built[texels] = VK_NULL_HANDLE;
+    }
+  };
+  if (transcode_shader_ != VK_NULL_HANDLE) {
+    // Drivers compile one pipeline on one core. Two cores are left to the
+    // game, which is loading at the same time.
+    const std::launch policy = std::thread::hardware_concurrency() > 2
+                                   ? std::launch::async | std::launch::deferred
+                                   : std::launch::deferred;
+    const std::future<void> texels = std::async(policy, build, VK_TRUE);
+    build(VK_FALSE);
+    texels.wait();
   }
-  VkComputePipelineCreateInfo pipeline{};
-  pipeline.sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO;
-  pipeline.stage.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
-  pipeline.stage.stage = VK_SHADER_STAGE_COMPUTE_BIT;
-  pipeline.stage.module = transcode_shader_;
-  pipeline.stage.pName = "main";
-  pipeline.layout = pipeline_layout_;
-  VkPipeline built = VK_NULL_HANDLE;
-  if (procs_->create_compute_pipelines(device_, VK_NULL_HANDLE, 1, &pipeline,
-                                       nullptr, &built) != VK_SUCCESS) {
-    return false;
-  }
-  built_transcode_ = built;
-  return true;
-}
-
-void Etc2GpuDecoder::UseBuiltTranscode() {
-  if (built_transcode_ == VK_NULL_HANDLE) {
+  if (std::count(built.begin(), built.end(), VkPipeline{VK_NULL_HANDLE}) != 0) {
+    for (const VkPipeline pipeline : built) {
+      if (pipeline != VK_NULL_HANDLE) {
+        procs_->destroy_pipeline(device_, pipeline, nullptr);
+      }
+    }
     transcode_awaited_.store(false, std::memory_order_release);
-    return;
+    return false;
   }
-  transcode_pipeline_.store(built_transcode_, std::memory_order_release);
-  built_transcode_ = VK_NULL_HANDLE;
+  transcode_pipelines_[1].store(built[1], std::memory_order_release);
+  transcode_pipelines_[0].store(built[0], std::memory_order_release);
+  return true;
 }
 
 void Etc2GpuDecoder::EnableTranscode() {
@@ -346,9 +371,6 @@ Etc2GpuDecoder::~Etc2GpuDecoder() {
     return;
   }
   DisableTranscode();
-  if (built_transcode_ != VK_NULL_HANDLE) {
-    procs_->destroy_pipeline(device_, built_transcode_, nullptr);
-  }
   if (transcode_shader_ != VK_NULL_HANDLE) {
     procs_->destroy_shader_module(device_, transcode_shader_, nullptr);
   }
@@ -453,9 +475,14 @@ std::uint32_t GroupsHigh(const Etc2GpuJob& job) {
 }  // namespace
 
 VkPipeline Etc2GpuDecoder::PipelineFor(const Etc2GpuJob& job) const {
-  return job.scale       ? scale_pipeline_
-         : job.transcode ? transcode_pipeline_.load(std::memory_order_acquire)
-                         : pipeline_;
+  if (job.scale) {
+    return scale_pipeline_;
+  }
+  if (!job.transcode) {
+    return pipeline_;
+  }
+  return transcode_pipelines_[job.rgba_source ? 1 : 0].load(
+      std::memory_order_acquire);
 }
 
 bool Etc2GpuDecoder::Valid(const Etc2GpuJob& job) const {
@@ -562,7 +589,8 @@ bool Etc2GpuDecoder::RecordBatch(VkCommandBuffer command_buffer,
   }
   bool bound_set = false;
   for (const VkPipeline pipeline :
-       {pipeline_, transcode_pipeline_.load(std::memory_order_acquire),
+       {pipeline_, transcode_pipelines_[0].load(std::memory_order_acquire),
+        transcode_pipelines_[1].load(std::memory_order_acquire),
         scale_pipeline_}) {
     BatchPushConstants push{};
     push.head.flags = kBatchFlag;
@@ -669,6 +697,21 @@ bool Etc2GpuDecoder::SelfTest(VkQueue queue, std::uint32_t queue_family,
       jobs.push_back(job);
     }
   }
+  constexpr std::uint32_t kTexelBlocks = 8;
+  const VkDeviceSize texels_offset = source_bytes;
+  if (TranscodeBuilt()) {
+    Etc2GpuJob job;
+    job.format = EtcFormat::kEtc2Rgba8;
+    job.rgba_source = true;
+    job.transcode = true;
+    job.blocks_wide = kTexelBlocks;
+    job.blocks_high = kTexelBlocks;
+    job.source_offset = texels_offset;
+    job.source_row_blocks = kTexelBlocks;
+    job.source_layer_blocks = kTexelBlocks * kTexelBlocks;
+    source_bytes += VkDeviceSize{kTexelBlocks} * kTexelBlocks * 64;
+    jobs.push_back(job);
+  }
   VkDeviceSize total = source_bytes;
   for (Etc2GpuJob& job : jobs) {
     job.destination_offset = total;
@@ -681,6 +724,15 @@ bool Etc2GpuDecoder::SelfTest(VkQueue queue, std::uint32_t queue_family,
     state ^= state >> 7;
     state ^= state << 17;
     byte = static_cast<std::uint8_t>(state >> 24);
+  }
+  // Noise is too hard for BC7 to judge the texel encoder by.
+  for (std::size_t at = texels_offset; at < source.size(); at += 4) {
+    const std::size_t x = (at - texels_offset) / 4 % (kTexelBlocks * 4);
+    const std::size_t y = (at - texels_offset) / 4 / (kTexelBlocks * 4);
+    source[at] = static_cast<std::uint8_t>(x * 8);
+    source[at + 1] = static_cast<std::uint8_t>(y * 8);
+    source[at + 2] = static_cast<std::uint8_t>((x + y) * 4);
+    source[at + 3] = static_cast<std::uint8_t>(255 - y * 4);
   }
 
   const Procs& p = *procs_;
@@ -825,15 +877,34 @@ constexpr std::uint32_t kProbeSmallBlocks = 16;
 constexpr std::uint32_t kProbeScale = 4;
 constexpr int kProbeRuns = 3;
 constexpr int kProbeEmptyRuns = 8;
+// Texels across an upscaled probe texture.
+constexpr std::uint32_t kProbeTarget = kProbeSmallBlocks * 4 * kProbeScale;
 
 VkDeviceSize AlignProbe(VkDeviceSize bytes) { return (bytes + 255) / 256 * 256; }
 
 }
 
-bool Etc2GpuDecoder::MeasureSpeed(VkQueue queue, std::uint32_t queue_family,
-                                  const VkPhysicalDeviceMemoryProperties& memory,
-                                  bool encode, Etc2GpuSpeed* speed,
-                                  std::string* error) {
+struct Etc2GpuDecoder::SpeedProbe {
+  VkBuffer upload = VK_NULL_HANDLE;
+  VkDeviceMemory upload_memory = VK_NULL_HANDLE;
+  VkBuffer work = VK_NULL_HANDLE;
+  VkDeviceMemory work_memory = VK_NULL_HANDLE;
+  VkCommandPool pool = VK_NULL_HANDLE;
+  Etc2GpuBinding binding;
+  // Copy to `work`, transcodes, upscales, nothing, fast transcodes.
+  VkCommandBuffer buffers[5] = {};
+  bool encode = false;
+  int step = 0;
+  double empty_ns = 0;
+  double transcode_ns = 0;
+  double fast_ns = 0;
+  double upscale_ns = 0;
+};
+
+bool Etc2GpuDecoder::PrepareSpeedProbe(
+    std::uint32_t queue_family, const VkPhysicalDeviceMemoryProperties& memory,
+    bool encode, std::string* error) {
+  DropSpeedProbe();
   if ((encode && !TranscodeBuilt()) ||
       scale_pipeline_ == VK_NULL_HANDLE) {
     *error = "transcode or scale pipeline unavailable";
@@ -859,7 +930,7 @@ bool Etc2GpuDecoder::MeasureSpeed(VkQueue queue, std::uint32_t queue_family,
   }
   // Laid out as the emulation stages them: a scale header and the blocks,
   // then the decoded, scaled and encoded results.
-  constexpr std::uint32_t kTarget = kProbeSmallBlocks * 4 * kProbeScale;
+  constexpr std::uint32_t kTarget = kProbeTarget;
   std::vector<VkDeviceSize> headers;
   std::vector<Etc2GpuJob> decodes;
   std::vector<Etc2GpuJob> scales;
@@ -912,31 +983,18 @@ bool Etc2GpuDecoder::MeasureSpeed(VkQueue queue, std::uint32_t queue_family,
   }
 
   const Procs& p = *procs_;
-  VkBuffer upload = VK_NULL_HANDLE;
-  VkDeviceMemory upload_memory = VK_NULL_HANDLE;
-  VkBuffer work = VK_NULL_HANDLE;
-  VkDeviceMemory work_memory = VK_NULL_HANDLE;
-  VkCommandPool pool = VK_NULL_HANDLE;
-  Etc2GpuBinding binding;
-  const auto finish = [&](bool ok, const char* message) {
-    if (pool != VK_NULL_HANDLE) {
-      p.destroy_command_pool(device_, pool, nullptr);
-    }
-    DestroyBinding(binding);
-    for (VkBuffer buffer : {upload, work}) {
-      if (buffer != VK_NULL_HANDLE) {
-        p.destroy_buffer(device_, buffer, nullptr);
-      }
-    }
-    for (VkDeviceMemory allocation : {upload_memory, work_memory}) {
-      if (allocation != VK_NULL_HANDLE) {
-        p.free_memory(device_, allocation, nullptr);
-      }
-    }
-    if (!ok) {
-      *error = message;
-    }
-    return ok;
+  speed_probe_ = std::make_unique<SpeedProbe>();
+  speed_probe_->encode = encode;
+  VkBuffer& upload = speed_probe_->upload;
+  VkDeviceMemory& upload_memory = speed_probe_->upload_memory;
+  VkBuffer& work = speed_probe_->work;
+  VkDeviceMemory& work_memory = speed_probe_->work_memory;
+  VkCommandPool& pool = speed_probe_->pool;
+  Etc2GpuBinding& binding = speed_probe_->binding;
+  const auto fail = [&](const char* message) {
+    DropSpeedProbe();
+    *error = message;
+    return false;
   };
   constexpr VkMemoryPropertyFlags kHost =
       VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
@@ -950,7 +1008,7 @@ bool Etc2GpuDecoder::MeasureSpeed(VkQueue queue, std::uint32_t queue_family,
                     &work_memory) ||
       p.map_memory(device_, upload_memory, 0, VK_WHOLE_SIZE, 0, &mapped) !=
           VK_SUCCESS) {
-    return finish(false, "speed probe memory setup failed");
+    return fail("speed probe memory setup failed");
   }
   auto* bytes = static_cast<std::uint8_t*>(mapped);
   std::uint64_t state = 0x2545F4914F6CDD1DULL;
@@ -980,7 +1038,7 @@ bool Etc2GpuDecoder::MeasureSpeed(VkQueue queue, std::uint32_t queue_family,
   VkCommandPoolCreateInfo pool_info{};
   pool_info.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO;
   pool_info.queueFamilyIndex = queue_family;
-  VkCommandBuffer buffers[5] = {};
+  VkCommandBuffer (&buffers)[5] = speed_probe_->buffers;
   VkCommandBufferAllocateInfo command_info{};
   command_info.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
   command_info.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
@@ -988,7 +1046,7 @@ bool Etc2GpuDecoder::MeasureSpeed(VkQueue queue, std::uint32_t queue_family,
   if (p.create_command_pool(device_, &pool_info, nullptr, &pool) !=
       VK_SUCCESS) {
     pool = VK_NULL_HANDLE;
-    return finish(false, "speed probe command pool creation failed");
+    return fail("speed probe command pool creation failed");
   }
   command_info.commandPool = pool;
   VkCommandBufferBeginInfo begin{};
@@ -1041,8 +1099,20 @@ bool Etc2GpuDecoder::MeasureSpeed(VkQueue queue, std::uint32_t queue_family,
          p.end_command_buffer(buffers[4]) == VK_SUCCESS;
   }
   if (!ok) {
-    return finish(false, "speed probe recording failed");
+    return fail("speed probe recording failed");
   }
+  return true;
+}
+
+Etc2GpuDecoder::ProbeStep Etc2GpuDecoder::StepSpeedProbe(VkQueue queue,
+                                                         Etc2GpuSpeed* speed,
+                                                         std::string* error) {
+  if (speed_probe_ == nullptr) {
+    *error = "speed probe not prepared";
+    return ProbeStep::kFailed;
+  }
+  SpeedProbe& probe = *speed_probe_;
+  const Procs& p = *procs_;
   // Wall time of a submit and wait; the fastest of a few runs.
   const auto time = [&](VkCommandBuffer command_buffer, int runs,
                         double* best_ns) {
@@ -1063,30 +1133,86 @@ bool Etc2GpuDecoder::MeasureSpeed(VkQueue queue, std::uint32_t queue_family,
     }
     return true;
   };
+  // Other work on the queue would be timed with the first run.
+  bool ok = p.queue_wait_idle(queue) == VK_SUCCESS;
   double copy_ns = 0;
-  double empty_ns = 0;
-  double transcode_ns = 0;
-  double fast_ns = 0;
-  double upscale_ns = 0;
-  if (!time(buffers[0], 1, &copy_ns) ||
-      !time(buffers[3], kProbeEmptyRuns, &empty_ns) ||
-      (encode && !time(buffers[1], kProbeRuns, &transcode_ns)) ||
-      (encode && !time(buffers[4], kProbeRuns, &fast_ns)) ||
-      !time(buffers[2], kProbeRuns, &upscale_ns)) {
-    return finish(false, "speed probe submit failed");
+  switch (probe.step) {
+    case 0:
+      ok = ok && time(probe.buffers[0], 1, &copy_ns) &&
+           time(probe.buffers[3], kProbeEmptyRuns, &probe.empty_ns);
+      break;
+    case 1:
+      ok = ok && time(probe.buffers[1], kProbeRuns, &probe.transcode_ns);
+      break;
+    case 2:
+      ok = ok && time(probe.buffers[4], kProbeRuns, &probe.fast_ns);
+      break;
+    default:
+      ok = ok && time(probe.buffers[2], kProbeRuns, &probe.upscale_ns);
+      break;
+  }
+  if (!ok) {
+    *error = "speed probe submit failed";
+    return ProbeStep::kFailed;
+  }
+  constexpr int kLastStep = 3;
+  if (probe.step < kLastStep) {
+    probe.step = probe.encode ? probe.step + 1 : kLastStep;
+    return ProbeStep::kMore;
   }
   // An empty submit's round trip is latency, not work. On a busy machine one
   // can take as long as the work, so at most half a measurement goes.
-  const auto work_ns = [empty_ns](double measured) {
-    return std::max(measured - empty_ns, measured / 2);
+  const auto work_ns = [&probe](double measured) {
+    return std::max(measured - probe.empty_ns, measured / 2);
   };
   constexpr double kTranscodeBlocks =
       kProbeTranscodes * kProbeTranscodeBlocks * kProbeTranscodeBlocks;
-  speed->transcode_ns = encode ? work_ns(transcode_ns) / kTranscodeBlocks : 0;
-  speed->fast_transcode_ns = encode ? work_ns(fast_ns) / kTranscodeBlocks : 0;
-  speed->upscale_ns = work_ns(upscale_ns) /
-                      (kProbeUpscales * (kTarget / 4) * (kTarget / 4));
-  return finish(true, nullptr);
+  speed->transcode_ns =
+      probe.encode ? work_ns(probe.transcode_ns) / kTranscodeBlocks : 0;
+  speed->fast_transcode_ns =
+      probe.encode ? work_ns(probe.fast_ns) / kTranscodeBlocks : 0;
+  speed->upscale_ns =
+      work_ns(probe.upscale_ns) /
+      (kProbeUpscales * (kProbeTarget / 4) * (kProbeTarget / 4));
+  return ProbeStep::kDone;
+}
+
+void Etc2GpuDecoder::DropSpeedProbe() {
+  if (speed_probe_ == nullptr) {
+    return;
+  }
+  const SpeedProbe& probe = *speed_probe_;
+  const Procs& p = *procs_;
+  if (probe.pool != VK_NULL_HANDLE) {
+    p.destroy_command_pool(device_, probe.pool, nullptr);
+  }
+  DestroyBinding(probe.binding);
+  for (VkBuffer buffer : {probe.upload, probe.work}) {
+    if (buffer != VK_NULL_HANDLE) {
+      p.destroy_buffer(device_, buffer, nullptr);
+    }
+  }
+  for (VkDeviceMemory allocation : {probe.upload_memory, probe.work_memory}) {
+    if (allocation != VK_NULL_HANDLE) {
+      p.free_memory(device_, allocation, nullptr);
+    }
+  }
+  speed_probe_.reset();
+}
+
+bool Etc2GpuDecoder::MeasureSpeed(VkQueue queue, std::uint32_t queue_family,
+                                  const VkPhysicalDeviceMemoryProperties& memory,
+                                  bool encode, Etc2GpuSpeed* speed,
+                                  std::string* error) {
+  if (!PrepareSpeedProbe(queue_family, memory, encode, error)) {
+    return false;
+  }
+  ProbeStep step = ProbeStep::kMore;
+  while (step == ProbeStep::kMore) {
+    step = StepSpeedProbe(queue, speed, error);
+  }
+  DropSpeedProbe();
+  return step == ProbeStep::kDone;
 }
 
 bool Etc2GpuDecoder::CreateBuffer(VkDeviceSize size, VkBufferUsageFlags usage,
@@ -1131,10 +1257,14 @@ bool Etc2GpuDecoder::CreateBuffer(VkDeviceSize size, VkBufferUsageFlags usage,
 void Etc2GpuDecoder::DisableTranscode() {
   transcode_live_.store(false, std::memory_order_release);
   transcode_awaited_.store(false, std::memory_order_release);
-  const VkPipeline pipeline =
-      transcode_pipeline_.exchange(VK_NULL_HANDLE, std::memory_order_acq_rel);
-  if (pipeline != VK_NULL_HANDLE) {
-    procs_->destroy_pipeline(device_, pipeline, nullptr);
+  // Its command buffers hold the pipelines.
+  DropSpeedProbe();
+  for (std::atomic<VkPipeline>& slot : transcode_pipelines_) {
+    const VkPipeline pipeline =
+        slot.exchange(VK_NULL_HANDLE, std::memory_order_acq_rel);
+    if (pipeline != VK_NULL_HANDLE) {
+      procs_->destroy_pipeline(device_, pipeline, nullptr);
+    }
   }
 }
 

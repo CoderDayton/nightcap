@@ -2917,11 +2917,16 @@ TEST(VulkanEtc2EmulationTest, DecodesOnTheCallerWithoutATimeline) {
   emulation.ReleaseCommandBuffer(command_buffer);
 }
 
-TEST(VulkanEtc2EmulationTest, UnmapWaitsForDecodesReadingThatMemory) {
-  const VkDevice device = FakeHandle<VkDevice>(0x1C);
-  const VkBuffer source = FakeHandle<VkBuffer>(0x20C);
+// The dispatcher reads the application's mapping in the gather only; the
+// decode after it uses its own copy.
+void ExpectReleaseWaitsOnlyForTheGather(
+    std::uintptr_t id,
+    void (*release)(VulkanEtc2Emulation&, VkDevice, VkDeviceMemory)) {
+  const VkDevice device = FakeHandle<VkDevice>(id);
+  const VkBuffer source = FakeHandle<VkBuffer>(0x200 + id);
   const VkDeviceMemory source_memory = FakeHandle<VkDeviceMemory>(kSourceMemory);
-  const VkCommandBuffer command_buffer = FakeHandle<VkCommandBuffer>(0x70D);
+  const VkCommandBuffer first = FakeHandle<VkCommandBuffer>(0x7000 + id);
+  const VkCommandBuffer second = FakeHandle<VkCommandBuffer>(0x7100 + id);
   g_source.fill(0);
   g_staging.fill(0xAA);
   ResetSignalledValues();
@@ -2929,46 +2934,70 @@ TEST(VulkanEtc2EmulationTest, UnmapWaitsForDecodesReadingThatMemory) {
   VulkanEtc2Emulation emulation;
   emulation.RegisterDevice(device, FakeHandle<VkPhysicalDevice>(0x2C), true,
                            HostVisibleMemory(), FakeGetDeviceProcAddr, true);
-  RecordDecodeOf134(&emulation, device, source, source_memory, command_buffer);
+  RecordDecodeOf134(&emulation, device, source, source_memory, first);
+  const auto release_async = [&] {
+    return std::async(std::launch::async,
+                      [&] { release(emulation, device, source_memory); });
+  };
 
-  const Etc2SubmitWait wait =
-      emulation.PrepareSubmit(&command_buffer, 1, true);
-  ASSERT_NE(wait.semaphore, VK_NULL_HANDLE);
+  HoldDecodeSignals(true);
+  const Etc2SubmitWait one = emulation.PrepareSubmit(&first, 1, true);
+  const bool held = one.semaphore != VK_NULL_HANDLE && WaitForHeldSignal();
+  if (!held) {
+    HoldDecodeSignals(false);
+  }
+  ASSERT_TRUE(held) << "no deferred decode reached its signal";
+  std::future<void> gathered = release_async();
+  const bool returned = gathered.wait_for(std::chrono::seconds(2)) ==
+                        std::future_status::ready;
+  if (!returned) {
+    HoldDecodeSignals(false);
+  }
+  gathered.wait();
+  ASSERT_TRUE(returned) << "waited for a decode that no longer reads it";
 
-  // A deferred gather reads the application's mapping on a worker, so the
-  // unmap must not return while a decode can still dereference it.
-  emulation.UnmapMemory(device, source_memory);
-  const std::vector<std::uint64_t> signalled = SignalledValues();
-  ASSERT_FALSE(signalled.empty()) << "unmap returned with a decode in flight";
-  EXPECT_GE(signalled.back(), wait.value);
+  // The dispatcher is held, so the second batch is not gathered yet.
+  RecordDecodeOf134(&emulation, device, source, source_memory, second);
+  const Etc2SubmitWait two = emulation.PrepareSubmit(&second, 1, true);
+  std::future<void> waiting = release_async();
+  const bool waited = waiting.wait_for(std::chrono::milliseconds(100)) ==
+                      std::future_status::timeout;
+  HoldDecodeSignals(false);
+  waiting.wait();
+  EXPECT_TRUE(waited) << "returned before the memory was read";
+  EXPECT_TRUE(WaitForSignalled(two.value));
   EXPECT_EQ(g_staging[0], 134);
-  emulation.ReleaseCommandBuffer(command_buffer);
+  emulation.ReleaseCommandBuffer(first);
+  emulation.ReleaseCommandBuffer(second);
 }
 
-TEST(VulkanEtc2EmulationTest, FreeMemoryWaitsForDecodesReadingThatMemory) {
-  const VkDevice device = FakeHandle<VkDevice>(0x1D);
-  const VkBuffer source = FakeHandle<VkBuffer>(0x20D);
-  const VkDeviceMemory source_memory = FakeHandle<VkDeviceMemory>(kSourceMemory);
-  const VkCommandBuffer command_buffer = FakeHandle<VkCommandBuffer>(0x70E);
-  g_source.fill(0);
-  g_staging.fill(0xAA);
-  ResetSignalledValues();
+TEST(VulkanEtc2EmulationTest, UnmapWaitsOnlyForTheGather) {
+  ExpectReleaseWaitsOnlyForTheGather(
+      0x50, [](VulkanEtc2Emulation& emulation, VkDevice device,
+               VkDeviceMemory memory) { emulation.UnmapMemory(device, memory); });
+}
 
+TEST(VulkanEtc2EmulationTest, FreeMemoryWaitsOnlyForTheGather) {
+  ExpectReleaseWaitsOnlyForTheGather(
+      0x51, [](VulkanEtc2Emulation& emulation, VkDevice device,
+               VkDeviceMemory memory) {
+        emulation.FreeMemory(device, memory, nullptr);
+      });
+}
+
+// The first upload finds its staging made. DestroyDevice waits for the
+// staging thread, so the count is final.
+TEST(VulkanEtc2EmulationTest, MakesStagingBeforeTheFirstUpload) {
+  const VkDevice device = FakeHandle<VkDevice>(0x52);
+  g_create_buffer_calls = 0;
+  g_destroy_buffer_calls = 0;
   VulkanEtc2Emulation emulation;
   emulation.RegisterDevice(device, FakeHandle<VkPhysicalDevice>(0x2D), true,
                            HostVisibleMemory(), FakeGetDeviceProcAddr, true);
-  RecordDecodeOf134(&emulation, device, source, source_memory, command_buffer);
-
-  const Etc2SubmitWait wait =
-      emulation.PrepareSubmit(&command_buffer, 1, true);
-  ASSERT_NE(wait.semaphore, VK_NULL_HANDLE);
-
-  emulation.FreeMemory(device, source_memory, nullptr);
-  const std::vector<std::uint64_t> signalled = SignalledValues();
-  ASSERT_FALSE(signalled.empty()) << "free returned with a decode in flight";
-  EXPECT_GE(signalled.back(), wait.value);
-  EXPECT_EQ(g_staging[0], 134);
-  emulation.ReleaseCommandBuffer(command_buffer);
+  emulation.EnableGpuDecode(device, FakeHandle<VkQueue>(0x53), 0);
+  emulation.DestroyDevice(device);
+  EXPECT_EQ(g_create_buffer_calls, 1u);
+  EXPECT_EQ(g_destroy_buffer_calls, 1u);
 }
 
 TEST(VulkanEtc2EmulationTest, ReleasingOtherMemoryDoesNotWaitForDecodes) {
