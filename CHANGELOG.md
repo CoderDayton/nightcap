@@ -7,8 +7,8 @@ Release notes on GitHub are taken from the matching section here.
 
 ### Roblox
 
-- Runs Roblox 2.750.2046, and new installs start on it. If it can't be downloaded, the updater installs
-  2.749.1427 instead. ARM64 stays on 2.748.1527.
+- Runs Roblox 2.750.2046 on x86_64 and ARM64, and new installs start on it. Older builds are no longer
+  listed.
 
 ### Updates
 
