@@ -11,6 +11,7 @@
 
 #include "mocktail/platform/application_id.h"
 #include "runtime/failure_reason.h"
+#include "runtime/software_rendering.h"
 
 namespace {
 
@@ -128,6 +129,7 @@ void InstallDialogStyle(GdkDisplay* display) {
 }
 
 bool InitializeUi(UiStyle style) {
+  nightcap::UseSoftwareRendering();
   g_set_application_name("Nightcap");
   // GTK names a window's app after the program. Without this, docks cannot
   // tie the window to Nightcap's desktop entry and give it an icon of its own.

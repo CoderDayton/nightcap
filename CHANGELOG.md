@@ -9,6 +9,12 @@ Release notes on GitHub are taken from the matching section here.
 
 - Roblox starts sooner: its flags are now downloaded only when Roblox has changed them.
 
+### Launcher
+
+- The launcher and error windows no longer crash on systems where GTK's OpenGL fails
+  (`No provider of eglGetCurrentContext`). They now draw without the GPU. Setting `GSK_RENDERER` still
+  picks another renderer.
+
 ## [0.7.2] - 2026-12-22
 
 ### Roblox

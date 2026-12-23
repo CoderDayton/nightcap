@@ -356,6 +356,7 @@ add_library(mocktail_runtime STATIC
   src/runtime/live_config.cc
   src/runtime/session_log.cc
   src/runtime/single_instance_lock.cc
+  src/runtime/software_rendering.cc
   src/runtime/launch_program.cc
   src/runtime/supported_launch_policy.cc
   src/runtime/support_bundle.cc
@@ -419,6 +420,7 @@ target_compile_definitions(mocktail_failure_dialog_runtime PRIVATE
 mocktail_apply_compile_options(mocktail_failure_dialog_runtime)
 
 add_executable(mocktail_failure_dialog
+  src/runtime/software_rendering.cc
   src/ui/mocktail_failure_dialog.cc
 )
 target_include_directories(mocktail_failure_dialog PRIVATE include)

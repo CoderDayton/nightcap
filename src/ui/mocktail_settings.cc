@@ -337,8 +337,7 @@ struct SettingsWindow {
   std::filesystem::path play_program;
   // What Play chose, run in place of this process after the window closes.
   std::optional<nightcap::launcher::PlayCommand> pending_game;
-  // GSK_RENDERER was set for this window only, so the game doesn't inherit it.
-  bool launcher_renderer = false;
+  nightcap::SoftwareRendering rendering;
   // Opened by `mocktail --settings`: starts on the first settings page.
   bool start_on_settings = false;
   // The options `mocktail` was started with, passed on to Play and joins.
@@ -2985,7 +2984,7 @@ bool StartNightcap(SettingsWindow* window, const std::string& link, bool vr) {
   // Last, so it beats a --no-vr the window was started with.
   if (vr) options.emplace_back("--vr");
   window->pending_game = nightcap::launcher::BuildPlayCommand(
-      window->play_program.string(), options, link, environ, window->launcher_renderer);
+      window->play_program.string(), options, link, environ, window->rendering);
   return true;
 }
 
@@ -3387,10 +3386,10 @@ void OnActivate(GtkApplication* application, gpointer user_data) {
 }  // namespace
 
 int main(int argc, char* argv[]) {
-  const bool launcher_renderer = nightcap::launcher::DefaultLauncherRendererToGl();
+  const nightcap::SoftwareRendering rendering = nightcap::UseSoftwareRendering();
   const char* renderer = std::getenv("GSK_RENDERER");
   std::cerr << "  [launcher] GTK renderer=" << (renderer != nullptr ? renderer : "gtk-default")
-            << (launcher_renderer ? " (Nightcap default)" : "") << '\n';
+            << (rendering.applied ? " (Nightcap default)" : "") << '\n';
   g_set_application_name("Nightcap");
   const mocktail::runtime::RuntimePaths paths =
       mocktail::runtime::RuntimePaths::FromEnvironment(
@@ -3424,7 +3423,7 @@ int main(int argc, char* argv[]) {
       nightcap::ui::ReadAutoInstallTried(window.automatic_roblox_marker);
   window.place_cache = nightcap::places::PlaceCacheDir(paths.cache_root());
   window.play_program = absolute_path(nightcap::launcher::kPlayProgramVariable);
-  window.launcher_renderer = launcher_renderer;
+  window.rendering = rendering;
   {
     std::error_code error;
     window.catalog = mocktail::update::RobloxCatalogPath(
