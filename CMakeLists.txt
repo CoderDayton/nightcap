@@ -217,7 +217,6 @@ add_library(mocktail_update STATIC
   src/update/payload_store.cc
   src/update/pinned_apk_provider.cc
   src/update/readiness_canary.cc
-  src/update/roblox_library_origin.cc
   src/update/roblox_update_offer.cc
   src/update/state_file.cc
   src/update/unsafe_latest_runner.cc
@@ -238,32 +237,6 @@ target_link_libraries(mocktail_update PUBLIC
   Threads::Threads
 )
 mocktail_apply_compile_options(mocktail_update)
-
-# Built in, not read at run time, where a file or variable could add a
-# certificate.
-set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
-  "${PROJECT_SOURCE_DIR}/config/roblox_signing_certificates.json")
-file(READ "${PROJECT_SOURCE_DIR}/config/roblox_signing_certificates.json"
-  _nightcap_signing_json)
-string(JSON _nightcap_certificate_count LENGTH "${_nightcap_signing_json}"
-  trusted_sha256)
-if(_nightcap_certificate_count EQUAL 0)
-  message(FATAL_ERROR "roblox_signing_certificates.json trusts no certificate")
-endif()
-math(EXPR _nightcap_last_certificate "${_nightcap_certificate_count} - 1")
-set(_nightcap_certificates "")
-foreach(_nightcap_index RANGE ${_nightcap_last_certificate})
-  string(JSON _nightcap_certificate GET "${_nightcap_signing_json}"
-    trusted_sha256 ${_nightcap_index})
-  if(NOT _nightcap_certificate MATCHES "^[0-9a-f]+$")
-    message(FATAL_ERROR "bad certificate digest: ${_nightcap_certificate}")
-  endif()
-  list(APPEND _nightcap_certificates "${_nightcap_certificate}")
-endforeach()
-list(JOIN _nightcap_certificates "," _nightcap_certificates)
-set_property(SOURCE src/update/roblox_library_origin.cc APPEND PROPERTY
-  COMPILE_DEFINITIONS
-  "NIGHTCAP_ROBLOX_SIGNING_CERTIFICATES=\"${_nightcap_certificates}\"")
 
 set(MOCKTAIL_RELEASE_KEY
   "${PROJECT_SOURCE_DIR}/packaging/release/nightcap-release.pub" CACHE FILEPATH
