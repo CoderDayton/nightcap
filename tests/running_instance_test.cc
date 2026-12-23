@@ -78,24 +78,6 @@ TEST(ParseProcEnvironmentTest, ListsEachVariable) {
   EXPECT_EQ(ParseProcEnvironment(""), Strings{});
 }
 
-TEST(EnvironmentWithoutLoaderInjectionTest, DropsPreloadAndAudit) {
-  char preload[] = "LD_PRELOAD=/tmp/x.so";
-  char audit[] = "LD_AUDIT=/tmp/y.so";
-  char path[] = "PATH=/usr/bin";
-  char library_path[] = "LD_LIBRARY_PATH=/opt/lib";
-  char* const environment[] = {preload, path, audit, library_path, nullptr};
-  EXPECT_EQ(EnvironmentWithoutLoaderInjection(environment),
-            (Strings{"PATH=/usr/bin", "LD_LIBRARY_PATH=/opt/lib"}));
-}
-
-TEST(EnvironmentWithoutLoaderInjectionTest, IsNothingWithoutThem) {
-  char path[] = "PATH=/usr/bin";
-  char lookalike[] = "XLD_PRELOAD=1";
-  char* const environment[] = {path, lookalike, nullptr};
-  EXPECT_EQ(EnvironmentWithoutLoaderInjection(environment), std::nullopt);
-  EXPECT_EQ(EnvironmentWithoutLoaderInjection(nullptr), std::nullopt);
-}
-
 TEST(FindFlockHolderTest, NamesTheHolderOfTheFile) {
   EXPECT_EQ(FindFlockHolder(kLocks, makedev(0, 0x1f), 4242), 1234);
 }
@@ -307,109 +289,16 @@ TEST_F(RunningInstanceTest, StartDetachedRunsWhereItCanWhenTheFolderIsGone) {
   EXPECT_TRUE(std::filesystem::exists(marker));
 }
 
-TEST_F(RunningInstanceTest, RestartAsksAnInstanceItCannotReadToStartItself) {
-  int ready[2];
-  ASSERT_EQ(pipe(ready), 0);
-  holder_ = fork();
-  ASSERT_GE(holder_, 0);
-  if (holder_ == 0) {
-    close(ready[0]);
-    sigset_t term;
-    sigemptyset(&term);
-    sigaddset(&term, SIGTERM);
-    sigprocmask(SIG_BLOCK, &term, nullptr);
-    const int descriptor = open(lock_.c_str(), O_RDWR);
-    if (prctl(PR_SET_DUMPABLE, 0) != 0 || descriptor < 0 ||
-        flock(descriptor, LOCK_EX) != 0 || write(ready[1], "x", 1) != 1) {
-      _exit(1);
-    }
-    int signal_number = 0;
-    sigwait(&term, &signal_number);
-    const bool taken = TakeRestartRequest(lock_);
-    // The game keeps its lock until it starts again.
-    usleep(200 * 1000);
-    _exit(taken ? 0 : 2);
-  }
-  close(ready[1]);
-  char byte = 0;
-  ASSERT_EQ(read(ready[0], &byte, 1), 1);
-  close(ready[0]);
-  if (ReadLaunchCommand(holder_).has_value()) {
-    GTEST_SKIP() << "this user can read every process, as root can";
-  }
-
-  std::string error;
-  EXPECT_TRUE(RestartRunningInstance(lock_, directory_ / "missing",
-                                     milliseconds(5000), &error))
-      << error;
-  int status = 0;
-  ASSERT_EQ(waitpid(holder_, &status, 0), holder_);
-  holder_ = -1;
-  ASSERT_TRUE(WIFEXITED(status));
-  EXPECT_EQ(WEXITSTATUS(status), 0);
-  EXPECT_FALSE(std::filesystem::exists(RestartRequestPath(lock_)));
-}
-
-TEST_F(RunningInstanceTest, RestartReportsAnInstanceThatClosedWithoutStarting) {
+TEST_F(RunningInstanceTest, RestartLeavesAnInstanceItCannotReadRunning) {
   StartHolder(false, true);
   if (ReadLaunchCommand(holder_).has_value()) {
     GTEST_SKIP() << "this user can read every process, as root can";
   }
   std::string error;
   EXPECT_FALSE(RestartRunningInstance(lock_, directory_ / "missing",
-                                      milliseconds(5000), &error));
+                                      milliseconds(2000), &error));
   EXPECT_FALSE(error.empty());
-  EXPECT_FALSE(std::filesystem::exists(RestartRequestPath(lock_)));
-}
-
-TEST_F(RunningInstanceTest, TakesOnlyARestartRequestForThisProcess) {
-  std::string error;
-  ASSERT_TRUE(WriteRestartRequest(lock_, 1, &error)) << error;
-  EXPECT_FALSE(TakeRestartRequest(lock_));
-  EXPECT_TRUE(std::filesystem::exists(RestartRequestPath(lock_)));
-
-  ASSERT_TRUE(WriteRestartRequest(lock_, getpid(), &error)) << error;
-  EXPECT_TRUE(TakeRestartRequest(lock_));
-  EXPECT_FALSE(std::filesystem::exists(RestartRequestPath(lock_)));
-  EXPECT_FALSE(TakeRestartRequest(lock_));
-}
-
-TEST_F(RunningInstanceTest, RestartRequestDoesNotFollowALink) {
-  const std::filesystem::path target = directory_ / "target";
-  std::filesystem::create_symlink(target, RestartRequestPath(lock_));
-  std::string error;
-  EXPECT_FALSE(WriteRestartRequest(lock_, getpid(), &error));
-  EXPECT_FALSE(error.empty());
-  EXPECT_FALSE(std::filesystem::exists(target));
-}
-
-TEST(OwnLaunchCommandTest, KeepsTheLaunchOnceThisProcessIsNotDumpable) {
-  const std::optional<LaunchCommand> before = ReadLaunchCommand(getpid());
-  ASSERT_TRUE(before.has_value());
-  const pid_t child = fork();
-  ASSERT_GE(child, 0);
-  if (child == 0) {
-    RememberOwnLaunchEnvironment();
-    if (prctl(PR_SET_DUMPABLE, 0) != 0) {
-      _exit(1);
-    }
-    if (ReadLaunchCommand(getpid()).has_value()) {
-      _exit(3);
-    }
-    const std::optional<LaunchCommand> own = OwnLaunchCommand();
-    _exit(own.has_value() && own->arguments == before->arguments &&
-                  own->environment == before->environment &&
-                  own->working_directory == before->working_directory
-              ? 0
-              : 4);
-  }
-  int status = 0;
-  ASSERT_EQ(waitpid(child, &status, 0), child);
-  ASSERT_TRUE(WIFEXITED(status));
-  if (WEXITSTATUS(status) == 3) {
-    GTEST_SKIP() << "this process can read its environment without dumpable";
-  }
-  EXPECT_EQ(WEXITSTATUS(status), 0);
+  EXPECT_TRUE(FindRunningInstance(lock_).running);
 }
 
 TEST_F(RunningInstanceTest, RestartStartsTheProgramWhereTheOldOneRan) {

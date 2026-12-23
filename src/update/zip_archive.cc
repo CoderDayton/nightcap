@@ -2,7 +2,6 @@
 
 #include <fcntl.h>
 #include <minizip/unzip.h>
-#include <openssl/evp.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -212,64 +211,6 @@ ZipReadResult ReadZipEntry(const std::filesystem::path& archive_path,
     result.error = "ZIP entry failed its CRC check";
   }
   return result;
-}
-
-std::string HashZipEntry(const std::filesystem::path& archive_path,
-                         std::string_view entry, std::size_t maximum_bytes,
-                         std::string* error) {
-  Archive archive = Open(archive_path, error);
-  if (!archive) return {};
-  ZipEntry metadata;
-  if (!Locate(archive.get(), entry, &metadata, error) || metadata.directory ||
-      metadata.symbolic_link || metadata.uncompressed_size > maximum_bytes) {
-    if (error->empty()) *error = "ZIP entry is invalid or too large";
-    return {};
-  }
-  const std::unique_ptr<EVP_MD_CTX, decltype(&EVP_MD_CTX_free)> digest(
-      EVP_MD_CTX_new(), &EVP_MD_CTX_free);
-  if (!digest || EVP_DigestInit_ex(digest.get(), EVP_sha256(), nullptr) != 1) {
-    *error = "cannot initialise the ZIP entry digest";
-    return {};
-  }
-  if (unzOpenCurrentFile(archive.get()) != UNZ_OK) {
-    *error = "cannot open compressed ZIP entry";
-    return {};
-  }
-  std::vector<char> buffer(256U * 1024U);
-  std::size_t total = 0;
-  while (true) {
-    const int bytes = unzReadCurrentFile(archive.get(), buffer.data(),
-                                         static_cast<unsigned>(buffer.size()));
-    if (bytes == 0) break;
-    if (bytes < 0 ||
-        total > maximum_bytes - static_cast<std::size_t>(bytes) ||
-        EVP_DigestUpdate(digest.get(), buffer.data(),
-                         static_cast<std::size_t>(bytes)) != 1) {
-      unzCloseCurrentFile(archive.get());
-      *error = bytes < 0 ? "cannot decompress ZIP entry"
-                         : "ZIP entry exceeds its size limit";
-      return {};
-    }
-    total += static_cast<std::size_t>(bytes);
-  }
-  if (unzCloseCurrentFile(archive.get()) != UNZ_OK) {
-    *error = "ZIP entry failed its CRC check";
-    return {};
-  }
-  std::array<unsigned char, EVP_MAX_MD_SIZE> raw{};
-  unsigned int length = 0;
-  if (EVP_DigestFinal_ex(digest.get(), raw.data(), &length) != 1) {
-    *error = "cannot finalise the ZIP entry digest";
-    return {};
-  }
-  static constexpr char kHex[] = "0123456789abcdef";
-  std::string hex;
-  hex.reserve(length * 2U);
-  for (unsigned int i = 0; i < length; ++i) {
-    hex.push_back(kHex[raw[i] >> 4U]);
-    hex.push_back(kHex[raw[i] & 0x0fU]);
-  }
-  return hex;
 }
 
 bool ExtractZipEntry(const std::filesystem::path& archive_path,
