@@ -141,6 +141,7 @@ add_executable(jnivm_test
   jnivm_test.cc
 )
 target_link_libraries(jnivm_test PRIVATE
+  Mocktail::Compat
   Mocktail::LegacyJni
   GTest::gtest_main
 )

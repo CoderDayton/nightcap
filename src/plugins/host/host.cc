@@ -51,6 +51,8 @@ constexpr double kRequestsPerSecond = 20;
 constexpr double kNotifyBurst = 3;
 constexpr double kNotifiesPerSecond = 1.0 / 5;
 constexpr int kMaxFetchesInFlight = 4;
+// How long quitting keeps running calls plugins had already queued.
+constexpr std::chrono::seconds kServiceDrain{1};
 constexpr std::size_t kMaxDataBytes = 1024 * 1024;
 constexpr std::size_t kMaxSubscriptions = 64;
 constexpr std::size_t kMaxHudPanels = 2;
@@ -397,6 +399,8 @@ struct PluginHost::State {
   std::string presence_owner;
   std::deque<Response> replies;
   std::atomic<bool> cancel_fetches{false};
+  // Under `mutex`. Set when the helper has stopped for good.
+  std::optional<Clock::time_point> service_deadline;
 
   host::WorkQueue file_work;
   host::WorkQueue service_work;
@@ -827,6 +831,11 @@ struct PluginHost::State {
       ServiceCall call{request.plugin, plugin.manifest.name, method,
                        std::move(*normal)};
       service_work.Post([this, request, from, call = std::move(call)] {
+        // A setting being saved is never dropped.
+        if (call.method != "presence.clear" && call.method != "config.set") {
+          std::lock_guard<std::mutex> lock(mutex);
+          if (service_deadline && Clock::now() > *service_deadline) return;
+        }
         // Plugins share one status; only the one that set it may clear it.
         // Checked here, after any set this plugin queued before the clear.
         if (call.method == "presence.clear") {
@@ -1409,6 +1418,7 @@ struct PluginHost::State {
         if (plugin.runnable()) plugin.state = "stopped";
       }
       status_dirty = true;
+      service_deadline = Clock::now() + kServiceDrain;
     }
     ReportConsoleDrops();
     WriteStatus();

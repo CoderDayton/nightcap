@@ -1422,6 +1422,20 @@ TEST_F(UpdateCoordinatorDownloadTest, UpToDateStartupCollectsSupersededPayloads)
                                       ("100-" + std::string(40, 'a'))));
 }
 
+TEST_F(UpdateCoordinatorDownloadTest, UpToDateStartupRemovesAnInterruptedDownload) {
+  PayloadStore store(paths.data_root, paths.compatibility_manifest);
+  ASSERT_TRUE(store.Promote("200-" + std::string(40, 'b')));
+  const auto downloads = paths.cache_root / "downloads/native-updater";
+  Write(downloads / ".update-killed/candidate-1/base.apk", "partial");
+  Write(downloads / "archives/x86_64-200/base.apk", "kept");
+  UpdateRequest request;
+  request.startup_preflight = true;
+  ASSERT_TRUE(RunUpdate(paths, request, &provider));
+  EXPECT_FALSE(std::filesystem::exists(downloads / ".update-killed"));
+  EXPECT_TRUE(
+      std::filesystem::exists(downloads / "archives/x86_64-200/base.apk"));
+}
+
 TEST_F(UpdateCoordinatorDownloadTest, RunnableStartupDoesNotDependOnTheNetwork) {
   PayloadStore store(paths.data_root, paths.compatibility_manifest);
   ASSERT_TRUE(store.Promote("200-" + std::string(40, 'b')));

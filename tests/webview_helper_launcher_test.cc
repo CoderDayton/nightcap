@@ -297,6 +297,45 @@ TEST(WebViewHelperLauncherTest, DrainsChildEventsWithoutBlocking) {
   EXPECT_TRUE(result.process->RequestClose());
 }
 
+TEST(WebViewHelperLauncherTest, HelperLostWithACommandUnreadIsNotAReceiveError) {
+  TemporaryDirectory temporary;
+  ASSERT_FALSE(temporary.path().empty());
+  const std::filesystem::path helper = temporary.path() / "fake-helper";
+  const std::filesystem::path queued = temporary.path() / "queued";
+  const std::filesystem::path closed = temporary.path() / "closed";
+  // Stays alive after closing its socket: the reset must not depend on whether
+  // the launcher has noticed the exit yet.
+  ASSERT_TRUE(WriteExecutable(
+      helper,
+      "#!/usr/bin/env python3\n"
+      "import pathlib, socket, time\n"
+      "s = socket.socket(fileno=198)\n"
+      "s.send(b'MWVE' + bytes([1, 2, 0, 0]) + (2).to_bytes(4, 'big') + b'{}')\n"
+      "deadline = time.monotonic() + 5\n"
+      "while not pathlib.Path('" + queued.string() + "').exists():\n"
+      "    if time.monotonic() >= deadline: raise SystemExit(21)\n"
+      "    time.sleep(0.01)\n"
+      "s.close()\n"
+      "pathlib.Path('" + closed.string() + "').touch()\n"
+      "time.sleep(5)\n"));
+
+  const WebViewHelperLaunchResult result =
+      LaunchWebViewHelper(helper, "https://www.roblox.com/login");
+  ASSERT_TRUE(result) << result.error;
+  ASSERT_TRUE(result.process->SetTitle("Unread"));
+  ASSERT_TRUE(std::ofstream(queued).put('\n').good());
+  ASSERT_TRUE(WaitForFile(closed, std::chrono::seconds(5)));
+  ASSERT_TRUE(result.process->running());
+
+  std::vector<WebViewHelperEvent> events;
+  EXPECT_TRUE(result.process->DrainEvents(&events));
+  // In the first drain: the reaper may close the socket before a second one.
+  EXPECT_EQ(events.size(), 1u);
+  EXPECT_TRUE(result.process->DrainEvents(&events));
+  EXPECT_EQ(events.size(), 1u);
+  EXPECT_TRUE(result.process->RequestClose());
+}
+
 TEST(WebViewHelperLauncherTest, SendsUrlOnStdinWithoutArguments) {
   TemporaryDirectory temporary;
   ASSERT_FALSE(temporary.path().empty());

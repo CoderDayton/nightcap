@@ -646,6 +646,23 @@ TEST_F(RobloxInputRouterTest, KeypadDivideUsesSlashUntilReleasedAfterChatOpens) 
   EXPECT_EQ(router_.Snapshot().active_keys, 1u);
 }
 
+TEST_F(RobloxInputRouterTest, KeyHeldWhenTextFocusBeginsStillReachesRobloxAsReleased) {
+  platform::KeyEvent key{true, false, SDL_SCANCODE_LEFT, SDLK_LEFT, 0};
+  ASSERT_TRUE(router_.HandleEvent(Event(key)).dispatched());
+  ASSERT_TRUE(router_.BeginTextFocusSession({42, 1, ""}).ok());
+  key.pressed = false;
+  EXPECT_TRUE(router_.HandleEvent(Event(key)).dispatched());
+  ASSERT_EQ(probe_.keys.size(), 2u);
+  EXPECT_FALSE(probe_.keys.back().pressed);
+  EXPECT_EQ(router_.Snapshot().active_keys, 0u);
+
+  key.pressed = true;
+  ASSERT_TRUE(router_.HandleEvent(Event(key)).status.ok());
+  key.pressed = false;
+  ASSERT_TRUE(router_.HandleEvent(Event(key)).status.ok());
+  EXPECT_EQ(probe_.keys.size(), 2u);
+}
+
 TEST_F(RobloxInputRouterTest, ModifiedKeypadDivideKeepsItsPhysicalBinding) {
   for (const auto mod : {SDL_KMOD_SHIFT, SDL_KMOD_CTRL, SDL_KMOD_ALT,
                          SDL_KMOD_GUI, SDL_KMOD_MODE}) {

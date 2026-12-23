@@ -639,7 +639,11 @@ RobloxInputDispatchResult RobloxInputRouter::HandleEventLocked(
   }
   if (const auto* key = std::get_if<platform::KeyEvent>(&event.payload)) {
     RobloxTextEditResult text_result = text_editor_.HandleKey(*key);
-    if (text_result.handled) {
+    // Roblox saw this key go down before the TextBox took focus.
+    const bool releases_held_key =
+        !key->pressed &&
+        FindKeyIteratorLocked(key->scancode) != active_keys_.end();
+    if (text_result.handled && !releases_held_key) {
       if (!text_result.status.ok()) {
         ++snapshot_.native_errors;
         return Result(RobloxInputDispatchState::kNativeError,
