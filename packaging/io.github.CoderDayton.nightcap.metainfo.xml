@@ -53,6 +53,16 @@
     <binary>mocktail</binary>
   </provides>
   <releases>
+    <release version="0.7.2" date="2026-12-22">
+      <description>
+        <ul>
+          <li>Runs Roblox 2.750, and automatic updates now install without clicking Update.</li>
+          <li>Rejoin joins another server if the one you left has shut down.</li>
+          <li>Smoother frame pacing with vsync off, and faster texture loading.</li>
+          <li>Signing in no longer freezes the window or fails after starting signed out.</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.7.1" date="2026-12-20">
       <description>
         <ul>

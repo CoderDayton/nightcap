@@ -5,6 +5,8 @@ Release notes on GitHub are taken from the matching section here.
 
 ## [Unreleased]
 
+## [0.7.2] - 2026-12-22
+
 ### Roblox
 
 - Runs Roblox 2.750.2046 on x86_64 and ARM64, and new installs start on it. Older builds are no longer
@@ -974,7 +976,8 @@ First Nightcap release, forked from komaruworld/mocktail.
 - The FMOD output-device bridge is optional, so the updater no longer fails without it.
 - The AppImage build no longer fails on stale checksums for the slimmed Arch packages.
 
-[Unreleased]: https://github.com/CoderDayton/nightcap/compare/v0.7.1...HEAD
+[Unreleased]: https://github.com/CoderDayton/nightcap/compare/v0.7.2...HEAD
+[0.7.2]: https://github.com/CoderDayton/nightcap/releases/tag/v0.7.2
 [0.7.1]: https://github.com/CoderDayton/nightcap/releases/tag/v0.7.1
 [0.7.0]: https://github.com/CoderDayton/nightcap/releases/tag/v0.7.0
 [0.6.1]: https://github.com/CoderDayton/nightcap/releases/tag/v0.6.1
