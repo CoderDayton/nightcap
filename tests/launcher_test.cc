@@ -142,7 +142,9 @@ TEST(LauncherTest, PlayStartsNightcapWithoutTheLauncher) {
   char restart[] = "MOCKTAIL_RESTART_PROGRAM=/usr/bin/mocktail";
   char lock[] = "MOCKTAIL_INSTANCE_LOCK=/run/user/1/mocktail.lock";
   char skip[] = "NIGHTCAP_SKIP_LAUNCHER=0";
-  char* inherited[] = {home, play, restart, lock, skip, nullptr};
+  char token[] = "XDG_ACTIVATION_TOKEN=used";
+  char startup[] = "DESKTOP_STARTUP_ID=used";
+  char* inherited[] = {home, play, restart, lock, skip, token, startup, nullptr};
   const PlayCommand plain =
       BuildPlayCommand("/usr/bin/mocktail", {}, "", inherited);
   EXPECT_EQ(plain.arguments,
@@ -172,27 +174,47 @@ TEST(LauncherTest, PlayKeepsTheOptionsNightcapWasStartedWith) {
                                       "roblox://experiences/start?placeId=1818"}));
 }
 
-TEST(LauncherTest, LauncherDefaultsGtkToGlUnlessTheUserChose) {
+TEST(LauncherTest, LauncherKeepsGtkOffTheGpu) {
+  for (const char* unset : {static_cast<const char*>(nullptr), ""}) {
+    unsetenv("GDK_DISABLE");
+    unset == nullptr ? unsetenv("GSK_RENDERER") : setenv("GSK_RENDERER", unset, 1);
+    const SoftwareRendering rendering = UseSoftwareRendering();
+    EXPECT_TRUE(rendering.applied);
+    EXPECT_EQ(rendering.user_gdk_disable, "");
+    EXPECT_STREQ(std::getenv("GSK_RENDERER"), "cairo");
+    EXPECT_STREQ(std::getenv("GDK_DISABLE"), "gl,vulkan");
+  }
   unsetenv("GSK_RENDERER");
-  EXPECT_TRUE(DefaultLauncherRendererToGl());
+  setenv("GDK_DISABLE", "dmabuf", 1);
+  EXPECT_EQ(UseSoftwareRendering().user_gdk_disable, "dmabuf");
+  EXPECT_STREQ(std::getenv("GDK_DISABLE"), "dmabuf,gl,vulkan");
+  unsetenv("GSK_RENDERER");
+  unsetenv("GDK_DISABLE");
+}
+
+TEST(LauncherTest, LauncherKeepsTheRendererTheUserChose) {
+  unsetenv("GDK_DISABLE");
+  setenv("GSK_RENDERER", "gl", 1);
+  EXPECT_FALSE(UseSoftwareRendering().applied);
   EXPECT_STREQ(std::getenv("GSK_RENDERER"), "gl");
-  setenv("GSK_RENDERER", "", 1);
-  EXPECT_TRUE(DefaultLauncherRendererToGl());
-  EXPECT_STREQ(std::getenv("GSK_RENDERER"), "gl");
-  setenv("GSK_RENDERER", "vulkan", 1);
-  EXPECT_FALSE(DefaultLauncherRendererToGl());
-  EXPECT_STREQ(std::getenv("GSK_RENDERER"), "vulkan");
+  EXPECT_EQ(std::getenv("GDK_DISABLE"), nullptr);
   unsetenv("GSK_RENDERER");
 }
 
-TEST(LauncherTest, PlayDropsOnlyTheRendererTheLauncherChose) {
+TEST(LauncherTest, PlayUndoesOnlyTheRenderingTheLauncherChose) {
   char home[] = "HOME=/home/d";
-  char renderer[] = "GSK_RENDERER=gl";
-  char* inherited[] = {home, renderer, nullptr};
-  EXPECT_EQ(BuildPlayCommand("/usr/bin/mocktail", {}, "", inherited, true).environment,
+  char renderer[] = "GSK_RENDERER=cairo";
+  char disable[] = "GDK_DISABLE=dmabuf,gl,vulkan";
+  char* inherited[] = {home, renderer, disable, nullptr};
+  EXPECT_EQ(BuildPlayCommand("/usr/bin/mocktail", {}, "", inherited, {true, ""}).environment,
             (std::vector<std::string>{"HOME=/home/d", "NIGHTCAP_FROM_LAUNCHER=1"}));
+  EXPECT_EQ(
+      BuildPlayCommand("/usr/bin/mocktail", {}, "", inherited, {true, "dmabuf"}).environment,
+      (std::vector<std::string>{"HOME=/home/d", "GDK_DISABLE=dmabuf",
+                                "NIGHTCAP_FROM_LAUNCHER=1"}));
   EXPECT_EQ(BuildPlayCommand("/usr/bin/mocktail", {}, "", inherited).environment,
-            (std::vector<std::string>{"HOME=/home/d", "GSK_RENDERER=gl",
+            (std::vector<std::string>{"HOME=/home/d", "GSK_RENDERER=cairo",
+                                      "GDK_DISABLE=dmabuf,gl,vulkan",
                                       "NIGHTCAP_FROM_LAUNCHER=1"}));
 }
 

@@ -72,6 +72,7 @@ struct Launcher {
   GtkWidget* play = nullptr;
   // Shown while vr.play_button is on.
   GtkWidget* play_vr = nullptr;
+  bool game_starting = false;
   bool game_running = false;
   bool updating = false;
   // Why Play VR cannot find a runtime, or empty.
@@ -283,7 +284,7 @@ std::string PlayedTime(std::int64_t played) {
 
 void Launch(Launcher* launcher, const std::string& link) {
   // A join while the game is open goes to it; only Play has nothing to send.
-  if (launcher->game_running && link.empty()) return;
+  if ((launcher->game_starting || launcher->game_running) && link.empty()) return;
   launcher->host.launch(link);
 }
 
@@ -298,10 +299,7 @@ gboolean OnCheckTick(gpointer user_data) {
   return G_SOURCE_REMOVE;
 }
 
-void OnRejoin(GtkButton* button, gpointer user_data) {
-  auto* launcher = static_cast<Launcher*>(user_data);
-  const auto& server = *static_cast<const PastServer*>(
-      g_object_get_data(G_OBJECT(button), "server"));
+void Rejoin(Launcher* launcher, const PastServer& server) {
   if (!nightcap::session::NeedsServerCheck(server) ||
       launcher->host.value(kCheckServersKey) == "false") {
     Launch(launcher, nightcap::session::RejoinLink(server));
@@ -316,6 +314,11 @@ void OnRejoin(GtkButton* button, gpointer user_data) {
     launcher->checked = true;
   });
   launcher->check_timer = g_timeout_add(50, OnCheckTick, launcher);
+}
+
+void OnRejoin(GtkButton* button, gpointer launcher) {
+  Rejoin(static_cast<Launcher*>(launcher),
+         *static_cast<const PastServer*>(g_object_get_data(G_OBJECT(button), "server")));
 }
 
 GtkWidget* RejoinButton(Launcher* launcher, const PastServer& server,
@@ -334,6 +337,22 @@ GtkWidget* RejoinButton(Launcher* launcher, const PastServer& server,
   SetAccessibleLabel(button, "Rejoin " + ServerName(server));
   g_signal_connect(button, "clicked", G_CALLBACK(OnRejoin), launcher);
   return button;
+}
+
+void OnCardReleased(GtkGestureClick* click, int presses, double x, double y, gpointer rejoin) {
+  // A double click is one join.
+  if (presses > 1) return;
+  GtkWidget* card = gtk_event_controller_get_widget(GTK_EVENT_CONTROLLER(click));
+  if (gtk_widget_contains(card, x, y)) g_signal_emit_by_name(rejoin, "clicked");
+}
+
+// `rejoin` claims a click on itself, so one click never joins twice.
+void ClickCardToRejoin(GtkWidget* card, GtkWidget* rejoin) {
+  GtkGesture* click = gtk_gesture_click_new();
+  gtk_gesture_single_set_button(GTK_GESTURE_SINGLE(click), GDK_BUTTON_PRIMARY);
+  g_signal_connect(click, "released", G_CALLBACK(OnCardReleased), rejoin);
+  gtk_widget_add_controller(card, GTK_EVENT_CONTROLLER(click));
+  gtk_widget_set_cursor_from_name(card, "pointer");
 }
 
 const Setting* SettingOf(gpointer object) {
@@ -433,12 +452,12 @@ std::vector<std::string> ChoiceTexts(const Setting& setting, const std::string& 
 }
 
 GtkWidget* QuickTile(Launcher* launcher, const Setting& setting) {
-  // One cell of the strip: group and name on the left, the switch on the
-  // right. A dropdown takes the name's place.
-  GtkWidget* tile = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
+  // One cell of the strip: the group across the top, then the name and its
+  // switch. A dropdown takes the name's place.
+  GtkWidget* tile = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
   gtk_widget_add_css_class(tile, "quick-tile");
   GtkWidget* text = gtk_box_new(GTK_ORIENTATION_VERTICAL, 2);
-  gtk_widget_set_hexpand(text, TRUE);
+  gtk_widget_set_vexpand(text, TRUE);
   gtk_widget_set_valign(text, GTK_ALIGN_CENTER);
   gtk_box_append(GTK_BOX(tile), text);
   GtkWidget* caption = Label(std::string(QuickSettingContext(setting.key)), "caption");
@@ -455,12 +474,15 @@ GtkWidget* QuickTile(Launcher* launcher, const Setting& setting) {
     gtk_label_set_ellipsize(GTK_LABEL(name), PANGO_ELLIPSIZE_END);
     gtk_label_set_max_width_chars(GTK_LABEL(name), 10);
     gtk_widget_set_tooltip_text(name, std::string(setting.title).c_str());
-    gtk_box_append(GTK_BOX(text), name);
+    gtk_widget_set_hexpand(name, TRUE);
+    GtkWidget* line = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
+    gtk_box_append(GTK_BOX(line), name);
+    gtk_box_append(GTK_BOX(text), line);
     control = gtk_switch_new();
     gtk_switch_set_active(GTK_SWITCH(control), SwitchOn(setting, value));
     gtk_widget_set_valign(control, GTK_ALIGN_CENTER);
     g_signal_connect(control, "notify::active", G_CALLBACK(OnQuickSwitch), launcher);
-    gtk_box_append(GTK_BOX(tile), control);
+    gtk_box_append(GTK_BOX(line), control);
   } else {
     guint selected = 0;
     const std::vector<std::string> labels = ChoiceTexts(setting, value, &selected);
@@ -959,8 +981,8 @@ void FillBackground(Launcher* launcher) {
 void FillStatus(Launcher* launcher) {
   const bool ready = !launcher->host.roblox_version.empty();
   const std::string text =
-      HomeStatusText(launcher->game_running, launcher->host.roblox_version,
-                     launcher->host.roblox_download_bytes);
+      HomeStatusText(launcher->game_starting, launcher->game_running,
+                     launcher->host.roblox_version, launcher->host.roblox_download_bytes);
   gtk_label_set_text(GTK_LABEL(launcher->status_title), text.c_str());
   gtk_widget_remove_css_class(launcher->status_dot, ready ? "warn" : "ok");
   gtk_widget_add_css_class(launcher->status_dot, ready ? "ok" : "warn");
@@ -1025,8 +1047,10 @@ void FillShelf(Launcher* launcher) {
     gtk_box_append(GTK_BOX(text), name);
     gtk_box_append(GTK_BOX(text), when);
     gtk_box_append(GTK_BOX(row), text);
-    gtk_box_append(GTK_BOX(row), RejoinButton(launcher, server, true));
+    GtkWidget* rejoin = RejoinButton(launcher, server, true);
+    gtk_box_append(GTK_BOX(row), rejoin);
     gtk_box_append(GTK_BOX(card), row);
+    ClickCardToRejoin(card, rejoin);
     launcher->shelf_views.push_back({listed, art, overlay, name, true,
                                      launcher->icons[server.place_id] != nullptr,
                                      ServerName(server)});
@@ -1525,7 +1549,7 @@ void OnVrMissingResponse(AdwAlertDialog*, const char* response,
 
 void OnPlayVr(GtkButton* button, gpointer user_data) {
   auto* launcher = static_cast<Launcher*>(user_data);
-  if (launcher->game_running) return;
+  if (launcher->game_starting || launcher->game_running) return;
   const std::string missing = CheckVr(launcher).missing;
   if (missing.empty()) {
     launcher->host.play_vr();
@@ -1545,15 +1569,20 @@ void OnPlayVr(GtkButton* button, gpointer user_data) {
   adw_dialog_present(dialog, GTK_WIDGET(button));
 }
 
+// Why Play is grayed, or null.
+const char* PlayBlocked(const Launcher& launcher) {
+  if (launcher.game_starting) return "Roblox is starting";
+  if (launcher.game_running) return "Nightcap is already running";
+  return launcher.updating ? "Roblox is updating" : nullptr;
+}
+
 // Asked on hover, so it follows a runtime starting or stopping. GTK asks again
 // on every pointer move; the check scans /proc, so reuse it for a second.
 gboolean OnPlayVrTooltip(GtkWidget*, int, int, gboolean, GtkTooltip* tooltip,
                          gpointer user_data) {
   auto* launcher = static_cast<Launcher*>(user_data);
-  if (launcher->game_running || launcher->updating) {
-    gtk_tooltip_set_text(tooltip, launcher->game_running
-                                      ? "Nightcap is already running"
-                                      : "Roblox is updating");
+  if (const char* blocked = PlayBlocked(*launcher)) {
+    gtk_tooltip_set_text(tooltip, blocked);
     return TRUE;
   }
   const gint64 now = g_get_monotonic_time();
@@ -1688,19 +1717,30 @@ LauncherPages BuildLauncherPages(LauncherHost host) {
     }
   };
   const auto fill_play = [launcher] {
-    const char* blocked = launcher->game_running ? "Nightcap is already running"
-                          : launcher->updating   ? "Roblox is updating"
-                                                 : nullptr;
+    const char* blocked = PlayBlocked(*launcher);
     for (GtkWidget* button : {launcher->play, launcher->play_vr}) {
       gtk_widget_set_sensitive(button, blocked == nullptr);
     }
     gtk_widget_set_tooltip_text(launcher->play, blocked);
   };
-  pages.set_game_running = [launcher, fill_play](bool running) {
-    if (launcher->game_running == running) return;
+  pages.set_game_state = [launcher, fill_play](bool starting, bool running) {
+    if (launcher->game_starting == starting && launcher->game_running == running) return;
+    launcher->game_starting = starting;
     launcher->game_running = running;
     FillStatus(launcher);
     fill_play();
+  };
+  pages.refresh_history = [launcher, home = pages.home, servers = pages.servers] {
+    if (gtk_widget_get_mapped(home)) OnHomeMapped(home, launcher);
+    if (gtk_widget_get_mapped(servers)) OnServersMapped(servers, launcher);
+  };
+  const auto last_server = [launcher] {
+    return RecentServers(nightcap::session::ReadServerHistory(launcher->host.servers_file), 1);
+  };
+  pages.has_last_server = [last_server] { return !last_server().empty(); };
+  pages.rejoin_last_server = [launcher, last_server] {
+    const std::vector<PastServer> last = last_server();
+    if (!last.empty()) Rejoin(launcher, last.front());
   };
   pages.set_updating = [launcher, fill_play](bool updating) {
     launcher->updating = updating;

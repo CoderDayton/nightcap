@@ -356,6 +356,7 @@ add_library(mocktail_runtime STATIC
   src/runtime/live_config.cc
   src/runtime/session_log.cc
   src/runtime/single_instance_lock.cc
+  src/runtime/software_rendering.cc
   src/runtime/launch_program.cc
   src/runtime/supported_launch_policy.cc
   src/runtime/support_bundle.cc
@@ -419,6 +420,7 @@ target_compile_definitions(mocktail_failure_dialog_runtime PRIVATE
 mocktail_apply_compile_options(mocktail_failure_dialog_runtime)
 
 add_executable(mocktail_failure_dialog
+  src/runtime/software_rendering.cc
   src/ui/mocktail_failure_dialog.cc
 )
 target_include_directories(mocktail_failure_dialog PRIVATE include)
@@ -522,6 +524,7 @@ add_executable(mocktail_settings
   src/ui/launcher_pages.cc
   src/ui/mocktail_settings.cc
   src/ui/plugins_page.cc
+  src/ui/tray_icon.cc
 )
 include(${CMAKE_SOURCE_DIR}/cmake/NightcapIcons.cmake)
 add_dependencies(mocktail_settings nightcap_icon_resource)

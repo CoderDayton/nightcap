@@ -2,7 +2,6 @@
 
 #include <algorithm>
 #include <cctype>
-#include <cstdlib>
 
 #include "runtime/roblox_launch_uri.h"
 #include "runtime/running_instance.h"
@@ -189,16 +188,10 @@ void AddSkipLauncher(std::vector<std::string>* environment,
   environment->push_back(prefix + "1");
 }
 
-bool DefaultLauncherRendererToGl() {
-  const char* chosen = std::getenv("GSK_RENDERER");
-  if (chosen != nullptr && *chosen != '\0') return false;
-  return setenv("GSK_RENDERER", "gl", 1) == 0;
-}
-
 PlayCommand BuildPlayCommand(const std::string& program,
                              const std::vector<std::string>& options,
                              const std::string& link, char* const* inherited,
-                             bool launcher_renderer) {
+                             const SoftwareRendering& rendering) {
   PlayCommand command;
   command.arguments.push_back(program);
   command.arguments.insert(command.arguments.end(), options.begin(), options.end());
@@ -209,14 +202,21 @@ PlayCommand BuildPlayCommand(const std::string& program,
       std::string(kPlayProgramVariable) + "=",
       std::string(mocktail::runtime::kRestartProgramVariable) + "=",
       std::string(mocktail::runtime::kInstanceLockVariable) + "=",
-      std::string(kFromLauncherVariable) + "="};
+      std::string(kFromLauncherVariable) + "=",
+      "XDG_ACTIVATION_TOKEN=", "DESKTOP_STARTUP_ID="};
   for (char* const* entry = inherited; entry != nullptr && *entry != nullptr; ++entry) {
     const std::string_view variable(*entry);
-    if (launcher_renderer && StartsWith(variable, "GSK_RENDERER=")) continue;
+    if (rendering.applied && (StartsWith(variable, "GSK_RENDERER=") ||
+                              StartsWith(variable, "GDK_DISABLE="))) {
+      continue;
+    }
     if (std::none_of(std::begin(window_only), std::end(window_only),
                      [&](const std::string& prefix) { return StartsWith(variable, prefix); })) {
       command.environment.emplace_back(variable);
     }
+  }
+  if (!rendering.user_gdk_disable.empty()) {
+    command.environment.push_back("GDK_DISABLE=" + rendering.user_gdk_disable);
   }
   command.environment.push_back(std::string(kFromLauncherVariable) + "=1");
   return command;

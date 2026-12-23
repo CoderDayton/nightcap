@@ -13,6 +13,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -116,6 +117,13 @@ std::filesystem::path CurrentExecutableIdentityPath() {
   return ExecutableIdentityPath();
 }
 
+std::string ReadNightcapInstanceState(const std::filesystem::path& lock_file) {
+  std::ifstream input(lock_file);
+  std::string state;
+  input >> state;
+  return state;
+}
+
 std::string CurrentExecutableInstanceKey() {
   static const std::string instance_key = []() {
     // FNV-1a is used only for a compact deterministic namespace. The endpoint
@@ -170,6 +178,18 @@ SingleInstanceLock& SingleInstanceLock::operator=(
   error_ = std::move(other.error_);
   other.descriptor_ = -1;
   return *this;
+}
+
+void SingleInstanceLock::WriteState(std::string_view state) const {
+  if (!acquired() || descriptor_ < 0) {
+    return;
+  }
+  if (ftruncate(descriptor_, 0) != 0 ||
+      pwrite(descriptor_, state.data(), state.size(), 0) !=
+          static_cast<ssize_t>(state.size())) {
+    std::fprintf(stderr, "  [launcher] cannot write %s: %s\n", path_.c_str(),
+                 std::strerror(errno));
+  }
 }
 
 SingleInstanceLock SingleInstanceLock::AcquireForCurrentUser() {
@@ -264,7 +284,9 @@ SingleInstanceLock SingleInstanceLock::Acquire(
         -1, Status::kError, lock_file,
         ErrnoMessage("cannot acquire instance lock", lock_file, error_number));
   }
-  return SingleInstanceLock(descriptor, Status::kAcquired, lock_file, "");
+  SingleInstanceLock lock(descriptor, Status::kAcquired, lock_file, "");
+  lock.WriteState("");
+  return lock;
 }
 
 }  // namespace runtime

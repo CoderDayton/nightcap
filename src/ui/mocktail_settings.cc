@@ -1,5 +1,6 @@
 #include <SDL3/SDL.h>
 #include <adwaita.h>
+#include <sys/prctl.h>
 #include <unistd.h>
 #include <fontconfig/fontconfig.h>
 // After fontconfig.h, which defines its types.
@@ -8,6 +9,7 @@
 #include <array>
 #include <cerrno>
 #include <chrono>
+#include <csignal>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -15,9 +17,11 @@
 #include <filesystem>
 #include <functional>
 #include <iostream>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -39,6 +43,7 @@
 #include "runtime/running_instance.h"
 #include "runtime/runtime_paths.h"
 #include "runtime/single_instance_lock.h"
+#include "tray_icon.h"
 #include "accessible_rows.h"
 #include "fflag_editor.h"
 #include "launcher_pages.h"
@@ -275,6 +280,7 @@ struct SettingsWindow {
   AdwNavigationPage* content_page = nullptr;
   GtkStack* stack = nullptr;
   AdwToastOverlay* toasts = nullptr;
+  AdwToast* last_toast = nullptr;
   std::vector<std::string> output_devices;
   std::vector<std::string> input_devices;
   // The card under the settings that says when changes take effect.
@@ -335,10 +341,16 @@ struct SettingsWindow {
   GtkMediaStream* sound_player = nullptr;
   // What Play and Rejoin start; empty when `mocktail` did not open the window.
   std::filesystem::path play_program;
-  // What Play chose, run in place of this process after the window closes.
-  std::optional<nightcap::launcher::PlayCommand> pending_game;
-  // GSK_RENDERER was set for this window only, so the game doesn't inherit it.
-  bool launcher_renderer = false;
+  nightcap::ui::GameWatch game;
+  // Set while a game started here is open. This process then outlives its
+  // window, for gamescope, Steam and shells, which take its end for the game's.
+  bool launched = false;
+  bool stopping = false;
+  // launcher.after_play closed the window, so the game's end may reopen it.
+  bool closed_after_play = false;
+  bool reopened_after_crash = false;
+  std::unique_ptr<nightcap::ui::TrayIcon> tray;
+  nightcap::SoftwareRendering rendering;
   // Opened by `mocktail --settings`: starts on the first settings page.
   bool start_on_settings = false;
   // The options `mocktail` was started with, passed on to Play and joins.
@@ -355,7 +367,10 @@ struct SettingsWindow {
   AdwToolbarView* content_toolbar = nullptr;
   AdwHeaderBar* content_header = nullptr;
   std::function<void()> launcher_refresh;
-  std::function<void(bool running)> launcher_game_running;
+  std::function<void(bool starting, bool running)> launcher_game_state;
+  std::function<void()> launcher_history;
+  std::function<bool()> has_last_server;
+  std::function<void()> rejoin_last_server;
   std::function<void(bool updating)> launcher_updating;
   std::function<void(const std::string& version)> launcher_roblox_version;
   guint game_timer = 0;
@@ -724,6 +739,7 @@ void ShowError(SettingsWindow* window, const std::string& error) {
   AdwToast* toast = adw_toast_new(error.c_str());
   adw_toast_set_use_markup(toast, FALSE);
   adw_toast_set_timeout(toast, 0);
+  g_set_weak_pointer(&window->last_toast, toast);
   adw_toast_overlay_add_toast(window->toasts, toast);
 }
 
@@ -1478,23 +1494,7 @@ void OnFolderLaunched(GObject* source, GAsyncResult* result,
   g_error_free(error);
 }
 
-// Shows config.yaml in the file manager, or opens the asset or textures
-// folder, creating it first.
-void OnFolderActivated(AdwActionRow*, gpointer user_data) {
-  const Row* row = static_cast<const Row*>(user_data);
-  SettingsWindow* window = row->window;
-  if (row->setting->key == "config_folder") {
-    GFile* file = g_file_new_for_path(window->document.config_file().c_str());
-    GtkFileLauncher* launcher = gtk_file_launcher_new(file);
-    gtk_file_launcher_open_containing_folder(
-        launcher, GTK_WINDOW(window->widget), nullptr, OnFolderOpened, window);
-    g_object_unref(launcher);
-    g_object_unref(file);
-    return;
-  }
-  const std::filesystem::path& folder = row->setting->key == "asset_folder"
-                                            ? window->asset_overlay_dir
-                                            : window->textures_dir;
+void OpenFolder(SettingsWindow* window, const std::filesystem::path& folder) {
   std::error_code error;
   std::filesystem::create_directories(folder, error);
   if (error) {
@@ -1508,6 +1508,23 @@ void OnFolderActivated(AdwActionRow*, gpointer user_data) {
                            OnFolderLaunched, window);
   g_object_unref(launcher);
   g_object_unref(file);
+}
+
+void OnFolderActivated(AdwActionRow*, gpointer user_data) {
+  const Row* row = static_cast<const Row*>(user_data);
+  SettingsWindow* window = row->window;
+  if (row->setting->key == "config_folder") {
+    GFile* file = g_file_new_for_path(window->document.config_file().c_str());
+    GtkFileLauncher* launcher = gtk_file_launcher_new(file);
+    gtk_file_launcher_open_containing_folder(
+        launcher, GTK_WINDOW(window->widget), nullptr, OnFolderOpened, window);
+    g_object_unref(launcher);
+    g_object_unref(file);
+    return;
+  }
+  OpenFolder(window, row->setting->key == "asset_folder"
+                         ? window->asset_overlay_dir
+                         : window->textures_dir);
 }
 
 void OnFontChanged(Row* row) {
@@ -1768,6 +1785,7 @@ void OnPlaySound(GtkButton*, gpointer user_data) {
 void Toast(SettingsWindow* window, const std::string& message) {
   AdwToast* toast = adw_toast_new(message.c_str());
   adw_toast_set_use_markup(toast, FALSE);
+  g_set_weak_pointer(&window->last_toast, toast);
   adw_toast_overlay_add_toast(window->toasts, toast);
 }
 
@@ -2799,6 +2817,11 @@ void OnCopyVersion(GtkButton* button, gpointer user_data) {
       static_cast<SettingsWindow*>(user_data)->toasts, toast);
 }
 
+void OnOpenLogs(GtkButton*, gpointer user_data) {
+  auto* window = static_cast<SettingsWindow*>(user_data);
+  OpenFolder(window, window->logs_root / "sessions");
+}
+
 void OnCopyLog(GtkButton* button, gpointer user_data) {
   SettingsWindow* window = static_cast<SettingsWindow*>(user_data);
   std::string text;
@@ -2913,6 +2936,14 @@ GtkWidget* BuildAboutGroup(SettingsWindow* window) {
   gtk_widget_set_valign(copy_log, GTK_ALIGN_CENTER);
   gtk_widget_set_tooltip_text(copy_log, "Copy for a bug report");
   g_signal_connect(copy_log, "clicked", G_CALLBACK(OnCopyLog), window);
+  GtkWidget* open_logs =
+      gtk_button_new_from_icon_name("nightcap-folder-open-symbolic");
+  gtk_widget_set_valign(open_logs, GTK_ALIGN_CENTER);
+  gtk_widget_set_tooltip_text(open_logs, "Open the log folder");
+  SetAccessibleLabel(open_logs, "Open Log Folder");
+  gtk_widget_add_css_class(open_logs, "flat");
+  g_signal_connect(open_logs, "clicked", G_CALLBACK(OnOpenLogs), window);
+  adw_action_row_add_suffix(ADW_ACTION_ROW(log_row), open_logs);
   adw_action_row_add_suffix(ADW_ACTION_ROW(log_row), copy_log);
   adw_preferences_group_add(ADW_PREFERENCES_GROUP(group), log_row);
   return group;
@@ -2931,51 +2962,167 @@ void OpenPage(SettingsWindow* window, std::string_view name) {
   }
 }
 
-// Grays the launcher's Play while the game is open, and returns whether it is.
-bool UpdateGameRunning(SettingsWindow* window) {
-  // An empty lock path finds nothing running. A restart from here is closing
-  // or starting the game.
+void RaiseLauncher(SettingsWindow* window, const std::string& activation_token = {}) {
+  window->tray.reset();
+  if (!activation_token.empty()) {
+    gtk_window_set_startup_id(GTK_WINDOW(window->widget), activation_token.c_str());
+  }
+  gtk_window_present(GTK_WINDOW(window->widget));
+}
+
+void StopGame(SettingsWindow* window) {
+  const pid_t pid = mocktail::runtime::FindRunningInstance(window->instance_lock).pid;
+  // Nightcap takes it as closing its window.
+  window->stopping = pid > 0 && kill(pid, SIGTERM) == 0;
+}
+
+// One name for each install, so a launcher only raises its own.
+std::string TrayBusName(const std::filesystem::path& instance_lock) {
+  std::string name = instance_lock.filename().string();
+  for (char& c : name) {
+    if (!g_ascii_isalnum(c)) c = '_';
+  }
+  return std::string(kApplicationId) + ".tray_" + name;
+}
+
+void HideLauncher(SettingsWindow* window) {
+  if (window->tray != nullptr) return;
+  nightcap::ui::TrayOptions options;
+  options.title = "Nightcap";
+  options.bus_name = TrayBusName(window->instance_lock);
+  options.icon_name = kApplicationId;
+  GBytes* bytes = g_bytes_new_static(mocktail::platform::internal::kMocktailWindowIconPng,
+                                     mocktail::platform::internal::kMocktailWindowIconPngSize);
+  options.picture = gdk_texture_new_from_bytes(bytes, nullptr);
+  g_bytes_unref(bytes);
+  GdkTexture* picture = options.picture;
+  options.menu = {
+      {"Open launcher", nullptr, [window] { RaiseLauncher(window); }},
+      // While the game runs, the last server is the one it may be in.
+      {"Rejoin last server",
+       [window] {
+         return !window->game.running() && !window->game.starting() && window->has_last_server();
+       },
+       [window] { window->rejoin_last_server(); }},
+      {"Stop game", [window] { return window->game.running() && !window->stopping; },
+       [window] {
+         StopGame(window);
+         window->tray->MenuChanged();
+       }},
+  };
+  options.open = [window](const std::string& token) { RaiseLauncher(window, token); };
+  options.tray_gone = [window] {
+    window->tray.reset();
+    gtk_window_minimize(GTK_WINDOW(window->widget));
+    gtk_widget_set_visible(window->widget, TRUE);
+  };
+  window->tray = nightcap::ui::TrayIcon::Show(std::move(options));
+  g_clear_object(&picture);
+  if (window->tray != nullptr) {
+    gtk_widget_set_visible(window->widget, FALSE);
+  } else {
+    gtk_window_minimize(GTK_WINDOW(window->widget));
+  }
+}
+
+nightcap::ui::AfterPlay AfterPlayChoice(const SettingsWindow& window) {
+  return nightcap::ui::AfterPlayInUse(window.document.Value(nightcap::ui::kAfterPlayKey),
+                                      std::getenv(nightcap::ui::kAfterPlayVariable));
+}
+
+bool ReopensAfterGame(const SettingsWindow& window) {
+  return nightcap::ui::ReopensAfterGame(
+      AfterPlayChoice(window), window.document.Value(nightcap::ui::kReopenAfterGameKey),
+      std::getenv(nightcap::ui::kReopenAfterGameVariable));
+}
+
+// May destroy the window.
+void LeaveToGame(SettingsWindow* window) {
+  switch (AfterPlayChoice(*window)) {
+    case nightcap::ui::AfterPlay::kKeep:
+      return;
+    case nightcap::ui::AfterPlay::kMinimize:
+      HideLauncher(window);
+      return;
+    case nightcap::ui::AfterPlay::kClose:
+      window->closed_after_play = true;
+      gtk_window_close(GTK_WINDOW(window->widget));
+      return;
+  }
+}
+
+constexpr char kGameCrashedText[] = "Roblox closed unexpectedly. About has its log.";
+
+nightcap::ui::GameWatch::Event UpdateGame(SettingsWindow* window) {
+  // A restart from here is closing or starting the game.
   const bool running =
       window->restarting ||
       mocktail::runtime::FindRunningInstance(window->instance_lock).running;
-  if (window->launcher_game_running) window->launcher_game_running(running);
-  return running;
+  const auto event = window->game.Update(
+      running, mocktail::runtime::ReadNightcapInstanceState(window->instance_lock),
+      std::chrono::steady_clock::now());
+  if (window->launcher_game_state) {
+    window->launcher_game_state(window->game.starting(), window->game.running());
+  }
+  return event;
+}
+
+// May destroy the window.
+void FollowGame(SettingsWindow* window) {
+  using Event = nightcap::ui::GameWatch::Event;
+  const Event event = UpdateGame(window);
+  const bool open = window->game.starting() || window->game.running();
+  const bool changed = open != window->strip_facts.game_running;
+  window->strip_facts.game_running = open;
+  if (event == Event::kShown) {
+    LeaveToGame(window);
+    if (window->closed) return;
+  } else if (event != Event::kNone) {
+    window->launched = false;
+    window->stopping = false;
+    // What came out while it ran. A check finishing first would offer the
+    // install again.
+    if (!window->strip_facts.nightcap_installing) {
+      StartNightcapJob(window, NightcapJob::kShow);
+    }
+    StartRobloxJob(window, false);
+    window->launcher_history();
+    if (event == Event::kCrashed) ShowError(window, kGameCrashedText);
+    if (event == Event::kNotStarted) ShowError(window, "Roblox didn't start. About has its log.");
+    if (ReopensAfterGame(*window)) RaiseLauncher(window);
+  }
+  if (changed) ShowUpdateStrip(window);
+  if (window->tray != nullptr && (changed || event != Event::kNone)) window->tray->MenuChanged();
 }
 
 gboolean OnGameTimer(gpointer user_data) {
-  auto* window = static_cast<SettingsWindow*>(user_data);
-  const bool running = UpdateGameRunning(window);
-  if (running != window->strip_facts.game_running) {
-    const bool closed = window->strip_facts.game_running && !running;
-    window->strip_facts.game_running = running;
-    // What came out while it ran.
-    if (closed) {
-      // A check finishing first would offer the install again.
-      if (!window->strip_facts.nightcap_installing) {
-        StartNightcapJob(window, NightcapJob::kShow);
-      }
-      StartRobloxJob(window, false);
-    }
-    ShowUpdateStrip(window);
-  }
+  FollowGame(static_cast<SettingsWindow*>(user_data));
   return G_SOURCE_CONTINUE;
 }
 
-// Readies the game for Play or a join. `main` execs it once the window is
-// gone, so it takes this process's place: inside Flatpak a detached child
-// would die with the sandbox when the window exits.
+// Lets the game's window take focus from this one, which stays open. Wayland
+// only: SDL never ends an X11 startup, which leaves a busy cursor.
+std::string ActivationToken() {
+  GdkDisplay* display = gdk_display_get_default();
+  if (std::string_view(G_OBJECT_TYPE_NAME(display)) != "GdkWaylandDisplay") return {};
+  GAppInfo* info = g_app_info_create_from_commandline(
+      "nightcap", "Nightcap", G_APP_INFO_CREATE_SUPPORTS_STARTUP_NOTIFICATION, nullptr);
+  if (info == nullptr) return {};
+  GdkAppLaunchContext* context = gdk_display_get_app_launch_context(display);
+  char* id =
+      g_app_launch_context_get_startup_notify_id(G_APP_LAUNCH_CONTEXT(context), info, nullptr);
+  const std::string token = id != nullptr ? id : "";
+  g_free(id);
+  g_object_unref(context);
+  g_object_unref(info);
+  return token;
+}
+
 bool StartNightcap(SettingsWindow* window, const std::string& link, bool vr) {
   if (window->play_program.empty()) {
     ShowError(window, "Start Nightcap from its menu entry to play.");
     return false;
   }
-  if (access(window->play_program.c_str(), X_OK) != 0) {
-    ShowError(window, "Cannot start Nightcap: " + window->play_program.string() + ": " +
-                          std::strerror(errno));
-    return false;
-  }
-  // The window is gone once the game starts, so a link it would refuse is
-  // reported here.
   mocktail::runtime::RobloxExperienceLaunchRequest request;
   if (!link.empty() && !mocktail::runtime::ParseRobloxLaunchUri(link, &request).ok()) {
     ShowError(window, "Cannot join that server: its link is not valid.");
@@ -2984,33 +3131,61 @@ bool StartNightcap(SettingsWindow* window, const std::string& link, bool vr) {
   std::vector<std::string> options = window->game_options;
   // Last, so it beats a --no-vr the window was started with.
   if (vr) options.emplace_back("--vr");
-  window->pending_game = nightcap::launcher::BuildPlayCommand(
-      window->play_program.string(), options, link, environ, window->launcher_renderer);
+  nightcap::launcher::PlayCommand play = nightcap::launcher::BuildPlayCommand(
+      window->play_program.string(), options, link, environ, window->rendering);
+  if (const std::string token = ActivationToken(); !token.empty()) {
+    play.environment.push_back("XDG_ACTIVATION_TOKEN=" + token);
+  }
+  std::string error;
+  if (!mocktail::runtime::StartDetached(
+          window->play_program, &error,
+          {std::move(play.arguments), std::move(play.environment), {}})) {
+    ShowError(window, "Nightcap didn't start: " + error);
+    return false;
+  }
   return true;
 }
 
-// Starts the game, joining `link` when there is one, and closes the window.
-void LaunchGame(SettingsWindow* window, const std::string& link, bool vr = false) {
-  // The game may have opened since the last check. A join while it runs is
-  // sent to it by the `mocktail` started below.
-  if (UpdateGameRunning(window) && link.empty()) return;
+// Whether the game started or needs nothing more. The window may be gone.
+bool TryLaunchGame(SettingsWindow* window, const std::string& link, bool vr) {
+  // The game may have opened since the last check.
+  FollowGame(window);
+  if (window->closed) return true;
+  if (window->game.starting()) {
+    if (!link.empty()) Toast(window, "Roblox is starting. Join once it is open.");
+    return link.empty();
+  }
+  const bool running = window->game.running();
+  if (running && link.empty()) return true;
   if (window->strip_facts.roblox_updating) {
     Toast(window, "Roblox is updating. Play once it is done.");
-    return;
+    return false;
   }
   // Mid-restart there is no game holding the lock to send a join to yet.
   if (window->restarting) {
     Toast(window, "Nightcap is restarting. Join once it is back.");
-    return;
+    return false;
   }
   SaveStepped(window);
-  // Play counts as applying text typed into a field. A refused text shows its
-  // error and keeps the window open to fix it.
+  // Play counts as applying text typed into a field.
   for (Row& row : window->rows) {
-    if (TextEdited(row) && !ApplyText(&row)) return;
+    if (TextEdited(row) && !ApplyText(&row)) return false;
   }
-  if (!StartNightcap(window, link, vr)) return;
-  gtk_window_destroy(GTK_WINDOW(window->widget));
+  if (!StartNightcap(window, link, vr)) return false;
+  if (window->last_toast != nullptr) adw_toast_dismiss(window->last_toast);
+  if (running) {
+    LeaveToGame(window);
+    return true;
+  }
+  window->launched = true;
+  window->game.Launched(std::chrono::steady_clock::now());
+  FollowGame(window);
+  return true;
+}
+
+void LaunchGame(SettingsWindow* window, const std::string& link, bool vr = false) {
+  // From the tray, what went wrong is only in the window.
+  if (!TryLaunchGame(window, link, vr) && window->tray != nullptr) RaiseLauncher(window);
 }
 
 void AddLauncherPages(SettingsWindow* window, GtkWidget* stack) {
@@ -3057,10 +3232,14 @@ void AddLauncherPages(SettingsWindow* window, GtkWidget* stack) {
   }
   window->tile_rows = pages.tile_rows;
   window->launcher_refresh = std::move(pages.refresh);
-  window->launcher_game_running = std::move(pages.set_game_running);
+  window->launcher_game_state = std::move(pages.set_game_state);
+  window->launcher_history = std::move(pages.refresh_history);
+  window->has_last_server = std::move(pages.has_last_server);
+  window->rejoin_last_server = std::move(pages.rejoin_last_server);
   window->launcher_updating = std::move(pages.set_updating);
   window->launcher_roblox_version = std::move(pages.set_roblox_version);
-  window->strip_facts.game_running = UpdateGameRunning(window);
+  UpdateGame(window);
+  window->strip_facts.game_running = window->game.running();
   if (!window->instance_lock.empty()) {
     window->game_timer = g_timeout_add_seconds(1, OnGameTimer, window);
   }
@@ -3257,9 +3436,11 @@ GtkWidget* BuildProblemPage(const SettingsWindow& window,
 
 void OnDiscardTextResponse(AdwAlertDialog*, const char* response,
                            gpointer user_data) {
+  auto* window = static_cast<SettingsWindow*>(user_data);
   if (g_strcmp0(response, "discard") == 0) {
-    gtk_window_destroy(
-        GTK_WINDOW(static_cast<SettingsWindow*>(user_data)->widget));
+    gtk_window_destroy(GTK_WINDOW(window->widget));
+  } else {
+    window->closed_after_play = false;
   }
 }
 
@@ -3299,6 +3480,7 @@ gboolean OnCloseRequest(GtkWindow*, gpointer user_data) {
 void OnWindowDestroy(GtkWidget*, gpointer user_data) {
   auto* window = static_cast<SettingsWindow*>(user_data);
   window->closed = true;
+  window->tray.reset();
   StopNoticeTimer(window);
   if (window->game_timer != 0) {
     g_source_remove(window->game_timer);
@@ -3382,15 +3564,93 @@ void OnActivate(GtkApplication* application, gpointer user_data) {
   if (loaded && nightcap::ui::ShouldAskAboutLinks(window->links_marker)) {
     AskAboutLinks(window);
   }
+  if (loaded && window->reopened_after_crash) ShowError(window, kGameCrashedText);
+}
+
+constexpr char kAfterGameOption[] = "--after-game";
+constexpr char kGameCrashedOption[] = "--game-crashed";
+// Locks beside the game's, so its end brings back one launcher at most.
+constexpr char kReopenerSuffix[] = ".reopener";
+constexpr char kOpenLauncherSuffix[] = ".launcher";
+
+std::vector<char*> CStrings(std::vector<std::string>& texts) {
+  std::vector<char*> list;
+  for (std::string& text : texts) list.push_back(text.data());
+  list.push_back(nullptr);
+  return list;
+}
+
+// Keeps the descriptors open: an AppImage stays mounted only while one is.
+// There the command line also starts with the ELF loader and its options.
+int StartOver(int argc, const std::vector<std::string>& options) {
+  std::optional<mocktail::runtime::LaunchCommand> command =
+      mocktail::runtime::ReadLaunchCommand(getpid());
+  const std::size_t old_options = static_cast<std::size_t>(argc) - 1;
+  if (!command || command->arguments.size() <= old_options) return EXIT_FAILURE;
+  std::vector<std::string>& arguments = command->arguments;
+  arguments.resize(arguments.size() - old_options);
+  arguments.insert(arguments.end(), options.begin(), options.end());
+  std::vector<std::string>& environment = command->environment;
+  environment.erase(std::remove_if(environment.begin(), environment.end(),
+                                   [](const std::string& variable) {
+                                     return variable.rfind("XDG_ACTIVATION_TOKEN=", 0) == 0 ||
+                                            variable.rfind("DESKTOP_STARTUP_ID=", 0) == 0;
+                                   }),
+                    environment.end());
+  std::fflush(nullptr);
+  execve("/proc/self/exe", CStrings(arguments).data(), CStrings(environment).data());
+  std::fprintf(stderr, "cannot start the launcher again: %s\n", std::strerror(errno));
+  return EXIT_FAILURE;
+}
+
+// What is left of a launcher closed while its game runs, before GTK loads its
+// data: `program --after-game reopen|quit open|starting <the launcher's own
+// arguments>`.
+int WaitForGame(int argc, char* argv[]) {
+  using nightcap::ui::GameWatch;
+  const char* lock = std::getenv(mocktail::runtime::kInstanceLockVariable);
+  if (lock == nullptr) return EXIT_FAILURE;
+  using mocktail::runtime::SingleInstanceLock;
+  bool reopen = std::string_view(argv[2]) == "reopen";
+  // A launcher opened and closed again during the same game waits too.
+  std::optional<SingleInstanceLock> only_reopener;
+  if (reopen) {
+    only_reopener.emplace(SingleInstanceLock::Acquire(std::string(lock) + kReopenerSuffix));
+    reopen = only_reopener->status() != SingleInstanceLock::Status::kAlreadyRunning;
+  }
+  GameWatch game;
+  if (std::string_view(argv[3]) == "open") {
+    // It may have ended since, which is no slow start to wait out.
+    game.Update(true, {}, std::chrono::steady_clock::now());
+  } else {
+    game.Launched(std::chrono::steady_clock::now());
+  }
+  auto event = GameWatch::Event::kNone;
+  while (event == GameWatch::Event::kNone || event == GameWatch::Event::kShown) {
+    std::this_thread::sleep_for(std::chrono::seconds(1));
+    const bool running = mocktail::runtime::FindRunningInstance(lock).running;
+    event = game.Update(running, mocktail::runtime::ReadNightcapInstanceState(lock),
+                        std::chrono::steady_clock::now());
+  }
+  if (!reopen ||
+      mocktail::runtime::FindRunningInstance(std::string(lock) + kOpenLauncherSuffix).running) {
+    return EXIT_SUCCESS;
+  }
+  std::vector<std::string> options(argv + 4, argv + argc);
+  if (event == GameWatch::Event::kCrashed) options.emplace(options.begin(), kGameCrashedOption);
+  return StartOver(argc, options);
 }
 
 }  // namespace
 
 int main(int argc, char* argv[]) {
-  const bool launcher_renderer = nightcap::launcher::DefaultLauncherRendererToGl();
+  // StartOver leaves it named "exe".
+  prctl(PR_SET_NAME, program_invocation_short_name);
+  if (argc >= 4 && std::string_view(argv[1]) == kAfterGameOption) return WaitForGame(argc, argv);
+  const nightcap::SoftwareRendering rendering = nightcap::UseSoftwareRendering();
   const char* renderer = std::getenv("GSK_RENDERER");
   std::cerr << "  [launcher] GTK renderer=" << (renderer != nullptr ? renderer : "gtk-default")
-            << (launcher_renderer ? " (Nightcap default)" : "") << '\n';
+            << (rendering.applied ? " (Nightcap default)" : "") << '\n';
   g_set_application_name("Nightcap");
   const mocktail::runtime::RuntimePaths paths =
       mocktail::runtime::RuntimePaths::FromEnvironment(
@@ -3424,7 +3684,7 @@ int main(int argc, char* argv[]) {
       nightcap::ui::ReadAutoInstallTried(window.automatic_roblox_marker);
   window.place_cache = nightcap::places::PlaceCacheDir(paths.cache_root());
   window.play_program = absolute_path(nightcap::launcher::kPlayProgramVariable);
-  window.launcher_renderer = launcher_renderer;
+  window.rendering = rendering;
   {
     std::error_code error;
     window.catalog = mocktail::update::RobloxCatalogPath(
@@ -3448,13 +3708,34 @@ int main(int argc, char* argv[]) {
       mocktail::runtime::CurrentSessionBuildInformation().version;
   // `mocktail` passes these; GApplication must not see them.
   int options = 1;
-  if (argc >= 3 && std::string_view(argv[1]) == "--page" &&
-      std::string_view(argv[2]) == "settings") {
+  if (argc >= 2 && std::string_view(argv[1]) == kGameCrashedOption) {
+    window.reopened_after_crash = true;
+    ++options;
+  }
+  const int launcher_options = options;
+  if (argc >= options + 2 && std::string_view(argv[options]) == "--page" &&
+      std::string_view(argv[options + 1]) == "settings") {
     window.start_on_settings = true;
-    options = 3;
+    options += 2;
   }
   if (options < argc && std::string_view(argv[options]) == "--") {
     window.game_options.assign(argv + options + 1, argv + argc);
+  }
+
+  if (!window.start_on_settings && !window.instance_lock.empty()) {
+    const std::string token = EnvText("XDG_ACTIVATION_TOKEN");
+    if (nightcap::ui::RaiseFromTray(
+            TrayBusName(window.instance_lock),
+            token.empty() ? EnvText("DESKTOP_STARTUP_ID") : token)) {
+      return EXIT_SUCCESS;
+    }
+  }
+
+  // Held while this window is open; StartOver drops it.
+  std::optional<mocktail::runtime::SingleInstanceLock> open_launcher;
+  if (!window.instance_lock.empty()) {
+    open_launcher.emplace(mocktail::runtime::SingleInstanceLock::Acquire(
+        window.instance_lock.string() + kOpenLauncherSuffix));
   }
 
   // The application ID matches the desktop entry so the window gets
@@ -3465,19 +3746,11 @@ int main(int argc, char* argv[]) {
   g_signal_connect(application, "activate", G_CALLBACK(OnActivate), &window);
   const int status = g_application_run(G_APPLICATION(application), 1, argv);
   g_object_unref(application);
-  if (!window.pending_game) return status;
-  std::vector<char*> arguments;
-  for (std::string& argument : window.pending_game->arguments) {
-    arguments.push_back(argument.data());
-  }
-  arguments.push_back(nullptr);
-  std::vector<char*> environment;
-  for (std::string& variable : window.pending_game->environment) {
-    environment.push_back(variable.data());
-  }
-  environment.push_back(nullptr);
-  std::fflush(nullptr);
-  execve(arguments.front(), arguments.data(), environment.data());
-  std::fprintf(stderr, "cannot start Nightcap: %s\n", std::strerror(errno));
-  return EXIT_FAILURE;
+  const bool reopen = window.closed_after_play && ReopensAfterGame(window);
+  // A join may have gone to a game that was not started here.
+  if (!window.launched && !(reopen && window.game.running())) return status;
+  std::vector<std::string> wait_options = {kAfterGameOption, reopen ? "reopen" : "quit",
+                                           window.game.running() ? "open" : "starting"};
+  wait_options.insert(wait_options.end(), argv + launcher_options, argv + argc);
+  return StartOver(argc, wait_options);
 }

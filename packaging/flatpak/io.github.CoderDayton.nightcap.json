@@ -13,6 +13,7 @@
     "--socket=pulseaudio",
     "--device=dri",
     "--talk-name=com.feralinteractive.GameMode",
+    "--talk-name=org.kde.StatusNotifierWatcher",
     "--filesystem=xdg-run/discord-ipc-0:rw",
     "--filesystem=xdg-run/discord-ipc-1:rw",
     "--filesystem=xdg-run/discord-ipc-2:rw",

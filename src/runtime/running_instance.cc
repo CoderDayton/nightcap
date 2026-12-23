@@ -16,6 +16,7 @@
 #include <thread>
 
 #include "runtime/launcher.h"
+#include "runtime/single_instance_lock.h"
 
 #ifndef CLOSE_RANGE_CLOEXEC
 #define CLOSE_RANGE_CLOEXEC (1U << 2)
@@ -314,8 +315,9 @@ bool RestartRunningInstance(const std::filesystem::path& lock_file,
   }
   LaunchCommand restart = command.value_or(LaunchCommand{});
   nightcap::launcher::AddSkipLauncher(&restart.environment, environ);
-  return StopInstance(lock_file, instance, timeout, error) &&
-         StartDetached(program, error, restart);
+  if (!StopInstance(lock_file, instance, timeout, error)) return false;
+  SingleInstanceLock::Acquire(lock_file).WriteState(kNightcapInstanceRestarting);
+  return StartDetached(program, error, restart);
 }
 
 bool ReplaceProcess(const std::filesystem::path& program,

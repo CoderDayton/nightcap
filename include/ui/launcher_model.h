@@ -3,6 +3,7 @@
 #ifndef NIGHTCAP_UI_LAUNCHER_MODEL_H_
 #define NIGHTCAP_UI_LAUNCHER_MODEL_H_
 
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <ctime>
@@ -35,6 +36,45 @@ inline constexpr char kHomeBackgroundImageVariable[] =
 inline constexpr std::string_view kWindowOpacityKey = "launcher.window_opacity";
 inline constexpr char kWindowOpacityVariable[] = "NIGHTCAP_WINDOW_OPACITY";
 inline constexpr int kWindowOpacityMinimum = 50;
+
+inline constexpr std::string_view kAfterPlayKey = "launcher.after_play";
+inline constexpr char kAfterPlayVariable[] = "NIGHTCAP_AFTER_PLAY";
+inline constexpr std::string_view kReopenAfterGameKey =
+    "launcher.reopen_after_game";
+inline constexpr char kReopenAfterGameVariable[] = "NIGHTCAP_REOPEN_AFTER_GAME";
+
+enum class AfterPlay { kKeep, kMinimize, kClose };
+// The saved choices, each overridden for one run by its variable (null when
+// unset). An unknown choice keeps the launcher open.
+AfterPlay AfterPlayInUse(std::string_view saved, const char* variable);
+bool ReopensAfterGame(AfterPlay after_play, std::string_view saved,
+                      const char* variable);
+
+// Follows the game through its instance lock, which the launcher polls. The
+// game is not the launcher's child, so there is no exit status to read.
+class GameWatch {
+ public:
+  using Time = std::chrono::steady_clock::time_point;
+  enum class Event { kNone, kShown, kClosed, kCrashed, kNotStarted };
+
+  static constexpr std::chrono::seconds kQuiet{2};
+  // Also for a restart, which may first mount an AppImage from a slow disk.
+  static constexpr std::chrono::seconds kStartTimeout{30};
+
+  void Launched(Time now);
+  // `state` is what the lock file holds.
+  Event Update(bool lock_held, std::string_view state, Time now);
+
+  bool running() const { return running_; }
+  // From Play until the game's window shows or the start fails.
+  bool starting() const { return starting_; }
+
+ private:
+  bool running_ = false;
+  bool starting_ = false;
+  Time launched_;
+  Time last_held_;
+};
 
 // The launcher window's opacity in percent, the variable winning for one run.
 // 100, a solid window, for anything outside kWindowOpacityMinimum to 100.
@@ -128,7 +168,8 @@ bool RememberAutoInstallTried(const std::filesystem::path& marker,
                               std::string_view version);
 
 std::string DownloadSizeText(std::uint64_t bytes);
-std::string HomeStatusText(bool game_running, std::string_view roblox_version,
+std::string HomeStatusText(bool game_starting, bool game_running,
+                           std::string_view roblox_version,
                            std::uint64_t download_bytes);
 
 }  // namespace nightcap::ui

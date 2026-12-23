@@ -156,6 +156,22 @@ TEST_F(SingleInstanceLockTest, ReleasesLockWithOwnerLifetime) {
   EXPECT_TRUE(replacement.acquired()) << replacement.error();
 }
 
+TEST_F(SingleInstanceLockTest, KeepsTheLastStateUntilTheNextOwner) {
+  EXPECT_EQ(ReadNightcapInstanceState(lock_file_), "");
+  {
+    const SingleInstanceLock first = SingleInstanceLock::Acquire(lock_file_);
+    ASSERT_TRUE(first.acquired()) << first.error();
+    first.WriteState(kNightcapInstanceShown);
+    EXPECT_EQ(ReadNightcapInstanceState(lock_file_), "shown");
+    first.WriteState(kNightcapInstanceClosed);
+  }
+  EXPECT_EQ(ReadNightcapInstanceState(lock_file_), "closed");
+
+  const SingleInstanceLock second = SingleInstanceLock::Acquire(lock_file_);
+  ASSERT_TRUE(second.acquired()) << second.error();
+  EXPECT_EQ(ReadNightcapInstanceState(lock_file_), "");
+}
+
 TEST_F(SingleInstanceLockTest, NamesTheLockAndProgramOfThisInstallation) {
   const SingleInstanceLock lock = SingleInstanceLock::AcquireForCurrentUser();
   EXPECT_EQ(CurrentUserInstanceLockPath(), lock.path());
