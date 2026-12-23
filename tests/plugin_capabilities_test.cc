@@ -638,6 +638,29 @@ TEST_F(PluginCapabilitiesTest, MediaIsReadThroughTheEdition) {
   EXPECT_EQ(calls[1].method, "media.now");
 }
 
+TEST_F(PluginCapabilitiesTest, QuittingSavesSettingsButDropsOtherQueuedCalls) {
+  AddPlugin("eager", R"(
+    import { config, media } from "nightcap:plugin";
+    for (let i = 0; i < 60; ++i) media.now().catch(() => {});
+    config.set("overlay.fps", true).catch(() => {});
+    console.log("asked");
+  )", R"(["media.read", "config.write"])");
+  HostOptions options = Options();
+  std::atomic<int> saved{0};
+  options.service = [&saved](const ServiceCall& call) {
+    if (call.method == "config.set") ++saved;
+    std::this_thread::sleep_for(milliseconds(100));
+    return ServiceReply{};
+  };
+  PluginHost host(std::move(options));
+  host.Start();
+  ASSERT_TRUE(WaitForLine("eager: asked")) << Lines();
+  const auto started = std::chrono::steady_clock::now();
+  host.Shutdown(milliseconds(0));
+  EXPECT_LT(std::chrono::steady_clock::now() - started, milliseconds(3000));
+  EXPECT_EQ(saved, 1);
+}
+
 TEST_F(PluginCapabilitiesTest, TheNowPlayingExampleShowsTheSong) {
   fs::copy(fs::path(NIGHTCAP_EXAMPLES_DIR) / "now-playing", dir_ / "now-playing",
            fs::copy_options::recursive);

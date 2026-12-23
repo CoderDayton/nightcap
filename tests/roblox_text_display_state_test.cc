@@ -363,7 +363,8 @@ TEST(RobloxTextDisplayStateTest, PanelsSitBelowTheTextBox) {
   RobloxTextSurfaceOverlay overlay;
   ASSERT_TRUE(overlay.Initialize({800, 600}).ok());
   ASSERT_TRUE(HudPanelLayers::Publish("p/hud-1", 800, 600, 5, 5, 1, 1, Solid(1, 1, 1)));
-  RobloxTextDisplayUpdate show = Show(9, "hi", 2);
+  const std::string typed = "hi";
+  RobloxTextDisplayUpdate show = Show(9, typed, 2);
   show.area_height = 48;
   RobloxTextDisplaySink sink = overlay.sink();
   sink.update(sink.context, show);
@@ -382,7 +383,8 @@ TEST(RobloxTextDisplayStateTest, LayersPutTheTextBoxOnTopAndDropItWhenHidden) {
   std::array<MocktailTextOverlayFrameInfo, kNightcapTextOverlayMaxLayers> layers{};
   EXPECT_EQ(nightcap_text_overlay_query_layers(layers.data(), layers.size()), 0U);
 
-  RobloxTextDisplayUpdate show = Show(3, "hi", 2);
+  const std::string typed = "hi";
+  RobloxTextDisplayUpdate show = Show(3, typed, 2);
   show.area_height = 48;
   RobloxTextDisplaySink sink = overlay.sink();
   sink.update(sink.context, show);

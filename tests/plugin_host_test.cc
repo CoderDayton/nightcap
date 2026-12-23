@@ -321,9 +321,16 @@ TEST_F(PluginHostTest, ADeadHelperIsRestartedWithBackoff) {
   std::mutex mutex;
   std::condition_variable started;
   std::vector<Clock::time_point> starts;
+  std::vector<long long> delays;
   HostOptions options = Options(dying);
   options.restart_min = milliseconds(50);
   options.restart_max = milliseconds(400);
+  options.log = [&](std::string_view line) {
+    constexpr std::string_view kPrefix = "helper stopped; restarting in ";
+    if (line.substr(0, kPrefix.size()) != kPrefix) return;
+    std::lock_guard<std::mutex> lock(mutex);
+    delays.push_back(std::stoll(std::string(line.substr(kPrefix.size()))));
+  };
   options.on_helper_start = [&](int) {
     std::lock_guard<std::mutex> lock(mutex);
     starts.push_back(Clock::now());
@@ -333,22 +340,21 @@ TEST_F(PluginHostTest, ADeadHelperIsRestartedWithBackoff) {
   host.Start();
   {
     std::unique_lock<std::mutex> lock(mutex);
-    ASSERT_TRUE(started.wait_for(lock, milliseconds(5000),
+    ASSERT_TRUE(started.wait_for(lock, milliseconds(20000),
                                  [&] { return starts.size() >= 6; }));
   }
   host.Shutdown(milliseconds(0));
-  std::vector<long long> gaps;
-  for (std::size_t i = 1; i < 6; ++i) {
-    gaps.push_back(std::chrono::duration_cast<milliseconds>(starts[i] -
-                                                            starts[i - 1])
-                       .count());
-  }
-  // 50, 100, 200, 400, 400 ms.
-  const long long expected[] = {50, 100, 200, 400, 400};
-  for (std::size_t i = 0; i < gaps.size(); ++i) {
-    EXPECT_GE(gaps[i], expected[i]) << "gap " << i;
-    // Room for a busy runner, still under the 800 ms an uncapped backoff gives.
-    EXPECT_LT(gaps[i], expected[i] + 350) << "gap " << i;
+  // The delays come from the log: a busy runner stretches the measured gaps.
+  const std::vector<long long> expected = {50, 100, 200, 400, 400};
+  ASSERT_GE(delays.size(), expected.size());
+  delays.resize(expected.size());
+  EXPECT_EQ(delays, expected);
+  for (std::size_t i = 0; i < expected.size(); ++i) {
+    EXPECT_GE(std::chrono::duration_cast<milliseconds>(starts[i + 1] -
+                                                       starts[i])
+                  .count(),
+              expected[i])
+        << "gap " << i;
   }
 }
 

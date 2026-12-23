@@ -1,6 +1,8 @@
 // Modified by vii from komaruworld/mocktail. See README "About this fork".
 #include "jnivm/jnivm.h"
 
+#include "compat/bionic_pthread_key_runtime.h"
+
 #include <gtest/gtest.h>
 
 #include <array>
@@ -576,6 +578,27 @@ TEST_F(JniVmTest, DiscardedTemporaryVmKeepsOriginalUsable) {
     EXPECT_EQ(java_vm->DetachCurrentThread(), JNI_OK);
   });
   worker.join();
+}
+
+TEST_F(JniVmTest, DetachFromAThreadKeyDestructorReleasesLocalReferences) {
+  static JavaVM* java_vm;
+  java_vm = vm_->GetJavaVM();
+  static jint detach_result;
+  detach_result = JNI_ERR;
+  pthread_key_t key{};
+  ASSERT_EQ(mocktail_bionic_pthread_key_create(
+                &key, [](void*) { detach_result = java_vm->DetachCurrentThread(); }),
+            0);
+  std::thread worker([key] {
+    // Set before the first local reference, so it is destroyed after it.
+    ASSERT_EQ(mocktail_bionic_pthread_setspecific(key, java_vm), 0);
+    void* env = nullptr;
+    ASSERT_EQ(java_vm->AttachCurrentThread(&env, nullptr), JNI_OK);
+    EXPECT_NE(static_cast<JNIEnv*>(env)->NewByteArray(16), nullptr);
+  });
+  worker.join();
+  EXPECT_EQ(detach_result, JNI_OK);
+  EXPECT_EQ(mocktail_bionic_pthread_key_delete(key), 0);
 }
 
 TEST_F(JniVmTest, SurvivingVmReattachesAfterTemporaryVmUsedTheThread) {

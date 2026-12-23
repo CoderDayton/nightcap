@@ -9,6 +9,14 @@ Release notes on GitHub are taken from the matching section here.
 
 - Roblox starts sooner: its flags are now downloaded only when Roblox has changed them.
 
+### Fixed
+
+- A key held while opening chat or a text box no longer stays stuck down.
+- A crash in a Roblox web page no longer closes the game.
+- Closing the game no longer waits for every queued plugin request.
+- A power cut while Roblox updates no longer leaves damaged game files.
+- Leftovers of an interrupted Roblox download are removed on the next start.
+
 ## [0.7.2] - 2026-12-22
 
 ### Roblox
