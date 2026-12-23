@@ -22,7 +22,7 @@ Release notes on GitHub are taken from the matching section here.
 
 ### Fixed
 
-- A key held while opening chat or a text box no longer stays stuck down.
+- An arrow key held while opening chat or a text box no longer stays stuck down.
 - A crash in a Roblox web page no longer closes the game.
 - Closing the game no longer waits for every queued plugin request.
 - A power cut while Roblox updates no longer leaves damaged game files.
