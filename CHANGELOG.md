@@ -40,7 +40,9 @@ Release notes on GitHub are taken from the matching section here.
 ### Performance
 
 - With `vsync: off` or `present_mode: immediate`, frame pacing is more even. This uses more CPU than 0.7.0
-  and 0.7.1 did, but only while the window is drawing.
+  and 0.7.1 did, but only while the window is drawing. On AMD processors without the `performance` governor,
+  the engine's message pump waits with MWAITX instead of spinning a core flat out.
+  `MOCKTAIL_ENGINE_PUMP_REST=spin` brings the spin back.
 - Overlays that change often, such as plugin panels, take less time to draw.
 - The `[perf] present_sample` log line now has `worst_ms`, the longest frame since the previous line.
 - On the first launch after an install or driver update, the texture encoder compiles over twice as fast.

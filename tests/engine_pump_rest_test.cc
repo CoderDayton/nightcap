@@ -43,7 +43,7 @@ class GovernorFile final {
 
 // A performance governor holds the clock up on its own, so the thread can
 // sleep. Without it, only a core that stays awake keeps the clock up: tpause
-// where the CPU has it, a spin otherwise.
+// or mwaitx where the CPU has one, a spin otherwise.
 TEST(EnginePumpRestTest, PolicyFollowsGovernorThenCpuFeature) {
   EXPECT_EQ(ChooseEnginePumpRestMode({true, true, nullptr}),
             EnginePumpRestMode::kSleep);
@@ -53,6 +53,12 @@ TEST(EnginePumpRestTest, PolicyFollowsGovernorThenCpuFeature) {
             EnginePumpRestMode::kTpause);
   EXPECT_EQ(ChooseEnginePumpRestMode({false, false, nullptr}),
             EnginePumpRestMode::kSpin);
+  EXPECT_EQ(ChooseEnginePumpRestMode({false, false, nullptr, true}),
+            EnginePumpRestMode::kMwaitx);
+  EXPECT_EQ(ChooseEnginePumpRestMode({false, true, nullptr, true}),
+            EnginePumpRestMode::kTpause);
+  EXPECT_EQ(ChooseEnginePumpRestMode({true, false, nullptr, true}),
+            EnginePumpRestMode::kSleep);
 }
 
 TEST(EnginePumpRestTest, OverrideWinsWhenTheCpuCanHonorIt) {
@@ -65,6 +71,10 @@ TEST(EnginePumpRestTest, OverrideWinsWhenTheCpuCanHonorIt) {
   // tpause needs the instruction; without it the policy decides.
   EXPECT_EQ(ChooseEnginePumpRestMode({false, false, "tpause"}),
             EnginePumpRestMode::kSpin);
+  EXPECT_EQ(ChooseEnginePumpRestMode({true, false, "mwaitx", true}),
+            EnginePumpRestMode::kMwaitx);
+  EXPECT_EQ(ChooseEnginePumpRestMode({true, false, "mwaitx"}),
+            EnginePumpRestMode::kSleep);
   EXPECT_EQ(ChooseEnginePumpRestMode({false, true, "bogus"}),
             EnginePumpRestMode::kTpause);
   EXPECT_EQ(ChooseEnginePumpRestMode({false, true, ""}),
@@ -83,6 +93,7 @@ TEST(EnginePumpRestTest, ModeNamesAreStable) {
   EXPECT_STREQ(EnginePumpRestModeName(EnginePumpRestMode::kSleep), "sleep");
   EXPECT_STREQ(EnginePumpRestModeName(EnginePumpRestMode::kTpause), "tpause");
   EXPECT_STREQ(EnginePumpRestModeName(EnginePumpRestMode::kSpin), "spin");
+  EXPECT_STREQ(EnginePumpRestModeName(EnginePumpRestMode::kMwaitx), "mwaitx");
 }
 
 // The rest bounds how late an engine post is picked up. With the thread's
@@ -115,6 +126,18 @@ TEST(EnginePumpRestTest, TpauseModeWaitsForTheRestInterval) {
   }
   const uint64_t start = NowNs();
   const uint64_t reported = RestAfterEnginePump(EnginePumpRestMode::kTpause);
+  const uint64_t elapsed = NowNs() - start;
+  EXPECT_EQ(reported, kEnginePumpRestNs);
+  EXPECT_GE(elapsed, kEnginePumpRestNs);
+  EXPECT_LT(elapsed, 2'000'000ULL) << "rest overshot by " << elapsed << " ns";
+}
+
+TEST(EnginePumpRestTest, MwaitxModeWaitsForTheRestInterval) {
+  if (!CpuHasMwaitx()) {
+    GTEST_SKIP() << "CPU has no MWAITX";
+  }
+  const uint64_t start = NowNs();
+  const uint64_t reported = RestAfterEnginePump(EnginePumpRestMode::kMwaitx);
   const uint64_t elapsed = NowNs() - start;
   EXPECT_EQ(reported, kEnginePumpRestNs);
   EXPECT_GE(elapsed, kEnginePumpRestNs);
