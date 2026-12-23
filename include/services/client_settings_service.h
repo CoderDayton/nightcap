@@ -7,6 +7,7 @@
 #include <string>
 #include <string_view>
 
+#include "runtime/environment.h"
 #include "services/http_client.h"
 
 namespace mocktail {
@@ -18,6 +19,8 @@ enum class ClientSettingsSource {
   kBundledFile,
   kSafeDefaults,
   kDownloaded,
+  // The server confirmed the cached flags are current.
+  kNotModified,
   kCache,
   kEmptyDefaults,
 };
@@ -34,6 +37,10 @@ struct ClientSettingsOptions {
   bool fetch = false;
   bool auto_update = true;
 };
+
+ClientSettingsOptions ClientSettingsOptionsFromEnvironment(
+    const runtime::Environment& environment,
+    const std::filesystem::path& cache_root);
 
 struct ClientSettingsResult {
   std::string json;

@@ -294,6 +294,8 @@ struct EngineStartupContext {
   jnivm::RobloxAuthIdentity account_identity;
   const mocktail::runtime::SecureRobloxCredential* roblox_credential;
   const mocktail::runtime::SecureRobloxCredential* startup_cookies;
+  const std::optional<mocktail::services::ClientSettingsResult>*
+      client_settings;
   mocktail::runtime::RobloxGameSessionRuntime* game_session_runtime;
   bool run_prepare_jni;
   bool run_set_asset_path;
@@ -2444,31 +2446,19 @@ void ApplyAuthStartupDefaults(bool credential_available,
   }
 }
 
-std::string ResolveClientSettingsJson() {
-  mocktail::services::ClientSettingsOptions options;
-  options.explicit_json =
-      GetEnvString("MOCKTAIL_CLIENT_SETTINGS_JSON", "");
-  options.explicit_file =
-      GetEnvString("MOCKTAIL_CLIENT_SETTINGS_JSON_FILE", "");
-  options.use_bundled = IsEnabled("MOCKTAIL_USE_BUNDLED_CLIENT_SETTINGS");
-  options.sober_mode = IsEnabled("MOCKTAIL_SOBER_MODE");
-  options.fetch = IsEnabled("MOCKTAIL_FETCH_CLIENT_SETTINGS");
-  options.auto_update =
-      !IsDisabled("MOCKTAIL_CLIENT_SETTINGS_AUTO_UPDATE");
-  options.application =
-      GetEnvString("MOCKTAIL_CLIENT_SETTINGS_APP", "GoogleAndroidApp");
-  options.url = GetEnvString("MOCKTAIL_CLIENT_SETTINGS_URL", "");
-  options.cache_file = GetEnvString(
-      "MOCKTAIL_CLIENT_SETTINGS_CACHE_FILE",
-      (MocktailCacheRoot() + "/clientsettings/" + options.application +
-       ".json")
-          .c_str());
-
-  static mocktail::services::CurlHttpClient http_client;
-  static mocktail::services::ClientSettingsService settings_service(
-      http_client);
-  const mocktail::services::ClientSettingsResult result =
-      settings_service.Resolve(options);
+std::string ResolveClientSettingsJson(
+    const std::optional<mocktail::services::ClientSettingsResult>& resolved) {
+  const mocktail::services::ClientSettingsOptions options =
+      mocktail::services::ClientSettingsOptionsFromEnvironment(
+          mocktail::runtime::ProcessEnvironment{}, MocktailCacheRoot());
+  mocktail::services::ClientSettingsResult result;
+  if (resolved.has_value()) {
+    result = *resolved;
+  } else {
+    mocktail::services::CurlHttpClient http_client;
+    result = mocktail::services::ClientSettingsService(http_client)
+                 .Resolve(options);
+  }
 
   using mocktail::services::ClientSettingsSource;
   switch (result.source) {
@@ -2489,7 +2479,11 @@ std::string ResolveClientSettingsJson() {
       break;
     case ClientSettingsSource::kDownloaded:
       std::cout << "  [settings] flags "
-                << (result.cache_updated ? "updated" : "unchanged") << '\n';
+                << (result.cache_updated ? "updated" : "unchanged")
+                << " (downloaded)\n";
+      break;
+    case ClientSettingsSource::kNotModified:
+      std::cout << "  [settings] flags unchanged\n";
       break;
     case ClientSettingsSource::kCache:
       if (!result.error.empty()) {
@@ -2512,8 +2506,10 @@ std::string ResolveClientSettingsJson() {
   return result.json;
 }
 
-jstring NewClientSettingsString(JNIEnv* env) {
-  std::string content = ResolveClientSettingsJson();
+jstring NewClientSettingsString(
+    JNIEnv* env,
+    const std::optional<mocktail::services::ClientSettingsResult>& resolved) {
+  std::string content = ResolveClientSettingsJson(resolved);
   return env->NewStringUTF(content.c_str());
 }
 
@@ -3878,7 +3874,8 @@ void* EngineStartupThread(void* arg) {
       NewStringFromEnvDefault(env, "MOCKTAIL_ANDROID_ID", "0000000000000000");
   jstring launch_source =
       NewStringFromEnvDefault(env, "MOCKTAIL_LAUNCH_SOURCE", "AppAndroidV");
-  jstring client_settings = NewClientSettingsString(env);
+  jstring client_settings =
+      NewClientSettingsString(env, *context->client_settings);
   jstring client_settings_overrides =
       NewStringFromEnvDefault(env, "MOCKTAIL_CLIENT_SETTINGS_OVERRIDES_JSON",
                               "{}");
@@ -6678,6 +6675,7 @@ int mocktail::legacy::Run(const runtime::CommandLineOptions& options,
         dependencies.account_identity(),
         &dependencies.roblox_credential(),
         &dependencies.startup_cookies(),
+        &dependencies.client_settings(),
         game_session_runtime.get(),
         run_prepare_jni,
         run_set_asset_path,

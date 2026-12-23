@@ -5,6 +5,10 @@ Release notes on GitHub are taken from the matching section here.
 
 ## [Unreleased]
 
+### Performance
+
+- Roblox starts sooner: its flags are now downloaded only when Roblox has changed them.
+
 ## [0.7.2] - 2026-12-22
 
 ### Roblox

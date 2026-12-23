@@ -12,6 +12,7 @@
 #include "runtime/memory_limit.h"
 #include "runtime/roblox_cookie_jar.h"
 #include "runtime/server_info.h"
+#include "services/client_settings_service.h"
 
 namespace jnivm {
 class VM;
@@ -56,7 +57,8 @@ class RuntimeDependencies final {
             std::exchange(other.shutdown_before_platform_, nullptr)),
         overlay_baseline_(other.overlay_baseline_),
         live_config_(std::move(other.live_config_)),
-        memory_watchdog_(std::exchange(other.memory_watchdog_, nullptr)) {}
+        memory_watchdog_(std::exchange(other.memory_watchdog_, nullptr)),
+        client_settings_(std::move(other.client_settings_)) {}
   RuntimeDependencies& operator=(RuntimeDependencies&& other) noexcept {
     if (this == &other) {
       return *this;
@@ -75,6 +77,7 @@ class RuntimeDependencies final {
     overlay_baseline_ = other.overlay_baseline_;
     live_config_ = std::move(other.live_config_);
     memory_watchdog_ = std::exchange(other.memory_watchdog_, nullptr);
+    client_settings_ = std::move(other.client_settings_);
     return *this;
   }
 
@@ -115,6 +118,14 @@ class RuntimeDependencies final {
     memory_watchdog_ = watchdog;
   }
 
+  // Roblox's flags when startup already resolved them, else empty.
+  const std::optional<services::ClientSettingsResult>& client_settings() const {
+    return client_settings_;
+  }
+  void set_client_settings(services::ClientSettingsResult settings) {
+    client_settings_ = std::move(settings);
+  }
+
   // Transitional teardown boundary. Runtime-owned subsystems release
   // SDL resources here after guest workers stop and before window shutdown.
   Status ShutdownBeforePlatform() {
@@ -133,6 +144,7 @@ class RuntimeDependencies final {
   std::optional<runtime::OverlayConfigReloader::Baseline> overlay_baseline_;
   std::unique_ptr<runtime::LiveConfigReloader> live_config_;
   runtime::MemoryLimitWatchdog* memory_watchdog_ = nullptr;
+  std::optional<services::ClientSettingsResult> client_settings_;
 };
 
 // Transitional runtime kept for the reverse-engineered startup path.

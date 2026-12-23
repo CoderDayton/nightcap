@@ -93,6 +93,8 @@ class OverlayConfigReloader final {
     OverlayConfig seen;
   };
   static Baseline Snapshot(const std::filesystem::path& file);
+  // One stat(), without reading the file.
+  static Stamp StampOf(const std::filesystem::path& file);
 
   OverlayConfigReloader(std::filesystem::path file,
                         const OverlayConfig& launched);
