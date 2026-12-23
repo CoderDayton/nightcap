@@ -13,6 +13,7 @@
 #include <cstring>
 #include <filesystem>
 #include <functional>
+#include <future>
 #include <iostream>
 #include <memory>
 #include <mutex>
@@ -1831,11 +1832,28 @@ int main(int argc, char* argv[]) {
                 << " before engine startup\n";
     }
     mocktail::services::AuthService auth_service(*http_client);
+    const mocktail::services::ClientSettingsOptions flag_options =
+        mocktail::services::ClientSettingsOptionsFromEnvironment(
+            environment, paths.cache_root());
+    std::future<mocktail::services::ClientSettingsResult> flags;
+    if (flag_options.fetch) {
+      flags = std::async(std::launch::async, [http_client, &flag_options] {
+        return mocktail::services::ClientSettingsService(*http_client)
+            .Resolve(flag_options);
+      });
+    }
     const auto sign_in_started = std::chrono::steady_clock::now();
     mocktail::runtime::AuthRuntimeComposition composition =
         mocktail::runtime::ComposeAuthRuntime(environment, paths, auth_service,
                                               http_client);
     LogStartupStep("sign_in", sign_in_started);
+    std::optional<mocktail::services::ClientSettingsResult> client_settings;
+    if (flags.valid()) {
+      // curl reads the environment, so the thread must end before any setenv.
+      const auto flag_wait_started = std::chrono::steady_clock::now();
+      client_settings = flags.get();
+      LogStartupStep("flag_wait_after_sign_in", flag_wait_started);
+    }
     if (!external_launch_request.has_value() &&
         command_line.options.window_mode !=
             mocktail::runtime::WindowMode::kHeadless) {
@@ -2010,6 +2028,9 @@ int main(int argc, char* argv[]) {
     }
     dependencies = mocktail::legacy::RuntimeDependencies(
         std::move(composition), &ShutdownPlatformBridges);
+    if (client_settings.has_value()) {
+      dependencies.set_client_settings(std::move(*client_settings));
+    }
   }
   const bool launched_for_join = external_launch_request.has_value();
   if (command_line.options.mode == mocktail::runtime::CommandMode::kRun &&
