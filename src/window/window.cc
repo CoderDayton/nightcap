@@ -184,6 +184,9 @@ static bool g_first_present_announced = false;
 static std::mutex g_first_present_listener_mutex;
 static FirstPresentListener g_first_present_listener = nullptr;
 static void* g_first_present_listener_context = nullptr;
+// Main thread only.
+static void (*g_shown_listener)(void*) = nullptr;
+static void* g_shown_listener_context = nullptr;
 static InputPumpPacer g_input_pump_pacer;
 static PresentLifecycleGate g_present_lifecycle;
 static VulkanPresentProgressGate g_vulkan_present_progress_gate;
@@ -850,11 +853,18 @@ bool ConfigureGraphicsBackendAfterSDLInit() {
   return true;
 }
 
+void MarkWindowVisible() {
+  g_state.visible = true;
+  if (g_shown_listener != nullptr) {
+    g_shown_listener(g_shown_listener_context);
+  }
+}
+
 void ShowWindowAccordingToStartupMode() {
   if (ShouldShowWindowImmediately()) {
     SDL_ShowWindow(g_state.sdl_window);
     SDL_RaiseWindow(g_state.sdl_window);
-    g_state.visible = true;
+    MarkWindowVisible();
   } else {
     fprintf(stderr, "  [window] hidden until first Roblox frame\n");
   }
@@ -1272,7 +1282,7 @@ bool Init(int width, int height, const char* title) {
     int pixel_width = 0;
     int pixel_height = 0;
     SDL_GetWindowSizeInPixels(g_state.sdl_window, &pixel_width, &pixel_height);
-    g_state.visible = true;
+    MarkWindowVisible();
     fprintf(stderr,
             "  [window] direct Vulkan window mapped for WSI configure "
             "(%dx%d pixels)\n",
@@ -1735,6 +1745,11 @@ void ClearFirstPresentListener() {
   SetFirstPresentListener(nullptr, nullptr);
 }
 
+void SetShownListener(void (*listener)(void* context), void* context) {
+  g_shown_listener = listener;
+  g_shown_listener_context = context;
+}
+
 void RecordFirstPresentTime(int present_count) {
   if (present_count != 1) {
     return;
@@ -1992,7 +2007,7 @@ void ApplyShowWindowRequest() {
       ProcessHostSurfaceCommitGate());
   SDL_ShowWindow(g_state.sdl_window);
   SDL_RaiseWindow(g_state.sdl_window);
-  g_state.visible = true;
+  MarkWindowVisible();
   fprintf(stderr, "  [window] shown on first Roblox frame\n");
 }
 

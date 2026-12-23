@@ -142,7 +142,9 @@ TEST(LauncherTest, PlayStartsNightcapWithoutTheLauncher) {
   char restart[] = "MOCKTAIL_RESTART_PROGRAM=/usr/bin/mocktail";
   char lock[] = "MOCKTAIL_INSTANCE_LOCK=/run/user/1/mocktail.lock";
   char skip[] = "NIGHTCAP_SKIP_LAUNCHER=0";
-  char* inherited[] = {home, play, restart, lock, skip, nullptr};
+  char token[] = "XDG_ACTIVATION_TOKEN=used";
+  char startup[] = "DESKTOP_STARTUP_ID=used";
+  char* inherited[] = {home, play, restart, lock, skip, token, startup, nullptr};
   const PlayCommand plain =
       BuildPlayCommand("/usr/bin/mocktail", {}, "", inherited);
   EXPECT_EQ(plain.arguments,

@@ -8,6 +8,8 @@
 #include <fstream>
 #include <set>
 
+#include "runtime/single_instance_lock.h"
+
 namespace nightcap::ui {
 
 using namespace mocktail::ui;
@@ -130,6 +132,49 @@ std::string_view QuickSettingContext(std::string_view key) {
 
 std::string_view QuickSettingsInUse(std::string_view saved, const char* variable) {
   return variable != nullptr ? std::string_view(variable) : saved;
+}
+
+AfterPlay AfterPlayInUse(std::string_view saved, const char* variable) {
+  const std::string_view choice = variable != nullptr ? std::string_view(variable) : saved;
+  if (choice == "minimize") return AfterPlay::kMinimize;
+  return choice == "close" ? AfterPlay::kClose : AfterPlay::kKeep;
+}
+
+bool ReopensAfterGame(AfterPlay after_play, std::string_view saved,
+                      const char* variable) {
+  const std::string_view reopen = variable != nullptr ? std::string_view(variable) : saved;
+  return after_play != AfterPlay::kKeep && (reopen == "true" || reopen == "1");
+}
+
+void GameWatch::Launched(Time now) {
+  starting_ = true;
+  launched_ = now;
+}
+
+GameWatch::Event GameWatch::Update(bool lock_held, std::string_view state, Time now) {
+  if (lock_held) {
+    running_ = true;
+    last_held_ = now;
+    if (starting_ && state == mocktail::runtime::kNightcapInstanceShown) {
+      starting_ = false;
+      return Event::kShown;
+    }
+    return Event::kNone;
+  }
+  if (running_) {
+    const bool restarting = state == mocktail::runtime::kNightcapInstanceRestarting;
+    if (now - last_held_ < (restarting ? kStartTimeout : kQuiet)) return Event::kNone;
+    running_ = false;
+    starting_ = false;
+    if (state == mocktail::runtime::kNightcapInstanceClosed) return Event::kClosed;
+    // Without a window yet, it failed to start.
+    return state.empty() || restarting ? Event::kNotStarted : Event::kCrashed;
+  }
+  if (starting_ && now - launched_ >= kStartTimeout) {
+    starting_ = false;
+    return Event::kNotStarted;
+  }
+  return Event::kNone;
 }
 
 int WindowOpacityInUse(std::string_view saved, const char* variable) {
@@ -298,8 +343,10 @@ std::string DownloadSizeText(std::uint64_t bytes) {
          " MB";
 }
 
-std::string HomeStatusText(bool game_running, std::string_view roblox_version,
+std::string HomeStatusText(bool game_starting, bool game_running,
+                           std::string_view roblox_version,
                            std::uint64_t download_bytes) {
+  if (game_starting) return "Starting Roblox…";
   if (game_running) return "Nightcap is running";
   if (!roblox_version.empty()) return "Ready · Roblox " + std::string(roblox_version);
   std::string text = "Roblox downloads when you play";

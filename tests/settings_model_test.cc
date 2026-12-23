@@ -180,7 +180,8 @@ TEST_F(SettingsModelTest, EveryConfigKeyHasARow) {
            "window.close_on_leave",
            "input.raw_mouse", "input.system_cursor", "input.hardware_cursor",
            "input.controller_deadzone", "launcher.server_history",
-           "launcher.check_servers",
+           "launcher.check_servers", "launcher.after_play",
+           "launcher.reopen_after_game",
            "launcher.open_game_directly", "launcher.home_background",
            "launcher.home_background_image", "launcher.window_opacity",
            "overlay.location", "overlay.location_offset", "overlay.fps",
@@ -1283,6 +1284,17 @@ TEST_F(SettingsModelTest, LocationAndPerformanceOverlayAreSeparateGroups) {
   EXPECT_EQ(performance->settings[2].key, "overlay.position");
 }
 
+TEST_F(SettingsModelTest, ReopeningNeedsALauncherThatGoesAway) {
+  SettingsDocument document(file_);
+  std::string error;
+  ASSERT_TRUE(document.Load(&error)) << error;
+  EXPECT_FALSE(document.IsActive("launcher.reopen_after_game"));
+  ASSERT_TRUE(document.Set("launcher.after_play", "minimize", &error)) << error;
+  EXPECT_TRUE(document.IsActive("launcher.reopen_after_game"));
+  ASSERT_TRUE(document.Set("launcher.after_play", "keep", &error)) << error;
+  EXPECT_FALSE(document.IsActive("launcher.reopen_after_game"));
+}
+
 TEST_F(SettingsModelTest, MarksTheSettingsThisWindowAppliesItself) {
   std::set<std::string_view> here;
   for (const SettingsPage& page : SettingsPages()) {
@@ -1292,8 +1304,10 @@ TEST_F(SettingsModelTest, MarksTheSettingsThisWindowAppliesItself) {
       }
     }
   }
-  EXPECT_EQ(here, (std::set<std::string_view>{"launcher.home_background",
+  EXPECT_EQ(here, (std::set<std::string_view>{"launcher.after_play",
+                                              "launcher.home_background",
                                               "launcher.home_background_image",
+                                              "launcher.reopen_after_game",
                                               "launcher.window_opacity",
                                               "vr.play_button"}));
 }

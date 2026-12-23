@@ -524,6 +524,7 @@ add_executable(mocktail_settings
   src/ui/launcher_pages.cc
   src/ui/mocktail_settings.cc
   src/ui/plugins_page.cc
+  src/ui/tray_icon.cc
 )
 include(${CMAKE_SOURCE_DIR}/cmake/NightcapIcons.cmake)
 add_dependencies(mocktail_settings nightcap_icon_resource)

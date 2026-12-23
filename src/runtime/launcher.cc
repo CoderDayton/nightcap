@@ -202,7 +202,8 @@ PlayCommand BuildPlayCommand(const std::string& program,
       std::string(kPlayProgramVariable) + "=",
       std::string(mocktail::runtime::kRestartProgramVariable) + "=",
       std::string(mocktail::runtime::kInstanceLockVariable) + "=",
-      std::string(kFromLauncherVariable) + "="};
+      std::string(kFromLauncherVariable) + "=",
+      "XDG_ACTIVATION_TOKEN=", "DESKTOP_STARTUP_ID="};
   for (char* const* entry = inherited; entry != nullptr && *entry != nullptr; ++entry) {
     const std::string_view variable(*entry);
     if (rendering.applied && (StartsWith(variable, "GSK_RENDERER=") ||

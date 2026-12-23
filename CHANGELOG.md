@@ -11,6 +11,11 @@ Release notes on GitHub are taken from the matching section here.
 
 ### Launcher
 
+- The launcher now stays open while you play. `launcher.after_play` (After Play in Settings) can minimize it
+  to the tray or close it instead, and `launcher.reopen_after_game` brings it back when the game closes.
+- It shows when Roblox is starting, and says so when the game crashes or doesn't start.
+- Clicking anywhere on a Jump back in card rejoins that server.
+- About has a button that opens the log folder.
 - The launcher and error windows no longer crash on systems where GTK's OpenGL fails
   (`No provider of eglGetCurrentContext`). They now draw without the GPU. Setting `GSK_RENDERER` still
   picks another renderer.

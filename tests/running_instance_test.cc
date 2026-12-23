@@ -1,4 +1,5 @@
 #include "runtime/running_instance.h"
+#include "runtime/single_instance_lock.h"
 
 #include <fcntl.h>
 #include <gtest/gtest.h>
@@ -324,6 +325,8 @@ TEST_F(RunningInstanceTest, RestartStartsTheProgramWhereTheOldOneRan) {
   std::string text;
   std::getline(std::ifstream(marker), text);
   EXPECT_EQ(text, std::filesystem::canonical(directory_).string());
+  // Until the new one takes the lock, the launcher waits for it.
+  EXPECT_EQ(ReadNightcapInstanceState(lock_), kNightcapInstanceRestarting);
 }
 
 TEST_F(RunningInstanceTest, StartDetachedDoesNotPassOnIgnoredSignals) {

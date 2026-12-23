@@ -128,6 +128,80 @@ TEST(LauncherModelTest, WindowOpacityIsAPercentFromFiftyToAHundred) {
   EXPECT_EQ(WindowOpacityInUse("80%", nullptr), 100);
 }
 
+TEST(LauncherModelTest, StaysOpenAfterPlayUnlessToldOtherwise) {
+  EXPECT_EQ(AfterPlayInUse("", nullptr), AfterPlay::kKeep);
+  EXPECT_EQ(AfterPlayInUse("minimize", nullptr), AfterPlay::kMinimize);
+  EXPECT_EQ(AfterPlayInUse("minimize", "close"), AfterPlay::kClose);
+  EXPECT_EQ(AfterPlayInUse("close", "nope"), AfterPlay::kKeep);
+  EXPECT_TRUE(ReopensAfterGame(AfterPlay::kClose, "true", nullptr));
+  EXPECT_FALSE(ReopensAfterGame(AfterPlay::kClose, "", nullptr));
+  EXPECT_FALSE(ReopensAfterGame(AfterPlay::kClose, "true", "false"));
+  EXPECT_FALSE(ReopensAfterGame(AfterPlay::kKeep, "true", nullptr));
+}
+
+class GameWatchTest : public testing::Test {
+ protected:
+  using Event = GameWatch::Event;
+  Event At(int seconds, bool held, std::string_view state) {
+    return watch_.Update(held, state, start_ + std::chrono::seconds(seconds));
+  }
+  GameWatch watch_;
+  GameWatch::Time start_ = GameWatch::Time() + std::chrono::hours(1);
+};
+
+TEST_F(GameWatchTest, StartingLastsUntilTheWindowShows) {
+  watch_.Launched(start_);
+  EXPECT_EQ(At(0, false, "closed"), Event::kNone);
+  EXPECT_TRUE(watch_.starting());
+  // A first start downloads Roblox before its window shows.
+  EXPECT_EQ(At(300, true, ""), Event::kNone);
+  EXPECT_TRUE(watch_.starting());
+  EXPECT_EQ(At(301, true, "shown"), Event::kShown);
+  EXPECT_FALSE(watch_.starting());
+  EXPECT_EQ(At(302, true, "shown"), Event::kNone);
+}
+
+TEST_F(GameWatchTest, TellsAQuitFromACrash) {
+  EXPECT_EQ(At(0, true, "shown"), Event::kNone);
+  EXPECT_EQ(At(1, false, "closed"), Event::kNone);
+  EXPECT_TRUE(watch_.running());
+  EXPECT_EQ(At(2, false, "closed"), Event::kClosed);
+  EXPECT_FALSE(watch_.running());
+  EXPECT_EQ(At(3, false, "closed"), Event::kNone);
+
+  EXPECT_EQ(At(4, true, "shown"), Event::kNone);
+  EXPECT_EQ(At(6, false, "shown"), Event::kCrashed);
+}
+
+TEST_F(GameWatchTest, ARestartIsNotAnEnd) {
+  EXPECT_EQ(At(0, true, "shown"), Event::kNone);
+  EXPECT_EQ(At(1, false, "closed"), Event::kNone);
+  EXPECT_EQ(At(2, true, ""), Event::kNone);
+  EXPECT_EQ(At(3, true, "shown"), Event::kNone);
+  EXPECT_TRUE(watch_.running());
+}
+
+TEST_F(GameWatchTest, ARestartMayTakeAsLongAsAStart) {
+  EXPECT_EQ(At(0, true, "shown"), Event::kNone);
+  EXPECT_EQ(At(20, false, "restarting"), Event::kNone);
+  EXPECT_TRUE(watch_.running());
+  EXPECT_EQ(At(21, true, ""), Event::kNone);
+  EXPECT_EQ(At(51, false, "restarting"), Event::kNotStarted);
+  EXPECT_FALSE(watch_.running());
+}
+
+TEST_F(GameWatchTest, AStartThatNeverShowsFailed) {
+  watch_.Launched(start_);
+  EXPECT_EQ(At(29, false, ""), Event::kNone);
+  EXPECT_EQ(At(30, false, ""), Event::kNotStarted);
+  EXPECT_FALSE(watch_.starting());
+
+  watch_.Launched(start_ + std::chrono::seconds(40));
+  EXPECT_EQ(At(41, true, ""), Event::kNone);
+  EXPECT_EQ(At(43, false, ""), Event::kNotStarted);
+  EXPECT_FALSE(watch_.starting());
+}
+
 TEST(LauncherModelTest, NothingValidFallsBackToTheDefaults) {
   EXPECT_EQ(ChosenQuickSettings("nope,window.width").size(), 4u);
 }
@@ -338,11 +412,12 @@ TEST(UpdateStripTest, NamesTheDownloadWhileRobloxIsMissing) {
   EXPECT_EQ(DownloadSizeText(162667656), "163 MB");
   EXPECT_EQ(DownloadSizeText(1250000000), "1.3 GB");
   EXPECT_EQ(DownloadSizeText(800), "1 MB");
-  EXPECT_EQ(HomeStatusText(false, "", 162667656),
+  EXPECT_EQ(HomeStatusText(false, false, "", 162667656),
             "Roblox downloads when you play · 163 MB");
-  EXPECT_EQ(HomeStatusText(false, "", 0), "Roblox downloads when you play");
-  EXPECT_EQ(HomeStatusText(false, "2.749.1427", 0), "Ready · Roblox 2.749.1427");
-  EXPECT_EQ(HomeStatusText(true, "2.749.1427", 0), "Nightcap is running");
+  EXPECT_EQ(HomeStatusText(false, false, "", 0), "Roblox downloads when you play");
+  EXPECT_EQ(HomeStatusText(false, false, "2.749.1427", 0), "Ready · Roblox 2.749.1427");
+  EXPECT_EQ(HomeStatusText(false, true, "2.749.1427", 0), "Nightcap is running");
+  EXPECT_EQ(HomeStatusText(true, true, "2.749.1427", 0), "Starting Roblox…");
 }
 
 }  // namespace

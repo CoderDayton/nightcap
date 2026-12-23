@@ -59,6 +59,11 @@ launcher:
   check_servers: true
   # Boolean (default: false): start the game without showing the launcher.
   open_game_directly: false
+  # String (default: keep): what the launcher does once the game window shows.
+  # keep, minimize (to the tray when the desktop has one), or close.
+  after_play: keep
+  # Boolean (default: false): bring the launcher back when the game closes, after minimize or close.
+  reopen_after_game: false
   # Up to 4 setting keys, comma-separated: the quick settings on the launcher's Home.
   # quick_settings: graphics.frame_rate_limit,overlay.fps
   # String (default: nightcap): Home's banner. nightcap, off, or custom.

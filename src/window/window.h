@@ -81,6 +81,9 @@ using FirstPresentListener = void (*)(void* context);
 void SetFirstPresentListener(FirstPresentListener listener, void* context);
 void ClearFirstPresentListener();
 
+// Called on the main thread when the window appears. Set it before Init.
+void SetShownListener(void (*listener)(void* context), void* context);
+
 // Registers the sole consumer of converted input and focus events.
 bool SetPlatformEventObserver(PlatformEventObserver observer, void* context);
 void ClearPlatformEventObserver();

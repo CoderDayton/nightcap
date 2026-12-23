@@ -50,8 +50,12 @@ struct LauncherPages {
   // Flow boxes a narrow-window breakpoint sets to two tiles a line.
   std::vector<GtkWidget*> tile_rows;
   std::function<void()> refresh;
-  // Grays Play while the game is open.
-  std::function<void(bool running)> set_game_running;
+  // Grays Play while the game starts or is open.
+  std::function<void(bool starting, bool running)> set_game_state;
+  // Reads the server history again if a page showing it is open.
+  std::function<void()> refresh_history;
+  std::function<bool()> has_last_server;
+  std::function<void()> rejoin_last_server;
   // Grays Play while Home's Update installs Roblox.
   std::function<void(bool updating)> set_updating;
   std::function<void(const std::string& version)> set_roblox_version;

@@ -210,7 +210,9 @@ bool ValidateAndMap(const ValueMap& yaml, ValueMap* environment,
       "vr.hand_pose_source",
       "vr.hand_pitch_offset",
       "launcher.server_history",
+      "launcher.after_play",
       "launcher.check_servers",
+      "launcher.reopen_after_game",
       "launcher.open_game_directly",
       "launcher.quick_settings",
       "launcher.home_background",
@@ -770,7 +772,16 @@ bool ValidateAndMap(const ValueMap& yaml, ValueMap* environment,
     }
     (*environment)["NIGHTCAP_QUICK_SETTINGS"] = *quick;
   }
-  // Only the settings window reads these two.
+  // Only the settings window reads these.
+  if (const auto after_play = value("launcher.after_play");
+      after_play.has_value()) {
+    if (*after_play != "keep" && *after_play != "minimize" &&
+        *after_play != "close") {
+      *error = "launcher.after_play must be keep, minimize, or close";
+      return false;
+    }
+    (*environment)["NIGHTCAP_AFTER_PLAY"] = *after_play;
+  }
   if (const auto background = value("launcher.home_background");
       background.has_value()) {
     if (*background != "nightcap" && *background != "off" &&
@@ -874,6 +885,7 @@ bool ValidateAndMap(const ValueMap& yaml, ValueMap* environment,
            {"launcher.open_game_directly", "NIGHTCAP_OPEN_GAME_DIRECTLY"},
            // Only the settings window reads it.
            {"launcher.check_servers", "NIGHTCAP_CHECK_SERVERS"},
+           {"launcher.reopen_after_game", "NIGHTCAP_REOPEN_AFTER_GAME"},
            {"window.close_on_leave", "NIGHTCAP_CLOSE_ON_LEAVE"},
            // Only the settings window reads it.
            {"vr.play_button", "NIGHTCAP_VR_PLAY_BUTTON"},

@@ -1,6 +1,6 @@
 // The launcher is the settings window opened on Home before the game. It runs
 // as its own program, which Nightcap is replaced with, and its Play and joins
-// start Nightcap again.
+// start Nightcap again, beside it.
 #ifndef NIGHTCAP_RUNTIME_LAUNCHER_H_
 #define NIGHTCAP_RUNTIME_LAUNCHER_H_
 

@@ -589,7 +589,8 @@ bool InstalledRobloxIsRefused(const mocktail::runtime::Environment& environment,
 // test launch with this Nightcap, only a Nightcap update lets the user play.
 NightcapGate RequireNightcapThatCanJoin(
     const mocktail::runtime::Environment& environment,
-    const mocktail::runtime::RuntimePaths& paths) {
+    const mocktail::runtime::RuntimePaths& paths,
+    const std::optional<mocktail::runtime::SingleInstanceLock>& instance_lock) {
   const mocktail::compat::BuildIdResult self = RuntimeBuildId(environment);
   if (!self) return NightcapGate::kPlay;
   const mocktail::runtime::NightcapUpdateNeed need =
@@ -670,6 +671,9 @@ NightcapGate RequireNightcapThatCanJoin(
     mocktail::runtime::LaunchCommand updated = *launch;
     nightcap::launcher::AddSkipLauncher(&updated.environment, nullptr);
     AddLauncherLink(&updated);
+    if (instance_lock.has_value()) {
+      instance_lock->WriteState(mocktail::runtime::kNightcapInstanceRestarting);
+    }
     if (!mocktail::runtime::ReplaceProcess(*appimage, updated, &error)) {
       std::cerr << "  [update] cannot start the new AppImage: " << error
                 << '\n';
@@ -704,9 +708,9 @@ std::string OpenLauncher(const mocktail::runtime::ProcessEnvironment& environmen
                          bool settings_page,
                          const std::vector<std::string>& game_arguments) {
   // The window finds and restarts a running Nightcap through these.
+  setenv(mocktail::runtime::kInstanceLockVariable,
+         mocktail::runtime::CurrentUserInstanceLockPath().c_str(), 1);
   if (mocktail::runtime::CanRestartFromSettings(environment)) {
-    setenv(mocktail::runtime::kInstanceLockVariable,
-           mocktail::runtime::CurrentUserInstanceLockPath().c_str(), 1);
     setenv(mocktail::runtime::kRestartProgramVariable,
            mocktail::runtime::CurrentExecutableIdentityPath().c_str(), 1);
   }
@@ -952,6 +956,12 @@ int main(int argc, char* argv[]) {
       }
       return EXIT_FAILURE;
     }
+    mocktail::window::SetShownListener(
+        [](void* lock) {
+          static_cast<mocktail::runtime::SingleInstanceLock*>(lock)->WriteState(
+              mocktail::runtime::kNightcapInstanceShown);
+        },
+        &*instance_lock);
   }
   std::optional<mocktail::runtime::SingleInstanceLock> roblox_data_lock;
   if (command_line.options.mode == mocktail::runtime::CommandMode::kRun) {
@@ -1336,11 +1346,17 @@ int main(int argc, char* argv[]) {
     }
     if (!environment.HasNonEmpty("MOCKTAIL_ISOLATED_CANARY")) {
       const NightcapGate gate =
-          RequireNightcapThatCanJoin(environment, paths);
+          RequireNightcapThatCanJoin(environment, paths, instance_lock);
       if (gate != NightcapGate::kPlay) {
         // The gate showed its own dialog.
         failure_dialog.MarkSuccessful();
-        if (gate == NightcapGate::kExit) support_bundle_guard.Disarm();
+        if (gate == NightcapGate::kExit) {
+          support_bundle_guard.Disarm();
+          if (instance_lock.has_value()) {
+            instance_lock->WriteState(
+                mocktail::runtime::kNightcapInstanceClosed);
+          }
+        }
         return gate == NightcapGate::kFailed ? EXIT_FAILURE : EXIT_SUCCESS;
       }
     }
@@ -2119,7 +2135,12 @@ int main(int argc, char* argv[]) {
       command_line.options.mode == mocktail::runtime::CommandMode::kRun) {
     failure_dialog.MarkSuccessful();
     support_bundle_guard.Disarm();
-    if (ota_restart_watch.restart_requested() || g_account_switch_restart) {
+    const bool restart =
+        ota_restart_watch.restart_requested() || g_account_switch_restart;
+    instance_lock->WriteState(
+        restart ? mocktail::runtime::kNightcapInstanceRestarting
+                : mocktail::runtime::kNightcapInstanceClosed);
+    if (restart) {
       session_log = mocktail::runtime::SessionLog();
       RestartNightcap(ota_restart_watch.restart_requested());
     }

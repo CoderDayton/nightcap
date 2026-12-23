@@ -719,6 +719,21 @@ TEST(RuntimeConfigFileTest, LauncherShowsByDefaultAndTakesQuickSettings) {
             std::string::npos);
 }
 
+TEST(RuntimeConfigFileTest, LoadsWhatTheLauncherDoesAfterPlay) {
+  TemporaryDirectory directory;
+  const RuntimeConfigLoadResult loaded = LoadRuntimeConfig(
+      MapEnvironment(),
+      directory.Write("version: 1\nlauncher:\n  after_play: minimize\n"
+                      "  reopen_after_game: true\n"));
+  EXPECT_TRUE(Clean(loaded)) << Why(loaded);
+  TemporaryDirectory bad_choice;
+  EXPECT_NE(Why(LoadRuntimeConfig(MapEnvironment(),
+                                  bad_choice.Write("version: 1\nlauncher:\n"
+                                                   "  after_play: hide\n")))
+                .find("launcher.after_play must be keep, minimize, or close"),
+            std::string::npos);
+}
+
 TEST(RuntimeConfigFileTest, LoadsTheWindowOpacity) {
   TemporaryDirectory directory;
   const RuntimeConfigLoadResult loaded = LoadRuntimeConfig(
