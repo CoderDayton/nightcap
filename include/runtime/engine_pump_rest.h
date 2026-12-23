@@ -21,6 +21,7 @@ namespace mocktail::runtime {
 //            the clock up on its own (performance, which GameMode sets).
 //   kTpause  TPAUSE in C0.2. The core stays awake at reduced power, the clock
 //            holds, and the OS books the time as busy. Needs WAITPKG.
+//   kMwaitx  The AMD counterpart: MWAITX with its timer, in C0.
 //   kSpin    No rest. The core stays awake at full power.
 inline constexpr uint64_t kEnginePumpRestNs = 100'000;
 // Timer slack the calling thread is set to; the kernel default of 50 us would
@@ -29,16 +30,17 @@ inline constexpr uint64_t kEnginePumpTimerSlackNs = 10'000;
 // Shallow C-state exit plus scheduler latency on the host, for the bound.
 inline constexpr uint64_t kShallowWakeNs = 50'000;
 
-enum class EnginePumpRestMode { kSleep, kTpause, kSpin };
+enum class EnginePumpRestMode { kSleep, kTpause, kSpin, kMwaitx };
 
 const char* EnginePumpRestModeName(EnginePumpRestMode mode);
 
 struct EnginePumpRestInputs {
   bool governor_performance = false;
   bool cpu_has_waitpkg = false;
-  // MOCKTAIL_ENGINE_PUMP_REST: "sleep", "tpause" or "spin". Null, empty or
-  // unknown defers to the policy; "tpause" without WAITPKG does too.
+  // MOCKTAIL_ENGINE_PUMP_REST: "sleep", "tpause", "mwaitx" or "spin". Null,
+  // empty, unknown, or an instruction the CPU lacks defers to the policy.
   const char* override = nullptr;
+  bool cpu_has_mwaitx = false;
 };
 
 EnginePumpRestMode ChooseEnginePumpRestMode(const EnginePumpRestInputs& inputs);
@@ -48,6 +50,7 @@ EnginePumpRestMode ChooseEnginePumpRestMode(const EnginePumpRestInputs& inputs);
 bool CpuGovernorIsPerformance(const char* path);
 
 bool CpuHasWaitPkg();
+bool CpuHasMwaitx();
 
 // The mode chosen from the host on first use.
 EnginePumpRestMode ActiveEnginePumpRestMode();

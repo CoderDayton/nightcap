@@ -9,6 +9,7 @@
 #include <x86intrin.h>
 #endif
 
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -32,13 +33,29 @@ __attribute__((target("waitpkg"))) void TpauseUntil(uint64_t deadline_ns) {
     _tpause(0, __rdtsc() + 100000ULL);
   }
 }
+
+// As the kernel's delay_halt_mwaitx: hint 0xf0 stays in C0, extension bit 1
+// arms the timer, counted in TSC cycles. Nothing writes the monitored line.
+// The TSC runs above 1 GHz, so using the nanoseconds left as cycles overshoots
+// the deadline by at most the 2000-cycle floor.
+__attribute__((target("mwaitx"))) void MwaitxUntil(uint64_t deadline_ns) {
+  alignas(64) static char monitored[64];
+  for (uint64_t now = NowNs(); now < deadline_ns; now = NowNs()) {
+    const uint64_t cycles =
+        std::clamp<uint64_t>(deadline_ns - now, 2'000, 100'000);
+    _mm_monitorx(monitored, 0, 0);
+    _mm_mwaitx(2, 0xf0, static_cast<unsigned>(cycles));
+  }
+}
 #else
-// TPAUSE is x86-only. CpuHasWaitPkg() is false on other hosts, so kTpause is
-// never chosen there; this waits out the deadline if it is forced anyway.
+// TPAUSE and MWAITX are x86-only. The CPU checks are false on other hosts, so
+// neither mode is chosen there; these wait out the deadline if one is passed
+// anyway.
 void TpauseUntil(uint64_t deadline_ns) {
   while (NowNs() < deadline_ns) {
   }
 }
+void MwaitxUntil(uint64_t deadline_ns) { TpauseUntil(deadline_ns); }
 #endif
 
 void LowerTimerSlackOnce() {
@@ -59,6 +76,8 @@ const char* EnginePumpRestModeName(EnginePumpRestMode mode) {
       return "tpause";
     case EnginePumpRestMode::kSpin:
       return "spin";
+    case EnginePumpRestMode::kMwaitx:
+      return "mwaitx";
   }
   return "spin";
 }
@@ -76,12 +95,16 @@ EnginePumpRestMode ChooseEnginePumpRestMode(
         inputs.cpu_has_waitpkg) {
       return EnginePumpRestMode::kTpause;
     }
+    if (std::strcmp(inputs.override, "mwaitx") == 0 && inputs.cpu_has_mwaitx) {
+      return EnginePumpRestMode::kMwaitx;
+    }
   }
   if (inputs.governor_performance) {
     return EnginePumpRestMode::kSleep;
   }
-  return inputs.cpu_has_waitpkg ? EnginePumpRestMode::kTpause
-                                : EnginePumpRestMode::kSpin;
+  if (inputs.cpu_has_waitpkg) return EnginePumpRestMode::kTpause;
+  return inputs.cpu_has_mwaitx ? EnginePumpRestMode::kMwaitx
+                               : EnginePumpRestMode::kSpin;
 }
 
 bool CpuGovernorIsPerformance(const char* path) {
@@ -111,12 +134,25 @@ bool CpuHasWaitPkg() {
 #endif
 }
 
+bool CpuHasMwaitx() {
+#if defined(__x86_64__)
+  unsigned eax = 0, ebx = 0, ecx = 0, edx = 0;
+  if (__get_cpuid(0x80000001, &eax, &ebx, &ecx, &edx) == 0) {
+    return false;
+  }
+  return (ecx & (1u << 29)) != 0;
+#else
+  return false;
+#endif
+}
+
 EnginePumpRestMode ActiveEnginePumpRestMode() {
   static const EnginePumpRestMode mode = [] {
     EnginePumpRestInputs inputs;
     inputs.governor_performance = CpuGovernorIsPerformance(
         "/sys/devices/system/cpu/cpu0/cpufreq/scaling_governor");
     inputs.cpu_has_waitpkg = CpuHasWaitPkg();
+    inputs.cpu_has_mwaitx = CpuHasMwaitx();
     inputs.override = std::getenv("MOCKTAIL_ENGINE_PUMP_REST");
     return ChooseEnginePumpRestMode(inputs);
   }();
@@ -130,6 +166,9 @@ uint64_t RestAfterEnginePump(EnginePumpRestMode mode) {
       return 0;
     case EnginePumpRestMode::kTpause:
       TpauseUntil(NowNs() + kEnginePumpRestNs);
+      return kEnginePumpRestNs;
+    case EnginePumpRestMode::kMwaitx:
+      MwaitxUntil(NowNs() + kEnginePumpRestNs);
       return kEnginePumpRestNs;
     case EnginePumpRestMode::kSleep:
       break;

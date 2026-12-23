@@ -6942,7 +6942,7 @@ int mocktail::legacy::Run(const runtime::CommandLineOptions& options,
     std::cout << "  [main] engine pump rest: "
               << mocktail::runtime::EnginePumpRestModeName(
                      mocktail::runtime::ActiveEnginePumpRestMode())
-              << " (MOCKTAIL_ENGINE_PUMP_REST=sleep|tpause|spin)\n";
+              << " (MOCKTAIL_ENGINE_PUMP_REST=sleep|tpause|mwaitx|spin)\n";
     std::cout << "  [main] entering SDL event loop (close the window to quit)\n"
               << std::flush;
     std::unique_ptr<mocktail::window::WindowGameSurfaceBridge> surface_bridge;

@@ -47,8 +47,9 @@ your own file replaces it, and `desiredgov=powersave` there means GameMode
 clocks the CPU **down** for the whole session while still reporting
 `[gamemode] performance request active`. The symptoms are a low CPU clock
 under load, a GPU that never leaves its lower SM clocks, and the engine pump
-falling back to `tpause` — which costs about 70% of a core instead of 3%,
-because `sleep` is only chosen when the governor reads `performance`. On one
+falling back to `tpause` (`mwaitx` on AMD) — `tpause` costs about 70% of a core
+instead of 3% — because `sleep` is only chosen when the governor reads
+`performance`. On one
 13900K host, correcting `powersave` to `performance` took the process from
 177% CPU to 42% and the package from 70°C to 53-63°C, at the same frame rate.
 
@@ -113,6 +114,7 @@ for 100 µs, and how it rests decides the CPU clock:
 | --- | --- | --- |
 | `sleep` | The governor is `performance`, which GameMode sets | The thread idles at about 3% of a core. The governor holds the clock. |
 | `tpause` | Otherwise, on a CPU with WAITPKG (Intel 12th gen and newer) | The core stays awake in a light C0 state. Frame rate holds; the OS books the time as busy, so the thread shows around 70% of a core, at lower power than a spin. |
+| `mwaitx` | Otherwise, on a CPU with MWAITX (AMD) | The core waits in C0 on MWAITX's timer. The OS books the time as busy. |
 | `spin` | Otherwise | The core stays awake at full power. |
 
 Under a power-saving governor the CPU clocks a bursty core down unless some
@@ -121,7 +123,7 @@ frames. That is why `sleep` is not the default there. Startup prints the
 chosen mode:
 
 ```
-  [main] engine pump rest: tpause (MOCKTAIL_ENGINE_PUMP_REST=sleep|tpause|spin)
+  [main] engine pump rest: tpause (MOCKTAIL_ENGINE_PUMP_REST=sleep|tpause|mwaitx|spin)
 ```
 
 `MOCKTAIL_ENGINE_PUMP_REST` forces a mode. `sleep` without the governor's help
@@ -339,8 +341,8 @@ nvidia-smi --query-gpu=utilization.gpu,temperature.gpu,power.draw --format=csv
 ```
 
 A thread pinned near 100% while the frame rate is steady is a busy-wait. The
-one exception is the host main thread in `tpause` mode, which the OS reports
-as busy while the core is parked (see above). Load spread across many
+one exception is the host main thread in `tpause` or `mwaitx` mode, which the OS
+reports as busy while the core is parked (see above). Load spread across many
 `RBX Worker` threads is the game's own scheduler, and its cost tracks the
 place you are in — part count, moving parts and joints all show in the
 Shift+F4 World section.
