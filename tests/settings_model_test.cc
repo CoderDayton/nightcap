@@ -180,6 +180,7 @@ TEST_F(SettingsModelTest, EveryConfigKeyHasARow) {
            "window.close_on_leave",
            "input.raw_mouse", "input.system_cursor", "input.hardware_cursor",
            "input.controller_deadzone", "launcher.server_history",
+           "launcher.check_servers",
            "launcher.open_game_directly", "launcher.home_background",
            "launcher.home_background_image", "launcher.window_opacity",
            "overlay.location", "overlay.location_offset", "overlay.fps",

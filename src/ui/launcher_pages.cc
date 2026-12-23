@@ -28,6 +28,7 @@
 #include "runtime/place_cache.h"
 #include "runtime/place_metadata.h"
 #include "runtime/server_history.h"
+#include "runtime/server_status.h"
 #include "ui/launcher_model.h"
 #include "ui/settings_model.h"
 #include "mocktail/vr/runtime_manifests.h"
@@ -85,6 +86,12 @@ struct Launcher {
   // Place names and icons from the cache, and the thread that fills it.
   std::map<std::int64_t, nightcap::places::CachedPlace> places;
   std::map<std::int64_t, GdkTexture*> icons;
+  // The Rejoin server check in flight; `checked_link` is read once it is done.
+  std::thread checker;
+  std::atomic<bool> cancel_check{false};
+  std::atomic<bool> checked{false};
+  std::string checked_link;
+  guint check_timer = 0;
   std::thread fetcher;
   std::atomic<bool> cancel_fetch{false};
   std::atomic<bool> fetch_done{false};
@@ -280,10 +287,35 @@ void Launch(Launcher* launcher, const std::string& link) {
   launcher->host.launch(link);
 }
 
+gboolean OnCheckTick(gpointer user_data) {
+  auto* launcher = static_cast<Launcher*>(user_data);
+  if (!launcher->checked) return G_SOURCE_CONTINUE;
+  launcher->checker.join();
+  launcher->check_timer = 0;
+  // Launching may close the window, and the launcher with it.
+  const std::string link = std::move(launcher->checked_link);
+  Launch(launcher, link);
+  return G_SOURCE_REMOVE;
+}
+
 void OnRejoin(GtkButton* button, gpointer user_data) {
-  const char* link =
-      static_cast<const char*>(g_object_get_data(G_OBJECT(button), "link"));
-  Launch(static_cast<Launcher*>(user_data), link != nullptr ? link : "");
+  auto* launcher = static_cast<Launcher*>(user_data);
+  const auto& server = *static_cast<const PastServer*>(
+      g_object_get_data(G_OBJECT(button), "server"));
+  if (!nightcap::session::NeedsServerCheck(server) ||
+      launcher->host.value(kCheckServersKey) == "false") {
+    Launch(launcher, nightcap::session::RejoinLink(server));
+    return;
+  }
+  if (launcher->checker.joinable()) return;
+  launcher->host.toast("Checking the server\u2026");
+  launcher->checked = false;
+  launcher->checker = std::thread([launcher, server] {
+    launcher->checked_link =
+        nightcap::session::RejoinAfterCheck(server, &launcher->cancel_check);
+    launcher->checked = true;
+  });
+  launcher->check_timer = g_timeout_add(50, OnCheckTick, launcher);
 }
 
 GtkWidget* RejoinButton(Launcher* launcher, const PastServer& server,
@@ -296,9 +328,9 @@ GtkWidget* RejoinButton(Launcher* launcher, const PastServer& server,
     gtk_widget_set_tooltip_text(button, "Rejoin");
   }
   gtk_widget_set_valign(button, GTK_ALIGN_CENTER);
-  g_object_set_data_full(G_OBJECT(button), "link",
-                         g_strdup(nightcap::session::RejoinLink(server).c_str()),
-                         g_free);
+  g_object_set_data_full(
+      G_OBJECT(button), "server", new PastServer(server),
+      [](gpointer data) { delete static_cast<PastServer*>(data); });
   SetAccessibleLabel(button, "Rejoin " + ServerName(server));
   g_signal_connect(button, "clicked", G_CALLBACK(OnRejoin), launcher);
   return button;
@@ -1636,7 +1668,12 @@ LauncherPages BuildLauncherPages(LauncherHost host) {
                            if (owned->refresh_source != 0) {
                              g_source_remove(owned->refresh_source);
                            }
-                           // A lookup in flight stops within one poll.
+                           // A check or lookup in flight stops within one poll.
+                           owned->cancel_check = true;
+                           if (owned->checker.joinable()) owned->checker.join();
+                           if (owned->check_timer != 0) {
+                             g_source_remove(owned->check_timer);
+                           }
                            owned->cancel_fetch = true;
                            if (owned->fetcher.joinable()) owned->fetcher.join();
                            if (owned->fetch_timer != 0) {

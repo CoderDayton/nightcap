@@ -15,6 +15,11 @@ Release notes on GitHub are taken from the matching section here.
 - With automatic Roblox updates on, the launcher now installs a newer Roblox when it opens, and after the game
   closes, without waiting for Update. Each release is tried once, and the first install still waits for you.
 
+### Launcher
+
+- Rejoin now asks Roblox whether a public server is still running, and joins another one of the game if it is
+  gone. Check servers on Rejoin, in Settings, turns it off.
+
 ### VR
 
 - The left VR menu button no longer toggles Roblox's VR bar twice per press, which made it flicker on and off.

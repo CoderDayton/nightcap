@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <optional>
 #include <string>
+#include <vector>
 
 #include <nlohmann/json.hpp>
 
@@ -25,11 +26,12 @@ struct HttpsReply {
   std::string csrf_token;
 };
 // POSTs `body` as JSON, signed in with `cookie` (.ROBLOSECURITY) when it is
-// not empty. nullopt when the request does not complete.
-std::optional<HttpsReply> PostHttpsJson(const std::string& url,
-                                        const std::string& body,
-                                        const std::string& cookie,
-                                        const std::string& csrf_token);
+// not empty. `headers` are added whole, and may replace the User-Agent.
+// nullopt when the request does not complete.
+std::optional<HttpsReply> PostHttpsJson(
+    const std::string& url, const std::string& body, const std::string& cookie,
+    const std::string& csrf_token, const std::vector<std::string>& headers = {},
+    const std::atomic<bool>* cancel = nullptr);
 
 }
 
