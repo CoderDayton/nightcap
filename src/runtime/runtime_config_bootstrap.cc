@@ -55,6 +55,8 @@ launcher:
   # Integer 0-100 (default: 20): servers kept in servers.json in the state
   # folder. 0 keeps none and empties the list.
   server_history: 20
+  # Boolean (default: true): Rejoin asks Roblox, with your sign-in, whether a public server still runs.
+  check_servers: true
   # Boolean (default: false): start the game without showing the launcher.
   open_game_directly: false
   # Up to 4 setting keys, comma-separated: the quick settings on the launcher's Home.

@@ -193,7 +193,9 @@ std::optional<nlohmann::json> GetHttpsJson(const std::string& url,
 std::optional<HttpsReply> PostHttpsJson(const std::string& url,
                                         const std::string& body,
                                         const std::string& cookie,
-                                        const std::string& csrf_token) {
+                                        const std::string& csrf_token,
+                                        const std::vector<std::string>& extra_headers,
+                                        const std::atomic<bool>* cancel) {
   BoundedResponse response;
   CURL* curl = NewRequest(url, &response);
   if (curl == nullptr) {
@@ -210,13 +212,16 @@ std::optional<HttpsReply> PostHttpsJson(const std::string& url,
   if (!csrf_token.empty()) {
     headers = curl_slist_append(headers, csrf_header.c_str());
   }
+  for (const std::string& header : extra_headers) {
+    headers = curl_slist_append(headers, header.c_str());
+  }
   HttpsReply reply;
   curl_easy_setopt(curl, CURLOPT_POSTFIELDSIZE, static_cast<long>(body.size()));
   curl_easy_setopt(curl, CURLOPT_COPYPOSTFIELDS, body.c_str());
   curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers);
   curl_easy_setopt(curl, CURLOPT_HEADERFUNCTION, ReadCsrfToken);
   curl_easy_setopt(curl, CURLOPT_HEADERDATA, &reply.csrf_token);
-  const CURLcode status = PerformCurl(curl, nullptr);
+  const CURLcode status = PerformCurl(curl, cancel);
   if (status == CURLE_OK) {
     curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &reply.status);
   }

@@ -1427,6 +1427,14 @@ const std::vector<SettingsPage>& SettingsPages() {
                  nightcap::session::kServerHistoryMax,
                  1,
                  "Off"},
+                {"launcher.check_servers",
+                 "Check servers on Rejoin",
+                 "Asks Roblox, with your sign-in, whether a public server is "
+                 "still running, and joins another one if it is gone.",
+                 SettingKind::kToggle,
+                 {},
+                 "true",
+                 {}},
                 {"roblox_links",
                  "Open Roblox links",
                  "Play buttons and server links on the Roblox website open "
