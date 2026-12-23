@@ -26,6 +26,7 @@
 #include <utility>
 
 #include "compat/file_digest_record.h"
+#include "mocktail/scoped_file_descriptor.h"
 #include "update/candidate_approval.h"
 #include "update/compatibility_catalog.h"
 #include "update/payload_integrity.h"
@@ -180,6 +181,15 @@ bool WriteAtomic(const std::filesystem::path& root,
     (void)fsync(root_descriptor);
     close(root_descriptor);
   }
+  return true;
+}
+
+// One flush covers every file, directory entry and rename of a payload, where
+// an fsync per file would cost a slow disk one wait for each asset.
+bool FlushFilesystem(int descriptor) {
+  if (syncfs(descriptor) == 0) return true;
+  if (errno != ENOSYS) return false;
+  sync();
   return true;
 }
 
@@ -789,6 +799,13 @@ PayloadStoreResult PayloadStore::Stage(
       root_ / "payloads" /
       (".stage-" + result.payload_id + "-" + std::to_string(getpid()));
   RemovePayloadTree(staging, nullptr);
+  // Opened before the copy, so the flush reports its write errors too.
+  const ScopedFileDescriptor payloads(
+      open((root_ / "payloads").c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC));
+  if (payloads.get() < 0) {
+    result.error = "cannot open payload store";
+    return result;
+  }
   if (!CopyTree(prepared_payload, staging, &result.error)) {
     RemovePayloadTree(staging, nullptr);
     return result;
@@ -802,6 +819,13 @@ PayloadStoreResult PayloadStore::Stage(
   std::filesystem::rename(staging, result.payload_directory, filesystem_error);
   if (filesystem_error) {
     result.error = "cannot publish immutable payload";
+    return result;
+  }
+  // The activation that follows is durable, so the payload must be too: the
+  // launch check hashes only the libraries and would miss a short asset.
+  if (!FlushFilesystem(payloads.get())) {
+    RemovePayloadTree(result.payload_directory, nullptr);
+    result.error = "cannot persist immutable payload";
   }
   return result;
 }

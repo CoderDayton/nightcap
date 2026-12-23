@@ -1616,9 +1616,9 @@ extern "C" int mocktail_recover_stack_chk_fail() {
     siglongjmp(g_post_client_settings_jmp_buf, 1);
   }
   const char msg[] =
-      "  [patch] stack check bridge had no active recovery target\n";
+      "[FATAL] Roblox overwrote its own stack; stopping before it is used\n";
   write(2, msg, sizeof(msg) - 1);
-  return 0;
+  std::abort();
 }
 
 bool IndexRangeListContains(const char* range_list, size_t index) {
