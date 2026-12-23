@@ -2467,8 +2467,14 @@ std::string ResolveClientSettingsJson() {
   static mocktail::services::CurlHttpClient http_client;
   static mocktail::services::ClientSettingsService settings_service(
       http_client);
+  const auto resolve_started = std::chrono::steady_clock::now();
   const mocktail::services::ClientSettingsResult result =
       settings_service.Resolve(options);
+  std::cout << "  [settings] client settings resolved ms="
+            << std::chrono::duration_cast<std::chrono::milliseconds>(
+                   std::chrono::steady_clock::now() - resolve_started)
+                   .count()
+            << '\n';
 
   using mocktail::services::ClientSettingsSource;
   switch (result.source) {

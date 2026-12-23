@@ -199,7 +199,16 @@ class NoEnvironment final : public Environment {
   }
 };
 
-OverlayConfigReloader::Stamp StampOf(const std::filesystem::path& file) {
+bool SameOverlay(const OverlayConfig& a, const OverlayConfig& b) {
+  return a.location == b.location &&
+         a.location_offset == b.location_offset && a.fps == b.fps &&
+         a.ping == b.ping && a.position == b.position;
+}
+
+}
+
+OverlayConfigReloader::Stamp OverlayConfigReloader::StampOf(
+    const std::filesystem::path& file) {
   struct stat status {};
   if (stat(file.c_str(), &status) != 0) {
     return {};
@@ -208,14 +217,6 @@ OverlayConfigReloader::Stamp StampOf(const std::filesystem::path& file) {
           static_cast<std::int64_t>(status.st_mtim.tv_nsec),
           static_cast<std::int64_t>(status.st_size),
           static_cast<std::uint64_t>(status.st_ino)};
-}
-
-bool SameOverlay(const OverlayConfig& a, const OverlayConfig& b) {
-  return a.location == b.location &&
-         a.location_offset == b.location_offset && a.fps == b.fps &&
-         a.ping == b.ping && a.position == b.position;
-}
-
 }
 
 OverlayConfigReloader::OverlayConfigReloader(std::filesystem::path file,

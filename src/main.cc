@@ -270,6 +270,15 @@ void RequestAccountSwitchRestart(void* vm, bool signed_in) {
 }
 
 
+void LogStartupStep(const char* step,
+                    std::chrono::steady_clock::time_point started) {
+  std::cout << "  [startup] " << step << " ms="
+            << std::chrono::duration_cast<std::chrono::milliseconds>(
+                   std::chrono::steady_clock::now() - started)
+                   .count()
+            << '\n';
+}
+
 // A link the launcher started this run with. The argv copy is zeroed after
 // parsing, so restarts before the join add it back from here.
 std::string g_launcher_link;
@@ -1306,10 +1315,12 @@ int main(int argc, char* argv[]) {
     }
     failure_dialog.SetMessage(
         "Nightcap could not update or verify the Roblox installation.");
+    const auto preflight_started = std::chrono::steady_clock::now();
     const mocktail::runtime::PayloadUpdatePreflightResult update_preflight =
         mocktail::runtime::RunPayloadUpdatePreflight(
             environment, paths, false,
             InstalledRobloxIsRefused(environment, paths));
+    LogStartupStep("update_check", preflight_started);
     if (!update_preflight) {
       std::cerr << "[FATAL] " << update_preflight.error;
       if (!update_preflight.details.empty()) {
@@ -1820,9 +1831,11 @@ int main(int argc, char* argv[]) {
                 << " before engine startup\n";
     }
     mocktail::services::AuthService auth_service(*http_client);
+    const auto sign_in_started = std::chrono::steady_clock::now();
     mocktail::runtime::AuthRuntimeComposition composition =
         mocktail::runtime::ComposeAuthRuntime(environment, paths, auth_service,
                                               http_client);
+    LogStartupStep("sign_in", sign_in_started);
     if (!external_launch_request.has_value() &&
         command_line.options.window_mode !=
             mocktail::runtime::WindowMode::kHeadless) {

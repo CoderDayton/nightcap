@@ -73,7 +73,7 @@ LiveConfigReloader::LiveConfigReloader(
 
 std::optional<LiveConfigChange> LiveConfigReloader::Poll() {
   const OverlayConfigReloader::Stamp written =
-      OverlayConfigReloader::Snapshot(file_).written;
+      OverlayConfigReloader::StampOf(file_);
   if (written == written_) return std::nullopt;
   written_ = written;
   RuntimeConfigLoadResult loaded = LoadRuntimeConfig(*environment_, file_);

@@ -751,6 +751,7 @@ Status RobloxTextSurfaceOverlay::OpenFontsLocked(std::int32_t font,
   if (!TTF_Init()) {
     return RasterizationFailure("unable to initialize SDL3_ttf");
   }
+  const Uint64 started = SDL_GetTicksNS();
   const std::vector<std::string> files =
       ResolveFontFiles(ResolveRobloxTextFont(font));
   std::vector<TTF_Font*> opened;
@@ -761,6 +762,9 @@ Status RobloxTextSurfaceOverlay::OpenFontsLocked(std::int32_t font,
       opened.push_back(candidate);
     }
   }
+  std::fprintf(stderr, "  [input] TextBox fonts opened ms=%.1f files=%zu\n",
+               static_cast<double>(SDL_GetTicksNS() - started) / 1e6,
+               opened.size());
   // A failed reopen leaves the fonts already rendering in place.
   if (opened.empty()) {
     TTF_Quit();
