@@ -15,6 +15,8 @@
 #include <thread>
 #include <vector>
 
+#include "runtime/message_bus_json.h"
+
 extern "C" {
 void mocktail_vr_controller_request_haptics(int32_t hand, float amplitude,
                                             uint64_t duration_ns,
@@ -26,52 +28,8 @@ namespace mocktail {
 namespace runtime {
 namespace {
 
-constexpr std::size_t kMaximumJsonBytes = 64 * 1024;
 constexpr uint64_t kMinimumDurationNs = 50000000ULL;      // 50ms
 constexpr uint64_t kMaximumDurationNs = 5000000000ULL;    // 5 seconds
-
-bool HasBoundedDepth(const std::string& json) {
-  int depth = 0;
-  bool quoted = false;
-  bool escaped = false;
-  for (const char ch : json) {
-    if (quoted) {
-      if (escaped)
-        escaped = false;
-      else if (ch == '\\')
-        escaped = true;
-      else if (ch == '"')
-        quoted = false;
-    } else if (ch == '"') {
-      quoted = true;
-    } else if (ch == '{' || ch == '[') {
-      if (++depth > 8)
-        return false;
-    } else if (ch == '}' || ch == ']') {
-      --depth;
-    }
-  }
-  return true;
-}
-
-std::optional<nlohmann::json> ParseJsonMessage(JNIEnv* env, jstring message) {
-  if (!message)
-    return std::nullopt;
-  const jsize size = env->GetStringUTFLength(message);
-  if (size <= 0 || static_cast<std::size_t>(size) > kMaximumJsonBytes)
-    return std::nullopt;
-  const char* bytes = env->GetStringUTFChars(message, nullptr);
-  if (!bytes)
-    return std::nullopt;
-  const std::string owned(bytes, static_cast<std::size_t>(size));
-  env->ReleaseStringUTFChars(message, bytes);
-  if (!HasBoundedDepth(owned))
-    return std::nullopt;
-  auto parsed = nlohmann::json::parse(owned, nullptr, false);
-  if (parsed.is_discarded() || !parsed.is_object())
-    return std::nullopt;
-  return parsed;
-}
 
 // 0 left, 1 right, -1 both (a motor that names neither hand).
 int HandForMotor(const std::string& motor_name) {

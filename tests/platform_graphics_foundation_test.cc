@@ -10,13 +10,10 @@
 #include "mocktail/graphics/sdl_vulkan_wsi.h"
 #include "mocktail/platform/sdl_application_metadata.h"
 #include "mocktail/platform/sdl_event_converter.h"
-#include "mocktail/platform/sdl_platform_runtime.h"
 #include "mocktail/platform/sdl_window_icon.h"
 
 namespace mocktail {
 namespace {
-
-using graphics::CapabilityState;
 
 TEST(SdlApplicationMetadataTest, MatchesInstalledDesktopIdentity) {
   Status status = platform::ConfigureSdlApplicationMetadata();
@@ -32,9 +29,9 @@ TEST(SdlApplicationMetadataTest, MatchesInstalledDesktopIdentity) {
 }
 
 TEST(AngleProbeTest, RequiresExplicitPinnedLibraryPaths) {
-  auto capability = graphics::InspectAngleLibraries({});
-  EXPECT_EQ(capability.state, CapabilityState::kUnavailable);
-  EXPECT_NE(capability.detail.find("required"), std::string::npos);
+  const Status status = graphics::InspectAngleLibraries({});
+  EXPECT_EQ(status.code(), StatusCode::kUnavailable);
+  EXPECT_NE(status.message().find("required"), std::string::npos);
 }
 
 TEST(AngleProbeTest, ValidatesConfiguredAngleVulkanDistribution) {
@@ -47,18 +44,8 @@ TEST(AngleProbeTest, ValidatesConfiguredAngleVulkanDistribution) {
   graphics::AngleProbeOptions options;
   options.egl_library_path = egl;
   options.gles_library_path = gles;
-  const auto inspected = graphics::InspectAngleLibraries(options);
-  EXPECT_EQ(inspected.state, CapabilityState::kLoadable) << inspected.detail;
-}
-
-TEST(SdlPlatformRuntimeTest, RejectsInvalidWindowDimensionsBeforeSdlInit) {
-  auto runtime = platform::CreateSdlPlatformRuntime();
-  platform::WindowOptions options;
-  options.width = 0;
-  Status status = runtime->Initialize(options);
-  EXPECT_FALSE(status.ok());
-  EXPECT_EQ(status.code(), StatusCode::kInvalidArgument);
-  EXPECT_FALSE(runtime->IsInitialized());
+  const Status status = graphics::InspectAngleLibraries(options);
+  EXPECT_TRUE(status.ok()) << status.message();
 }
 
 TEST(SdlWindowIconTest, RejectsNullWindow) {
@@ -155,82 +142,26 @@ TEST(SdlEventConverterTest, RejectsInvalidArgumentsAndUnsupportedEvents) {
   EXPECT_FALSE(platform::ConvertSdlEvent(non_owning_window, source, &event));
 }
 
-TEST(SdlPlatformRuntimeTest, CreatesConfiguredRealNativeWindow) {
-  const char* enabled = std::getenv("MOCKTAIL_TEST_SDL_WINDOW");
-  if (enabled == nullptr || std::string(enabled) != "1") {
-    GTEST_SKIP() << "real SDL window test was not explicitly enabled";
-  }
-
-  auto runtime = platform::CreateSdlPlatformRuntime();
-  platform::WindowOptions options;
-  options.title = "Mocktail foundation test";
-  options.width = 320;
-  options.height = 180;
-  options.initially_hidden = true;
-  options.require_native_window = true;
-  Status status = runtime->Initialize(options);
-  ASSERT_TRUE(status.ok()) << status.message();
-  EXPECT_TRUE(runtime->IsInitialized());
-  EXPECT_NE(runtime->GetNativeWindow().backend_window, nullptr);
-  EXPECT_TRUE(runtime->GetNativeWindow().HasPlatformHandle());
-  status = runtime->ShowWindow();
-  ASSERT_TRUE(status.ok()) << status.message();
-
-  if (std::getenv("MOCKTAIL_TEST_SDL_WINDOW_HOLD") != nullptr) {
-    SDL_Delay(3000);
-  }
-
-  SDL_Event source{};
-  source.type = SDL_EVENT_KEY_DOWN;
-  source.key.timestamp = 42;
-  source.key.down = true;
-  source.key.scancode = SDL_SCANCODE_A;
-  source.key.key = SDLK_A;
-  ASSERT_TRUE(SDL_PushEvent(&source));
-
-  bool received_key = false;
-  for (int i = 0; i < 32 && !received_key; ++i) {
-    platform::PlatformEvent event;
-    bool has_event = false;
-    status = runtime->PollEvent(&event, &has_event);
-    ASSERT_TRUE(status.ok()) << status.message();
-    if (!has_event) {
-      break;
-    }
-    const auto* key = std::get_if<platform::KeyEvent>(&event.payload);
-    if (key != nullptr && key->pressed &&
-        key->scancode == static_cast<std::uint32_t>(SDL_SCANCODE_A)) {
-      received_key = true;
-      EXPECT_EQ(event.timestamp_ns, 42u);
-    }
-  }
-  EXPECT_TRUE(received_key);
-  runtime->Shutdown();
-  EXPECT_FALSE(runtime->IsInitialized());
-}
-
 TEST(SdlVulkanWsiTest, DiscoversHostWsiWithoutCreatingRenderer) {
   const char* enabled = std::getenv("MOCKTAIL_TEST_SDL_WINDOW");
   if (enabled == nullptr || std::string(enabled) != "1") {
     GTEST_SKIP() << "real SDL window test was not explicitly enabled";
   }
 
-  auto runtime = platform::CreateSdlPlatformRuntime();
-  platform::WindowOptions options;
-  options.title = "Mocktail Vulkan WSI test";
-  options.width = 320;
-  options.height = 180;
-  options.surface_api = platform::WindowSurfaceApi::kDirectVulkan;
-  Status status = runtime->Initialize(options);
-  ASSERT_TRUE(status.ok()) << status.message();
+  ASSERT_TRUE(SDL_Init(SDL_INIT_VIDEO)) << SDL_GetError();
+  SDL_Window* window =
+      SDL_CreateWindow("Mocktail Vulkan WSI test", 320, 180,
+                       SDL_WINDOW_HIDDEN | SDL_WINDOW_VULKAN);
+  ASSERT_NE(window, nullptr) << SDL_GetError();
 
   graphics::SdlVulkanWsi wsi;
-  status = wsi.Initialize(runtime->GetNativeWindow());
+  const Status status = wsi.Initialize(window);
   ASSERT_TRUE(status.ok()) << status.message();
   EXPECT_FALSE(wsi.required_instance_extensions().empty());
   EXPECT_NE(wsi.GetInstanceProcAddress(), nullptr);
   wsi.Shutdown();
-  runtime->Shutdown();
+  SDL_DestroyWindow(window);
+  SDL_Quit();
 }
 
 TEST(AndroidVulkanWsiAdapterTest, RewritesAndroidSurfaceToHostWsiExtensions) {

@@ -8,6 +8,8 @@
 #include <string>
 #include <utility>
 
+#include "runtime/status_factories.h"
+
 namespace mocktail {
 namespace runtime {
 namespace {
@@ -22,10 +24,6 @@ enum Method : std::size_t { kDeviceIntegrityAvailable, kGetIntegrityToken };
 constexpr std::size_t kMethodCount = 2;
 constexpr const char* kMethodLabels[kMethodCount] = {"DeviceIntegrityAvailable",
                                                      "GetIntegrityToken"};
-
-Status Unavailable(const char* message) {
-  return Status::Error(StatusCode::kUnavailable, message);
-}
 
 Status CheckJni(JNIEnv* env) {
   if (!env->ExceptionCheck()) return Status::Ok();

@@ -4,13 +4,11 @@
 #include <cstdio>
 #include <utility>
 
+#include "runtime/status_factories.h"
+
 namespace mocktail {
 namespace runtime {
 namespace {
-Status Unavailable(const char* message) {
-  return Status::Error(StatusCode::kUnavailable, message);
-}
-
 Status CheckJni(JNIEnv* env) {
   if (!env->ExceptionCheck())
     return Status::Ok();

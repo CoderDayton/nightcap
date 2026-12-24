@@ -30,6 +30,8 @@
 #include <utility>
 #include <vector>
 
+#include "runtime/write_all.h"
+
 #ifndef MOCKTAIL_PROJECT_VERSION
 #define MOCKTAIL_PROJECT_VERSION "unknown"
 #endif
@@ -171,20 +173,6 @@ bool UpdateLatestLink(const std::filesystem::path& logs_root,
   return true;
 }
 
-bool WriteAll(int descriptor, const char* bytes, std::size_t size) {
-  std::size_t offset = 0;
-  while (offset < size) {
-    const ssize_t written = write(descriptor, bytes + offset, size - offset);
-    if (written > 0) {
-      offset += static_cast<std::size_t>(written);
-      continue;
-    }
-    if (written < 0 && errno == EINTR) continue;
-    return false;
-  }
-  return true;
-}
-
 // Copies output to the terminal on its own thread. A terminal that stops
 // reading (paused, or a pipe nobody drains) must not stop the tee from reading
 // the game's pipes, or the game blocks in write() while holding the stdio lock
@@ -247,7 +235,7 @@ class TerminalWriter final {
 
   void Send(int descriptor, const std::string& bytes) {
     if (descriptor == broken_[0] || descriptor == broken_[1]) return;
-    if (!WriteAll(descriptor, bytes.data(), bytes.size())) {
+    if (!WriteAll(descriptor, {bytes.data(), bytes.size()})) {
       broken_[broken_[0] < 0 ? 0 : 1] = descriptor;
     }
   }
@@ -301,7 +289,7 @@ void RunTeeProcess(int stdout_reader, int stderr_reader, int log_descriptor,
       const ssize_t bytes = read(source.reader, buffer.data(), buffer.size());
       if (bytes > 0) {
         const std::size_t size = static_cast<std::size_t>(bytes);
-        if (log_active && !WriteAll(log_descriptor, buffer.data(), size)) {
+        if (log_active && !WriteAll(log_descriptor, {buffer.data(), size})) {
           log_active = false;
         }
         terminal->Write(source.output, buffer.data(), size);

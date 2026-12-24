@@ -70,59 +70,5 @@ Status TranslateAndroidVulkanInstanceExtensions(
   return Status::Ok();
 }
 
-Status AndroidVulkanWsiAdapter::Initialize(SdlVulkanWsi* host_wsi) {
-  if (host_wsi_ != nullptr) {
-    return Status::Error(StatusCode::kFailedPrecondition,
-                         "Android Vulkan WSI adapter is already initialized");
-  }
-  if (host_wsi == nullptr || !host_wsi->IsInitialized()) {
-    return Status::Error(StatusCode::kInvalidArgument,
-                         "an initialized SDL Vulkan WSI is required");
-  }
-  if (host_wsi->GetInstanceProcAddress() == nullptr) {
-    return Status::Error(StatusCode::kUnavailable,
-                         "host vkGetInstanceProcAddr is unavailable");
-  }
-  host_wsi_ = host_wsi;
-  return Status::Ok();
-}
-
-void AndroidVulkanWsiAdapter::Shutdown() { host_wsi_ = nullptr; }
-
-Status AndroidVulkanWsiAdapter::TranslateInstanceExtensions(
-    const std::vector<std::string>& android_extensions,
-    std::vector<std::string>* host_extensions) const {
-  if (host_wsi_ == nullptr) {
-    return Status::Error(StatusCode::kFailedPrecondition,
-                         "Android Vulkan WSI adapter is not initialized");
-  }
-  return TranslateAndroidVulkanInstanceExtensions(
-      android_extensions, host_wsi_->required_instance_extensions(),
-      host_extensions);
-}
-
-AndroidVulkanResult AndroidVulkanWsiAdapter::CreateAndroidSurface(
-    VkInstance instance, const void* android_create_info,
-    const VkAllocationCallbacks* allocator, VkSurfaceKHR* surface) const {
-  static_cast<void>(android_create_info);
-  if (surface != nullptr) {
-    *surface = VkSurfaceKHR{};
-  }
-  if (host_wsi_ == nullptr) {
-    return kAndroidVulkanErrorInitializationFailed;
-  }
-  Status status = host_wsi_->CreateSurface(instance, allocator, surface);
-  return status.ok() ? kAndroidVulkanSuccess
-                     : kAndroidVulkanErrorInitializationFailed;
-}
-
-void AndroidVulkanWsiAdapter::DestroySurface(
-    VkInstance instance, VkSurfaceKHR surface,
-    const VkAllocationCallbacks* allocator) const {
-  if (host_wsi_ != nullptr) {
-    host_wsi_->DestroySurface(instance, surface, allocator);
-  }
-}
-
 }  // namespace graphics
 }  // namespace mocktail

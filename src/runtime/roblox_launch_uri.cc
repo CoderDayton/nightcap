@@ -4,6 +4,7 @@
 
 // [patch.py] RequestFollowUser support
 #include "runtime/roblox_presence_resolver.h"
+#include "runtime/status_factories.h"
 
 #include <algorithm>
 #include <array>
@@ -28,10 +29,6 @@ constexpr std::size_t kMaximumParameterValueBytes = 16 * 1024;
 constexpr std::string_view kModernExperiencePrefix = "//experiences/start?";
 constexpr std::string_view kModernDirectPrefix = "//placeid=";
 constexpr std::string_view kPlaceLauncherPath = "/game/placelauncher.ashx";
-
-Status Invalid(std::string message) {
-  return Status::Error(StatusCode::kInvalidArgument, std::move(message));
-}
 
 class ScopedCurlUrl final {
  public:

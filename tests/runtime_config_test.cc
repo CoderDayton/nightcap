@@ -123,7 +123,6 @@ TEST(RuntimeConfigTest, ReadsVrModeAndLetsVrEnabledWin) {
   EXPECT_FALSE(RuntimeConfig::FromEnvironment(
                    MapEnvironment({{"MOCKTAIL_VR_MODE", "sometimes"}}))
                    .vr_valid());
-  EXPECT_STREQ(VrModeName(VrMode::kAuto), "auto");
 }
 
 TEST(RuntimeConfigTest, ReadsTypedRuntimeValues) {

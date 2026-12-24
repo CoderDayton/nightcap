@@ -200,9 +200,6 @@ You don't need to set these.
 - `FIntFlyoutTestVariantRollout12` = `2`: desktop side menu.
 - `FFlagDebugDisableDRS` = `true`: draws the 3D scene at full window size.
   Dynamic resolution otherwise stretches it and blurs it.
-- `FFlagDebugLuauCodegenAll`: on in menus, off in games, for faster menus.
-  Setting it yourself applies your value everywhere. See
-  [PERFORMANCE.md](PERFORMANCE.md#native-code-in-the-menus).
 
 **Must match, or Nightcap won't start:**
 

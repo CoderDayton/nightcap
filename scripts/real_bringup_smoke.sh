@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Progressive real-startup harness for Mocktail.
-# Tiers A, B, and LEGACY are diagnostic modes. Tier C verifies the
+# Tiers A and B are diagnostic modes. Tier C verifies the
 # supported LuaApp graphics path. GAME verifies the local UGCGame graphics
 # path. INPUT adds a real SDL-to-JNI click to that gate. NETWORK verifies an
 # authenticated public-place join without exposing
@@ -331,20 +331,8 @@ case "${TIER}" in
     # exact Build-ID profile.
     EXTRA=(--windowed)
     ;;
-  LEGACY)
-    # Researched 2.721.1108 with offset patches enabled by profile
-    OLD="${ROOT}/rbx_bin/versions/2.721.1108-50e1b0abd123350e794226062fe3a1ef360c5f0d/libroblox.so"
-    export MOCKTAIL_HEADLESS=1
-    export MOCKTAIL_KEEPALIVE_MS="${MOCKTAIL_KEEPALIVE_MS:-20000}"
-    export MOCKTAIL_STARTUP_THREAD_TIMEOUT_MS="${MOCKTAIL_STARTUP_THREAD_TIMEOUT_MS:-90000}"
-    export MOCKTAIL_CALL_REAL_APP_BRIDGE_INIT=1
-    export MOCKTAIL_CALL_REAL_APP_BRIDGE_START=1
-    export MOCKTAIL_START_LUA_APP_DM=1
-    export SDL_VIDEODRIVER="${SDL_VIDEODRIVER:-dummy}"
-    EXTRA=(--allow-unverified-build --headless --roblox-lib "${OLD}")
-    ;;
   *)
-    echo "usage: $0 A|B|C|GAME|INPUT|RESIZE|NETWORK|LEGACY" >&2
+    echo "usage: $0 A|B|C|GAME|INPUT|RESIZE|NETWORK" >&2
     exit 2
     ;;
 esac

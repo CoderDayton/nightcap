@@ -3,7 +3,7 @@
 
 #include <string>
 
-#include "mocktail/graphics/graphics_backend.h"
+#include "mocktail/status.h"
 
 namespace mocktail {
 namespace graphics {
@@ -16,7 +16,7 @@ struct AngleProbeOptions {
 };
 
 // Checks ANGLE entry points and client extensions without initializing a display.
-BackendCapability InspectAngleLibraries(const AngleProbeOptions& options);
+Status InspectAngleLibraries(const AngleProbeOptions& options);
 
 }  // namespace graphics
 }  // namespace mocktail

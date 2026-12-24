@@ -6,6 +6,7 @@
 #include <utility>
 
 #include "runtime/owned_pthread.h"
+#include "runtime/status_factories.h"
 
 namespace mocktail {
 namespace runtime {
@@ -73,22 +74,6 @@ struct PumpedGuestCall final {
   Status pump_status = Status::Ok();
   std::atomic<uint64_t> pump_count{0};
 };
-
-Status InvalidArgument(std::string message) {
-  return Status::Error(StatusCode::kInvalidArgument, std::move(message));
-}
-
-Status FailedPrecondition(std::string message) {
-  return Status::Error(StatusCode::kFailedPrecondition, std::move(message));
-}
-
-Status Unavailable(std::string message) {
-  return Status::Error(StatusCode::kUnavailable, std::move(message));
-}
-
-Status PlatformError(std::string message) {
-  return Status::Error(StatusCode::kPlatformError, std::move(message));
-}
 
 template <typename Function>
 void ResolveRequired(const RobloxSymbolLookup& lookup, const char* name,
@@ -207,7 +192,7 @@ RobloxGameSessionResolution ResolveRobloxGameSessionSymbols(
 
 Status JniEnvironmentProvider::Acquire(JNIEnv** env) const {
   if (env == nullptr) {
-    return InvalidArgument("JNI environment output is required");
+    return Invalid("JNI environment output is required");
   }
   *env = nullptr;
   if (!valid()) {
@@ -254,10 +239,10 @@ Status RobloxGameSessionNativeAdapter::Initialize(
     return Unavailable("game-session native symbol table is incomplete");
   }
   if (!surface_config_.complete()) {
-    return InvalidArgument("game-session surface JNI config is incomplete");
+    return Invalid("game-session surface JNI config is incomplete");
   }
   if (!binding.complete()) {
-    return InvalidArgument("game-session JNI binding is incomplete");
+    return Invalid("game-session JNI binding is incomplete");
   }
 
   JNIEnv* env = nullptr;
@@ -624,7 +609,7 @@ Status RobloxGameSessionNativeAdapter::Shutdown() {
 Status RobloxGameSessionNativeAdapter::CreateSurfaceObjectLocked(
     JNIEnv* env, const GameSurface& surface, jobject* result) const {
   if (env == nullptr || result == nullptr) {
-    return InvalidArgument("surface JNI output is required");
+    return Invalid("surface JNI output is required");
   }
   *result = nullptr;
   jclass surface_class = env->FindClass("android/view/Surface");
@@ -677,7 +662,7 @@ Status RobloxGameSessionNativeAdapter::CreateSurfaceObjectLocked(
 Status RobloxGameSessionNativeAdapter::CreatePlatformParamsLocked(
     JNIEnv* env, const GameSurface& surface, jobject* result) const {
   if (env == nullptr || result == nullptr) {
-    return InvalidArgument("platform params JNI output is required");
+    return Invalid("platform params JNI output is required");
   }
   *result = nullptr;
   jclass params_class =

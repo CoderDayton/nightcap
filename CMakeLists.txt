@@ -306,7 +306,6 @@ add_library(mocktail_runtime STATIC
   src/runtime/game_session_coordinator.cc
   src/runtime/graphics_launch_policy.cc
   src/runtime/http_client_policy.cc
-  src/runtime/luau_codegen_switch.cc
   src/runtime/memory_limit.cc
   src/runtime/owned_pthread.cc
   src/runtime/performance_policy.cc
@@ -626,7 +625,6 @@ target_link_libraries(mocktail_linker PUBLIC
   mocktail_bionic_abi_exports
 )
 mocktail_apply_compile_options(mocktail_linker)
-target_compile_definitions(mocktail_linker PUBLIC MOCKTAIL_USE_BIONIC_LINKER=1)
 # The Bionic linker expects IPLT boundaries that host executables do not have.
 target_link_options(mocktail_linker INTERFACE
   -Wl,--defsym=__rela_iplt_start=0

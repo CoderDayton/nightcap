@@ -24,7 +24,6 @@ inline constexpr bool kDefaultVrEnabled = false;
 // vr.mode: on and off force VR or the desktop. auto starts in VR only when
 // SteamVR is running with a headset, which main() checks before launch.
 enum class VrMode { kOff, kOn, kAuto };
-const char* VrModeName(VrMode mode);
 
 enum class GraphicsBackend {
   kAuto,

@@ -13,6 +13,7 @@
 #include "runtime/external_launch_broker.h"
 #include "runtime/roblox_launch_uri.h"
 #include "runtime/roblox_lua_app_restart.h"
+#include "runtime/status_factories.h"
 #include "runtime/webview_helper_launcher.h"
 #include "window/window.h"
 
@@ -31,18 +32,6 @@ constexpr std::chrono::milliseconds kWebSurfaceReadyTimeout{5000};
 // RobloxWebViewOpenRequest::close_when_challenge_solved).
 constexpr std::chrono::milliseconds kSolvedChallengeCloseGrace{3000};
 constexpr char kRobloxBaseUrl[] = "https://www.roblox.com/";
-
-Status Invalid(std::string message) {
-  return Status::Error(StatusCode::kInvalidArgument, std::move(message));
-}
-
-Status Unavailable(std::string message) {
-  return Status::Error(StatusCode::kUnavailable, std::move(message));
-}
-
-Status FailedPrecondition(std::string message) {
-  return Status::Error(StatusCode::kFailedPrecondition, std::move(message));
-}
 
 GameSurface SnapshotProductionSurface(void*) {
   const window::WindowSurfaceSnapshot snapshot =
@@ -447,7 +436,7 @@ Status RobloxExperienceComposition::InitializePlatformProtocols() {
       jni_factory_.clear_raw_callback,
       jni_factory_.create_async_request_handler,
       jni_factory_.clear_async_request_handler};
-  auto permissions_bridge = std::make_unique<RobloxPermissionsBridge>(
+  auto permissions_bridge = MakeRobloxPermissionsBridge(
       environment_, permissions_symbols_, permissions_objects,
       microphone_enabled_);
   status = permissions_bridge->Initialize();
@@ -457,7 +446,7 @@ Status RobloxExperienceComposition::InitializePlatformProtocols() {
     (void)ReleaseGlobalObjects();
     return status;
   }
-  auto call_protocol_bridge = std::make_unique<RobloxCallProtocolBridge>(
+  auto call_protocol_bridge = MakeRobloxCallProtocolBridge(
       environment_, permissions_symbols_, permissions_objects);
   status = call_protocol_bridge->Initialize();
   if (!status.ok()) {
@@ -1805,8 +1794,8 @@ Status RobloxExperienceComposition::Shutdown() {
   std::unique_ptr<RobloxExperienceLaunchBridge> bridge;
   std::unique_ptr<RobloxWebViewBridge> web_view_bridge;
   std::unique_ptr<RobloxBrowserServiceBridge> browser_service_bridge;
-  std::unique_ptr<RobloxPermissionsBridge> permissions_bridge;
-  std::unique_ptr<RobloxCallProtocolBridge> call_protocol_bridge;
+  std::unique_ptr<RobloxMessageBusRequestBridge> permissions_bridge;
+  std::unique_ptr<RobloxMessageBusRequestBridge> call_protocol_bridge;
   std::unique_ptr<RobloxHapticProtocolBridge> haptic_protocol_bridge;
   std::unique_ptr<RobloxAccountBridge> account_bridge;
   std::shared_ptr<WebViewHelperProcess> web_surface_process;

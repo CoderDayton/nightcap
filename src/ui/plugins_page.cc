@@ -11,6 +11,7 @@
 #include "launcher_pages.h"
 #include "plugins/capability.h"
 #include "plugins/prefs.h"
+#include "ui/alert_dialog.h"
 #include "ui/plugins_page_model.h"
 
 namespace mocktail {
@@ -263,8 +264,9 @@ void OnNewResponse(AdwAlertDialog* dialog, const char* response, gpointer) {
 
 void OnNewPlugin(GtkButton*, gpointer data) {
   auto* page = static_cast<Page*>(data);
-  AdwDialog* dialog = adw_alert_dialog_new(
-      "New plugin", "Nightcap writes the TypeScript starter into its own folder.");
+  AdwDialog* dialog = nightcap::ui::NewAlertDialog(
+      "New plugin", "Nightcap writes the TypeScript starter into its own folder.",
+      "cancel", "Cancel", "create", "Create", ADW_RESPONSE_SUGGESTED, "create");
   auto* form = new NewPlugin{page, adw_entry_row_new(), adw_entry_row_new()};
   g_object_set_data_full(G_OBJECT(dialog), "form", form,
                          [](gpointer p) { delete static_cast<NewPlugin*>(p); });
@@ -276,13 +278,7 @@ void OnNewPlugin(GtkButton*, gpointer data) {
   gtk_list_box_append(GTK_LIST_BOX(rows), form->name);
   gtk_list_box_append(GTK_LIST_BOX(rows), form->id);
   adw_alert_dialog_set_extra_child(ADW_ALERT_DIALOG(dialog), rows);
-  adw_alert_dialog_add_responses(ADW_ALERT_DIALOG(dialog), "cancel", "Cancel", "create",
-                                 "Create", nullptr);
-  adw_alert_dialog_set_response_appearance(ADW_ALERT_DIALOG(dialog), "create",
-                                           ADW_RESPONSE_SUGGESTED);
   adw_alert_dialog_set_response_enabled(ADW_ALERT_DIALOG(dialog), "create", FALSE);
-  adw_alert_dialog_set_default_response(ADW_ALERT_DIALOG(dialog), "create");
-  adw_alert_dialog_set_close_response(ADW_ALERT_DIALOG(dialog), "cancel");
   g_signal_connect(form->name, "changed", G_CALLBACK(OnNewNameChanged), dialog);
   g_signal_connect(form->id, "changed", G_CALLBACK(OnNewIdChanged), dialog);
   g_signal_connect(dialog, "response", G_CALLBACK(OnNewResponse), nullptr);
@@ -396,15 +392,11 @@ void OnResetResponse(AdwAlertDialog*, const char* response, gpointer data) {
 
 void OnReset(GtkButton*, gpointer data) {
   auto* page = static_cast<Page*>(data);
-  AdwDialog* dialog = adw_alert_dialog_new(
+  AdwDialog* dialog = nightcap::ui::NewAlertDialog(
       "Reset plugin settings?",
       "Every plugin is switched off and its permissions are forgotten. Their files, "
-      "preferences and saved data stay.");
-  adw_alert_dialog_add_responses(ADW_ALERT_DIALOG(dialog), "cancel", "Cancel", "reset",
-                                 "Reset", nullptr);
-  adw_alert_dialog_set_response_appearance(ADW_ALERT_DIALOG(dialog), "reset",
-                                           ADW_RESPONSE_DESTRUCTIVE);
-  adw_alert_dialog_set_close_response(ADW_ALERT_DIALOG(dialog), "cancel");
+      "preferences and saved data stay.",
+      "cancel", "Cancel", "reset", "Reset", ADW_RESPONSE_DESTRUCTIVE);
   g_signal_connect(dialog, "response", G_CALLBACK(OnResetResponse), page);
   Present(page, dialog);
 }
@@ -541,17 +533,14 @@ void ShowInstall(Page* page, StagedPlugin staged) {
     body += "\n\nA plugin removed earlier left data under " + manifest.id +
             ". Installing clears it.";
   }
-  AdwDialog* dialog = adw_alert_dialog_new(heading.c_str(), body.c_str());
+  AdwDialog* dialog = nightcap::ui::NewAlertDialog(
+      heading.c_str(), body.c_str(), "cancel", "Cancel", "install", "Install",
+      suspicious ? ADW_RESPONSE_DESTRUCTIVE : ADW_RESPONSE_SUGGESTED,
+      suspicious ? "cancel" : "install");
   if (flag_list != nullptr) adw_alert_dialog_set_extra_child(ADW_ALERT_DIALOG(dialog), flag_list);
   g_object_set_data_full(G_OBJECT(dialog), "prompt",
                          new InstallPrompt{page, std::move(staged)},
                          [](gpointer p) { delete static_cast<InstallPrompt*>(p); });
-  auto* alert = ADW_ALERT_DIALOG(dialog);
-  adw_alert_dialog_add_responses(alert, "cancel", "Cancel", "install", "Install", nullptr);
-  adw_alert_dialog_set_response_appearance(
-      alert, "install", suspicious ? ADW_RESPONSE_DESTRUCTIVE : ADW_RESPONSE_SUGGESTED);
-  adw_alert_dialog_set_default_response(alert, suspicious ? "cancel" : "install");
-  adw_alert_dialog_set_close_response(alert, "cancel");
   g_signal_connect(dialog, "response", G_CALLBACK(OnInstallResponse), nullptr);
   Present(page, dialog);
 }
@@ -574,13 +563,10 @@ void ShowApproval(Page* page, const std::string& id) {
   const std::string heading = entry->name() + " asks for more";
   const std::string body =
       "New in this version:" + CanDoList(entry->undecided());
-  AdwDialog* dialog = adw_alert_dialog_new(heading.c_str(), body.c_str());
+  AdwDialog* dialog = nightcap::ui::NewAlertDialog(
+      heading.c_str(), body.c_str(), "later", "Not now", "allow", "Allow",
+      ADW_RESPONSE_SUGGESTED, "allow");
   Attach(dialog, {page, id});
-  auto* alert = ADW_ALERT_DIALOG(dialog);
-  adw_alert_dialog_add_responses(alert, "later", "Not now", "allow", "Allow", nullptr);
-  adw_alert_dialog_set_response_appearance(alert, "allow", ADW_RESPONSE_SUGGESTED);
-  adw_alert_dialog_set_default_response(alert, "allow");
-  adw_alert_dialog_set_close_response(alert, "later");
   g_signal_connect(dialog, "response", G_CALLBACK(OnApprovalResponse), nullptr);
   Present(page, dialog);
 }
@@ -739,15 +725,11 @@ void OnRemove(AdwButtonRow* row, gpointer) {
   const PluginEntry* entry = target->page->document.Find(target->id);
   if (entry == nullptr) return;
   const std::string heading = "Remove " + entry->name() + "?";
-  AdwDialog* dialog = adw_alert_dialog_new(
+  AdwDialog* dialog = nightcap::ui::NewAlertDialog(
       heading.c_str(),
       "Deletes its folder, preferences, saved data and the FastFlags it set. This can't be "
-      "undone.");
-  adw_alert_dialog_add_responses(ADW_ALERT_DIALOG(dialog), "cancel", "Cancel", "remove",
-                                 "Remove", nullptr);
-  adw_alert_dialog_set_response_appearance(ADW_ALERT_DIALOG(dialog), "remove",
-                                           ADW_RESPONSE_DESTRUCTIVE);
-  adw_alert_dialog_set_close_response(ADW_ALERT_DIALOG(dialog), "cancel");
+      "undone.",
+      "cancel", "Cancel", "remove", "Remove", ADW_RESPONSE_DESTRUCTIVE);
   Attach(dialog, {target->page, target->id});
   g_signal_connect(dialog, "response", G_CALLBACK(OnRemoveResponse), nullptr);
   Present(target->page, dialog);

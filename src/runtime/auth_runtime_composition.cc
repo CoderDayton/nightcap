@@ -29,6 +29,7 @@
 #include "runtime/roblox_cookie_jar.h"
 #include "runtime/roblox_cookie_store.h"
 #include "runtime/runtime_paths.h"
+#include "runtime/write_all.h"
 #include "services/auth_service.h"
 
 namespace mocktail {
@@ -172,24 +173,6 @@ struct CookiePersistenceContext {
   std::atomic<bool> cancel_lookup{false};
   std::thread worker;
 };
-
-bool WriteAll(int descriptor, const char* data, size_t size) {
-  size_t written = 0;
-  while (written < size) {
-    const ssize_t result = write(descriptor, data + written, size - written);
-    if (result < 0) {
-      if (errno == EINTR) {
-        continue;
-      }
-      return false;
-    }
-    if (result == 0) {
-      return false;
-    }
-    written += static_cast<size_t>(result);
-  }
-  return true;
-}
 
 bool WriteAllAt(int descriptor, const char* data, size_t size, off_t offset) {
   size_t written = 0;
@@ -367,7 +350,7 @@ bool WritePrivateFileAtomically(const std::filesystem::path& path,
   }
   const ScopedFileDescriptor file(descriptor);
   const bool stored = fchmod(file.get(), S_IRUSR | S_IWUSR) == 0 &&
-                      WriteAll(file.get(), contents.data(), contents.size()) &&
+                      WriteAll(file.get(), {contents.data(), contents.size()}) &&
                       fsync(file.get()) == 0;
   if (!stored || renameat(directory.get(), temporary.c_str(), directory.get(),
                           filename.c_str()) != 0) {

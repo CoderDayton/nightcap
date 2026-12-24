@@ -12,6 +12,7 @@
 
 #include "mocktail/scoped_file_descriptor.h"
 #include "runtime/runtime_paths.h"
+#include "runtime/write_all.h"
 
 namespace mocktail {
 namespace runtime {
@@ -19,25 +20,6 @@ namespace {
 
 constexpr std::uintmax_t kMaximumJsonBytes = 16U * 1024U * 1024U;
 std::atomic<std::uint64_t> g_temporary_sequence{0};
-
-bool WriteAll(int descriptor, std::string_view bytes) {
-  std::size_t offset = 0;
-  while (offset < bytes.size()) {
-    const ssize_t written =
-        write(descriptor, bytes.data() + offset, bytes.size() - offset);
-    if (written < 0) {
-      if (errno == EINTR) {
-        continue;
-      }
-      return false;
-    }
-    if (written == 0) {
-      return false;
-    }
-    offset += static_cast<std::size_t>(written);
-  }
-  return true;
-}
 
 }  // namespace
 

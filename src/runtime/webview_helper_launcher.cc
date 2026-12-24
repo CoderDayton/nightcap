@@ -2,6 +2,7 @@
 
 #include "mocktail/scoped_file_descriptor.h"
 #include "runtime/helper_environment.h"
+#include "runtime/write_all.h"
 
 #include <arpa/inet.h>
 #include <curl/curl.h>
@@ -333,25 +334,6 @@ bool HasUnsafePath(std::string_view path) {
     segment.push_back(static_cast<char>(decoded));
   }
   return false;
-}
-
-bool WriteAll(int descriptor, std::string_view bytes) {
-  std::size_t offset = 0;
-  while (offset < bytes.size()) {
-    const ssize_t written =
-        write(descriptor, bytes.data() + offset, bytes.size() - offset);
-    if (written < 0) {
-      if (errno == EINTR) {
-        continue;
-      }
-      return false;
-    }
-    if (written == 0) {
-      return false;
-    }
-    offset += static_cast<std::size_t>(written);
-  }
-  return true;
 }
 
 std::string EncodeRequest(std::string_view url) {

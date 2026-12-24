@@ -31,6 +31,7 @@
 
 #include "runtime/owned_pthread.h"
 #include "runtime/single_instance_lock.h"
+#include "runtime/status_factories.h"
 
 namespace mocktail {
 namespace runtime {
@@ -62,16 +63,8 @@ std::mutex g_active_broker_mutex;
 std::weak_ptr<ExternalLaunchBroker> g_active_broker;
 std::atomic<ShowLocationFn> g_show_location_handler{nullptr};
 
-Status Invalid(std::string message) {
-  return Status::Error(StatusCode::kInvalidArgument, std::move(message));
-}
-
 Status Failed(std::string message) {
   return Status::Error(StatusCode::kFailedPrecondition, std::move(message));
-}
-
-Status Unavailable(std::string message) {
-  return Status::Error(StatusCode::kUnavailable, std::move(message));
 }
 
 Status Platform(std::string message) {

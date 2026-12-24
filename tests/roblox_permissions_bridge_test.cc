@@ -206,7 +206,7 @@ class RobloxPermissionsBridgeTest : public testing::Test {
   }
 
   Status Initialize(bool enabled = true) {
-    bridge = std::make_unique<RobloxPermissionsBridge>(
+    bridge = MakeRobloxPermissionsBridge(
         JniEnvironmentProvider{vm.GetJavaVM(), &vm, Prepare},
         RobloxPermissionsMessageBusSymbols{Subscribe, Disconnect, Publish,
                                            SetHandler, ClearHandler, Resolve},
@@ -218,7 +218,7 @@ class RobloxPermissionsBridgeTest : public testing::Test {
 
   Status InitializeCall() {
     probe.expected_protocol = "Call";
-    call_bridge = std::make_unique<RobloxCallProtocolBridge>(
+    call_bridge = MakeRobloxCallProtocolBridge(
         JniEnvironmentProvider{vm.GetJavaVM(), &vm, Prepare},
         RobloxMessageBusSymbols{Subscribe, Disconnect, Publish, SetHandler,
                                 ClearHandler, Resolve},
@@ -242,8 +242,8 @@ class RobloxPermissionsBridgeTest : public testing::Test {
   Probe probe;
   JNIEnv* env = nullptr;
   jobject bus = nullptr;
-  std::unique_ptr<RobloxPermissionsBridge> bridge;
-  std::unique_ptr<RobloxCallProtocolBridge> call_bridge;
+  std::unique_ptr<RobloxMessageBusRequestBridge> bridge;
+  std::unique_ptr<RobloxMessageBusRequestBridge> call_bridge;
 };
 
 TEST_F(RobloxPermissionsBridgeTest,
@@ -476,10 +476,10 @@ TEST_F(RobloxPermissionsBridgeTest,
 }
 
 TEST_F(RobloxPermissionsBridgeTest, RejectsIncompleteNativeContract) {
-  RobloxPermissionsBridge incomplete(
+  const auto incomplete = MakeRobloxPermissionsBridge(
       {vm.GetJavaVM(), &vm, Prepare}, {},
       {bus, &probe, CreateRaw, ClearRaw, CreateAsync, ClearAsync}, true);
-  EXPECT_FALSE(incomplete.Initialize().ok());
+  EXPECT_FALSE(incomplete->Initialize().ok());
   EXPECT_EQ(probe.callbacks_created, 0);
 }
 

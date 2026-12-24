@@ -2,17 +2,11 @@
 
 #include <utility>
 
+#include "runtime/status_factories.h"
+
 namespace mocktail {
 namespace runtime {
 namespace {
-
-Status InvalidArgument(std::string message) {
-  return Status::Error(StatusCode::kInvalidArgument, std::move(message));
-}
-
-Status FailedPrecondition(std::string message) {
-  return Status::Error(StatusCode::kFailedPrecondition, std::move(message));
-}
 
 bool ValidPrincipal(const GameSessionPrincipal& principal) {
   if (principal.generation == 0 || principal.base_url.empty()) {
@@ -78,8 +72,8 @@ GameSessionUpdateResult GameSessionCoordinator::SetPrincipal(
   }
   if (!ValidPrincipal(principal)) {
     return FailLocked(
-        InvalidArgument("principal generation and base URL are required; "
-                        "authenticated principals also require an ID"),
+        Invalid("principal generation and base URL are required; "
+                "authenticated principals also require an ID"),
         "invalid game-session principal");
   }
 
@@ -114,7 +108,7 @@ GameSessionUpdateResult GameSessionCoordinator::QueueJoinRequest(
   }
   if (!ValidRequest(request)) {
     return FailLocked(
-        InvalidArgument("request ID and launch parameters are required"),
+        Invalid("request ID and launch parameters are required"),
         "invalid game join request");
   }
   if (request.place_id != 0 &&
@@ -153,7 +147,7 @@ GameSessionUpdateResult GameSessionCoordinator::SurfaceCreated(
         "SurfaceCreated arrived before principal");
   }
   if (surface_generation == 0) {
-    return FailLocked(InvalidArgument("surface generation is required"),
+    return FailLocked(Invalid("surface generation is required"),
                       "invalid created surface");
   }
   if (initial_start_completed_) {
@@ -166,7 +160,7 @@ GameSessionUpdateResult GameSessionCoordinator::SurfaceCreated(
     if (surface_generation == active_surface_.generation ||
         surface_generation == last_destroyed_surface_generation_) {
       return FailLocked(
-          InvalidArgument(
+          Invalid(
               "recreated surface requires a new lifetime generation"),
           "paused game received stale SurfaceCreated generation");
     }
@@ -218,7 +212,7 @@ GameSessionUpdateResult GameSessionCoordinator::UpdateSurface(
   }
   if (!ValidSurface(surface)) {
     return FailLocked(
-        InvalidArgument(
+        Invalid(
             "surface generation, native window and dimensions are required"),
         "invalid changed surface");
   }
@@ -308,7 +302,7 @@ GameSessionUpdateResult GameSessionCoordinator::SurfaceDestroyed(
     return RejectTerminalLocked("destroy game surface");
   }
   if (surface_generation == 0) {
-    return FailLocked(InvalidArgument("surface generation is required"),
+    return FailLocked(Invalid("surface generation is required"),
                       "invalid destroyed surface");
   }
 
@@ -369,7 +363,7 @@ GameSessionUpdateResult GameSessionCoordinator::RecordGamePresent(
   std::lock_guard<std::mutex> lock(mutex_);
   if (!IsPresentShapeValidLocked(evidence)) {
     return RejectLocked(
-        InvalidArgument(
+        Invalid(
             "present must succeed with a serial and required backend"),
         "malformed or unsupported game present evidence");
   }
@@ -741,28 +735,6 @@ const char* GameSessionStateName(GameSessionState state) {
       return "Stopping";
     case GameSessionState::kStopped:
       return "Stopped";
-  }
-  return "Unknown";
-}
-
-const char* GamePresentBackendName(GamePresentBackend backend) {
-  switch (backend) {
-    case GamePresentBackend::kUnknown:
-      return "Unknown";
-    case GamePresentBackend::kVulkan:
-      return "Vulkan";
-    case GamePresentBackend::kOpenGlEs:
-      return "OpenGlEs";
-  }
-  return "Unknown";
-}
-
-const char* GameSessionPrincipalKindName(GameSessionPrincipalKind kind) {
-  switch (kind) {
-    case GameSessionPrincipalKind::kLocalGuest:
-      return "LocalGuest";
-    case GameSessionPrincipalKind::kAuthenticated:
-      return "Authenticated";
   }
   return "Unknown";
 }

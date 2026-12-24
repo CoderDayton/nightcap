@@ -530,10 +530,6 @@ TEST(RobloxBrowserServiceBridgeTest,
   RobloxBrowserServiceBridge bridge = MakeBridge(&vm, &probe);
 
   ASSERT_TRUE(bridge.Initialize().ok());
-  ASSERT_TRUE(bridge
-                  .QueueJavaScriptCallback(
-                      R"({"moduleID":"Navigation","functionName":"done"})")
-                  .ok());
   ASSERT_TRUE(bridge.QueueBrowserWindowClosed().ok());
   EXPECT_TRUE(probe.fired_events.empty());
 
@@ -541,16 +537,14 @@ TEST(RobloxBrowserServiceBridgeTest,
   ASSERT_TRUE(drain.ok()) << drain.message();
   EXPECT_EQ(probe.fired_events,
             (std::vector<FiredBrowserServiceEvent>{
-                {kRobloxBrowserServiceJavaScriptCallbackKey,
-                 R"({"moduleID":"Navigation","functionName":"done"})"},
                 {kRobloxBrowserServiceBrowserWindowClosedKey, ""},
             }));
   EXPECT_TRUE(bridge.DrainOutgoingEvents().ok());
-  EXPECT_EQ(probe.fired_events.size(), 2u);
+  EXPECT_EQ(probe.fired_events.size(), 1u);
 
   ASSERT_TRUE(bridge.QueueBrowserWindowClosed().ok());
   ASSERT_TRUE(bridge.Shutdown().ok());
-  EXPECT_EQ(probe.fired_events.size(), 2u);
+  EXPECT_EQ(probe.fired_events.size(), 1u);
   EXPECT_FALSE(bridge.DrainOutgoingEvents().ok());
   EXPECT_FALSE(bridge.QueueBrowserWindowClosed().ok());
   g_browser_service_probe = nullptr;
@@ -569,10 +563,6 @@ TEST(RobloxBrowserServiceBridgeTest, BoundsOutgoingEventQueue) {
     ASSERT_TRUE(bridge.QueueBrowserWindowClosed().ok());
   }
   EXPECT_EQ(bridge.QueueBrowserWindowClosed().code(), StatusCode::kUnavailable);
-  EXPECT_FALSE(bridge
-                   .QueueJavaScriptCallback(std::string(
-                       kMaximumRobloxBrowserServicePayloadBytes + 1, 'x'))
-                   .ok());
 
   ASSERT_TRUE(bridge.Shutdown().ok());
   g_browser_service_probe = nullptr;

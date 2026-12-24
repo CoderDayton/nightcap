@@ -147,28 +147,6 @@ const char* GameModePolicyName(GameModePolicy policy) {
   return "invalid";
 }
 
-const char* GameModeSessionStateName(GameModeSessionState state) {
-  switch (state) {
-    case GameModeSessionState::kDisabled:
-      return "disabled";
-    case GameModeSessionState::kUnavailable:
-      return "unavailable";
-    case GameModeSessionState::kRequestFailed:
-      return "request-failed";
-    case GameModeSessionState::kDeclinedCorePinning:
-      return "declined-core-pinning";
-    case GameModeSessionState::kAlreadyActive:
-      return "already-active";
-    case GameModeSessionState::kActive:
-      return "active";
-    case GameModeSessionState::kStopped:
-      return "stopped";
-    case GameModeSessionState::kStopFailed:
-      return "stop-failed";
-  }
-  return "invalid";
-}
-
 GameModeSession::~GameModeSession() { (void)Stop(); }
 
 GameModeSession::GameModeSession(GameModeSession&& other) noexcept

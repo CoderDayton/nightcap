@@ -7,19 +7,10 @@ namespace runtime {
 using RobloxPermissionsMessageBusSymbols = RobloxMessageBusSymbols;
 using RobloxPermissionsMessageBusObjects = RobloxMessageBusObjects;
 
-class RobloxPermissionsBridge final {
- public:
-  RobloxPermissionsBridge(JniEnvironmentProvider environment,
-                          RobloxPermissionsMessageBusSymbols symbols,
-                          RobloxPermissionsMessageBusObjects objects,
-                          bool microphone_enabled);
-  ~RobloxPermissionsBridge();
-  Status Initialize();
-  Status Shutdown();
-
- private:
-  std::unique_ptr<RobloxMessageBusRequestBridge> bridge_;
-};
+std::unique_ptr<RobloxMessageBusRequestBridge> MakeRobloxPermissionsBridge(
+    JniEnvironmentProvider environment,
+    RobloxPermissionsMessageBusSymbols symbols,
+    RobloxPermissionsMessageBusObjects objects, bool microphone_enabled);
 }  // namespace runtime
 }  // namespace mocktail
 #endif

@@ -9,6 +9,8 @@
 #include <utility>
 #include <vector>
 
+#include "runtime/status_factories.h"
+
 namespace mocktail {
 namespace runtime {
 namespace {
@@ -19,18 +21,6 @@ constexpr uint32_t kShortcutSelectAll = 1U << 0U;
 constexpr uint32_t kShortcutCopy = 1U << 1U;
 constexpr uint32_t kShortcutPaste = 1U << 2U;
 constexpr uint32_t kShortcutCut = 1U << 3U;
-
-Status InvalidArgument(const char* message) {
-  return Status::Error(StatusCode::kInvalidArgument, message);
-}
-
-Status FailedPrecondition(const char* message) {
-  return Status::Error(StatusCode::kFailedPrecondition, message);
-}
-
-Status Unsupported(const char* message) {
-  return Status::Error(StatusCode::kUnsupported, message);
-}
 
 struct Utf8Layout {
   bool valid = false;
@@ -215,11 +205,11 @@ RobloxTextEditor::RobloxTextEditor(RobloxTextSink sink,
 Status RobloxTextEditor::BeginFocusSession(RobloxTextFocusSession session) {
   std::lock_guard<std::mutex> lock(mutex_);
   if (session.textbox_handle == 0 || session.generation == 0) {
-    return InvalidArgument("TextBox handle and generation must be non-zero");
+    return Invalid("TextBox handle and generation must be non-zero");
   }
   if (session.initial_text.size() > kMaximumTextBytes ||
       !Layout(session.initial_text).valid) {
-    return InvalidArgument(
+    return Invalid(
         "initial TextBox text is invalid UTF-8 or too large");
   }
   if (sink_.sync == nullptr || sink_.pass_text == nullptr ||
@@ -285,7 +275,7 @@ Status RobloxTextEditor::ReplaceFocusedTextFromEngine(
   if (authoritative_utf8.size() > kMaximumTextBytes ||
       !Layout(authoritative_utf8).valid) {
     SecureClear(&authoritative_utf8);
-    return InvalidArgument("engine TextBox text is invalid UTF-8 or too large");
+    return Invalid("engine TextBox text is invalid UTF-8 or too large");
   }
   // Games can clear a TextBox from Lua after consuming its value. An empty
   // engine update must win even when it matches an older host echo; otherwise
@@ -384,7 +374,7 @@ RobloxTextEditResult RobloxTextEditor::HandleTextInput(
           kMaximumTextBytes - (text_.size() - (replace_end - replace_begin))) {
     return Result(
         true, false, false,
-        InvalidArgument("committed text is invalid UTF-8 or too large"));
+        Invalid("committed text is invalid UTF-8 or too large"));
   }
   if (composition_active_) {
     composition_active_ = false;
@@ -619,7 +609,7 @@ RobloxTextEditResult RobloxTextEditor::ReplaceCompositionLocked(
       event.text.size() > kMaximumTextBytes - (text_.size() - (end - begin))) {
     return Result(
         true, false, false,
-        InvalidArgument("preedit text is invalid UTF-8 or too large"));
+        Invalid("preedit text is invalid UTF-8 or too large"));
   }
 
   if (!composition_active_) {
