@@ -126,6 +126,9 @@ std::vector<ServerDay> GroupServersByDay(
 std::vector<nightcap::session::PastServer> RecentServers(
     const std::vector<nightcap::session::PastServer>& servers,
     std::size_t count);
+// The last server's InviteLink, never an older server's.
+std::string NewestInviteLink(
+    const std::vector<nightcap::session::PastServer>& servers);
 
 std::string ServerName(const nightcap::session::PastServer& server);
 std::string ServerKind(const nightcap::session::PastServer& server);

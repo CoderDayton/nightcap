@@ -190,6 +190,14 @@ TEST_F(GameWatchTest, ARestartMayTakeAsLongAsAStart) {
   EXPECT_FALSE(watch_.running());
 }
 
+TEST_F(GameWatchTest, AStartThatRefusedItsLinkIsNotAFailure) {
+  watch_.Launched(start_);
+  EXPECT_EQ(At(1, true, "closed"), Event::kNone);
+  EXPECT_TRUE(watch_.starting());
+  EXPECT_EQ(At(3, false, "closed"), Event::kClosed);
+  EXPECT_FALSE(watch_.starting());
+}
+
 TEST_F(GameWatchTest, AStartThatNeverShowsFailed) {
   watch_.Launched(start_);
   EXPECT_EQ(At(29, false, ""), Event::kNone);
@@ -279,6 +287,15 @@ TEST(LauncherModelTest, RecentServersSkipTeleportsAndRepeats) {
   EXPECT_EQ(recent[0].place_id, 1);
   EXPECT_EQ(recent[1].place_id, 3);
   EXPECT_EQ(recent[3].place_id, 5);
+}
+
+TEST(LauncherModelTest, TheLastServersLinkIsNeverAnOlderServers) {
+  const std::time_t now = Noon();
+  EXPECT_EQ(NewestInviteLink({}), "");
+  EXPECT_EQ(NewestInviteLink({Played(1, now - 300), Played(2, now - 60)}),
+            nightcap::session::InviteLink(Played(2, now - 60)));
+  EXPECT_NE(NewestInviteLink({Played(2, now - 60)}), "");
+  EXPECT_EQ(NewestInviteLink({Played(2, now - 60, "teleport"), Played(1, now - 300)}), "");
 }
 
 TEST(LauncherModelTest, NamesAndLabels) {

@@ -56,6 +56,8 @@ struct LauncherPages {
   std::function<void()> refresh_history;
   std::function<bool()> has_last_server;
   std::function<void()> rejoin_last_server;
+  // Empty when others can't join the last server.
+  std::function<std::string()> last_server_link;
   // Grays Play while Home's Update installs Roblox.
   std::function<void(bool updating)> set_updating;
   std::function<void(const std::string& version)> set_roblox_version;

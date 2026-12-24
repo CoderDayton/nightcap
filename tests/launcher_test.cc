@@ -1,4 +1,5 @@
 #include "runtime/launcher.h"
+#include "runtime/command_line.h"
 
 #include <gtest/gtest.h>
 
@@ -93,12 +94,38 @@ TEST(LauncherTest, SaysWhyItCannotJoin) {
   EXPECT_EQ(JoinError("0"), "Paste a place ID or a roblox.com game link.");
   EXPECT_EQ(JoinError("99999999999999999999"),
             "Paste a place ID or a roblox.com game link.");
-  EXPECT_EQ(
-      JoinError("https://www.roblox.com/share?code=abc&type=Server"),
-      "Share links aren't supported yet. Open it in your browser instead.");
+  for (const char* link : {"https://www.roblox.com/share?code=abc&type=ExperienceInvite",
+                           "https://www.roblox.com/share?code=a%20b&type=Server",
+                           "https://www.roblox.com/share?type=Server",
+                           "https://www.roblox.com/share"}) {
+    EXPECT_EQ(JoinError(link),
+              "Only private server share links open here. Open this one in your "
+              "browser instead.");
+  }
   EXPECT_EQ(JoinError("https://www.roblox.com/games/920587237?"
                       "privateServerLinkCode=bad%20code"),
             "That private server link is not valid.");
+}
+
+TEST(LauncherTest, PrivateServerShareLinksGoToTheGameToLookUp) {
+  for (const char* link : {"https://www.roblox.com/share?code=4f0c&type=Server",
+                           "roblox.com/share-links?code=4f0c&type=Server"}) {
+    const std::string launch = Join(link);
+    EXPECT_EQ(launch, "roblox://navigation/share_links?code=4f0c&type=Server");
+    EXPECT_TRUE(Launchable(launch));
+    EXPECT_EQ(Join(launch), launch);
+    const char* arguments[] = {"mocktail", launch.c_str()};
+    std::string looked_up;
+    const auto parsed = mocktail::runtime::ParseCommandLine(
+        2, arguments, [&](std::string_view code, std::string* resolved) {
+          looked_up = code;
+          *resolved = "roblox://experiences/start?placeId=42&linkCode=0123";
+          return mocktail::Status::Ok();
+        });
+    EXPECT_EQ(looked_up, "4f0c");
+    EXPECT_EQ(parsed.error, "");
+    EXPECT_FALSE(parsed.options.launch_request_json.empty());
+  }
 }
 
 TEST(LauncherTest, ShowsOnlyForAPlainStart) {

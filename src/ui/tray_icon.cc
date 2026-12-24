@@ -256,7 +256,8 @@ void TrayIcon::OnMethod(GDBusConnection*, const char*, const char*, const char*,
     return;
   }
   if (method == "AboutToShow") {
-    g_dbus_method_invocation_return_value(invocation, g_variant_new("(b)", FALSE));
+    // A join changes what is enabled, and nothing calls MenuChanged for it.
+    g_dbus_method_invocation_return_value(invocation, g_variant_new("(b)", TRUE));
     return;
   }
   if (method == "ProvideXdgActivationToken") {

@@ -21,9 +21,13 @@ inline constexpr char kPlayProgramVariable[] = "NIGHTCAP_PLAY_PROGRAM";
 // reading it, so restarts only get it back from what this marker saves.
 inline constexpr char kFromLauncherVariable[] = "NIGHTCAP_FROM_LAUNCHER";
 
-// A place ID, a roblox.com game page (a private server's link code kept), or
-// a roblox:// link, as a link Nightcap can launch. Otherwise nullopt, with
-// `error` saying what to paste.
+// Whether Nightcap opens `link` from its command line.
+bool Launchable(std::string_view link);
+
+// A place ID, a roblox.com game page (a private server's link code kept), a
+// private server's share link, a copied server link or a roblox:// link, as a
+// link Nightcap can launch. Otherwise nullopt, with `error` saying what to
+// paste.
 std::optional<std::string> JoinLinkFromInput(std::string_view input,
                                              std::string* error);
 

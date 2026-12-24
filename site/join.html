@@ -1,0 +1,53 @@
+<!doctype html>
+<!-- Modified by vii from komaruworld/mocktail. See README "About this fork". -->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <meta name="referrer" content="no-referrer">
+  <meta name="robots" content="noindex">
+  <meta http-equiv="Content-Security-Policy"
+    content="default-src 'none'; img-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'unsafe-inline'">
+  <title>Join a Roblox server · Nightcap</title>
+  <link rel="icon" href="brand.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="styles.css">
+  <style>
+    .join { min-height: 100vh; display: grid; place-content: center; justify-items: center; text-align: center; padding-block: 48px; }
+    .join .mark { width: 72px; height: 72px; margin-bottom: 24px; }
+    .prose .go { margin-top: 28px; padding: 12px 28px; border-radius: 10px; background: #5b4a9c; color: #fff; font-weight: 700; text-decoration: none; }
+    .prose .go:hover { background: #6d5ab5; color: #fff; }
+    .prose .help { margin-top: 28px; font-size: 14.5px; }
+    .prose [hidden] { display: none; }
+  </style>
+</head>
+<body>
+  <main class="wrap prose join">
+    <img class="mark" src="brand.svg" alt="">
+    <h1>Join server</h1>
+    <p id="status">Checking the link…</p>
+    <a class="go" id="join" hidden>Join</a>
+    <p class="help" id="help" hidden>Nothing opened? You need <a href="index.html">Nightcap</a> on Linux, or Roblox on other systems.</p>
+    <noscript><p>This page needs JavaScript to open the server.</p></noscript>
+  </main>
+  <script>
+    'use strict';
+    const byId = id => document.getElementById(id);
+    // Another link pasted into this tab changes only the '#', which loads nothing.
+    addEventListener('hashchange', () => location.reload());
+    // After the '#', so the server is never sent to the site.
+    const link = new URLSearchParams(location.hash.slice(1));
+    const place = link.get('placeId') || '', server = link.get('gameInstanceId') || '';
+    if (!/^[1-9][0-9]{0,18}$/.test(place) || server.length > 128) {
+      byId('status').textContent = 'This link is incomplete. Ask for a new one.';
+    } else {
+      const target = 'roblox://experiences/start?placeId=' + place +
+        (server && '&gameInstanceId=' + encodeURIComponent(server));
+      byId('status').textContent = server ? 'Opening this server in Roblox…' : 'Opening this game in Roblox…';
+      byId('join').href = target;
+      byId('join').hidden = byId('help').hidden = false;
+      location.replace(target);
+    }
+  </script>
+</body>
+</html>
