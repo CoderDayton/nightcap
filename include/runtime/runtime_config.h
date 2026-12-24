@@ -93,6 +93,7 @@ inline constexpr std::string_view kVrOptionVariables[] = {
 
 struct OverlayConfig {
   bool location = false;
+  bool location_flag = false;
   int location_offset = 12;
   bool fps = false;
   bool ping = false;

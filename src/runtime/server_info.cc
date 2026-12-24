@@ -89,6 +89,25 @@ std::string ParseIpInfoPlace(const nlohmann::json& document) {
   return country.empty() ? place : place + ", " + country;
 }
 
+FlaggedPlace SplitCountryFlag(std::string_view place) {
+  constexpr std::string_view kSeparator = ", ";
+  const std::size_t separator = place.rfind(kSeparator);
+  const bool named = separator != std::string_view::npos;
+  const std::string_view code =
+      named ? place.substr(separator + kSeparator.size()) : place;
+  const auto is_letter = [](char c) { return c >= 'A' && c <= 'Z'; };
+  if (code.size() != 2 || !is_letter(code[0]) || !is_letter(code[1])) {
+    return {std::string(place), {}};
+  }
+  FlaggedPlace split{std::string(named ? place.substr(0, separator) : ""), {}};
+  for (const char letter : code) {
+    // U+1F1E6, the first regional indicator, is F0 9F 87 A6.
+    split.flag += "\xF0\x9F\x87";
+    split.flag += static_cast<char>(0xA6 + (letter - 'A'));
+  }
+  return split;
+}
+
 bool StatsHaveSomethingToShow(bool fps_on, bool ping_on, std::optional<int> ping_ms) {
   return fps_on || (ping_on && ping_ms.has_value());
 }
@@ -200,7 +219,7 @@ class NoEnvironment final : public Environment {
 };
 
 bool SameOverlay(const OverlayConfig& a, const OverlayConfig& b) {
-  return a.location == b.location &&
+  return a.location == b.location && a.location_flag == b.location_flag &&
          a.location_offset == b.location_offset && a.fps == b.fps &&
          a.ping == b.ping && a.position == b.position;
 }
@@ -277,6 +296,7 @@ std::optional<OverlayConfig> OverlayConfigReloader::Reload(
     }
   };
   take_changed(&OverlayConfig::location);
+  take_changed(&OverlayConfig::location_flag);
   take_changed(&OverlayConfig::location_offset);
   take_changed(&OverlayConfig::fps);
   take_changed(&OverlayConfig::ping);

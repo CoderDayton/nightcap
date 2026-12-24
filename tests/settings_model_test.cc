@@ -184,7 +184,8 @@ TEST_F(SettingsModelTest, EveryConfigKeyHasARow) {
            "launcher.reopen_after_game",
            "launcher.open_game_directly", "launcher.home_background",
            "launcher.home_background_image", "launcher.window_opacity",
-           "overlay.location", "overlay.location_offset", "overlay.fps",
+           "overlay.location", "overlay.location_flag",
+           "overlay.location_offset", "overlay.fps",
            "overlay.ping", "overlay.position",
            "network.use_system_proxy", "network.proxy_scheme",
            "network.proxy_username", "network.proxy_password",
@@ -1274,9 +1275,10 @@ TEST_F(SettingsModelTest, LocationAndPerformanceOverlayAreSeparateGroups) {
   ASSERT_NE(location, nullptr);
   ASSERT_NE(performance, nullptr);
   EXPECT_EQ(location->title, "Server location");
-  ASSERT_EQ(location->settings.size(), 2U);
+  ASSERT_EQ(location->settings.size(), 3U);
   EXPECT_EQ(location->settings[0].key, "overlay.location");
-  EXPECT_EQ(location->settings[1].key, "overlay.location_offset");
+  EXPECT_EQ(location->settings[1].key, "overlay.location_flag");
+  EXPECT_EQ(location->settings[2].key, "overlay.location_offset");
   EXPECT_EQ(performance->title, "Performance overlay");
   ASSERT_EQ(performance->settings.size(), 3U);
   EXPECT_EQ(performance->settings[0].key, "overlay.fps");
@@ -1324,7 +1326,8 @@ TEST_F(SettingsModelTest, MarksTheSettingsThatApplyWithoutARestart) {
     }
   }
   EXPECT_EQ(live, (std::set<std::string_view>{
-                      "overlay.location", "overlay.location_offset",
+                      "overlay.location", "overlay.location_flag",
+                      "overlay.location_offset",
                       "overlay.fps", "overlay.ping", "overlay.position",
                       "window.title", "input.raw_mouse",
                       "input.controller_deadzone",
@@ -1384,9 +1387,11 @@ TEST_F(SettingsModelTest, OverlayPositionNeedsAStatShown) {
   EXPECT_EQ(Find("overlay.location_offset").kind, SettingKind::kNumber);
   EXPECT_EQ(document.Value("overlay.location_offset"), "12");
   EXPECT_FALSE(document.IsActive("overlay.location_offset"));
+  EXPECT_FALSE(document.IsActive("overlay.location_flag"));
 
   ASSERT_TRUE(document.Set("overlay.location", "true", &error)) << error;
   EXPECT_TRUE(document.IsActive("overlay.location_offset"));
+  EXPECT_TRUE(document.IsActive("overlay.location_flag"));
   EXPECT_FALSE(document.IsActive("overlay.position"));
   ASSERT_TRUE(document.Set("overlay.ping", "true", &error)) << error;
   EXPECT_TRUE(document.IsActive("overlay.position"));

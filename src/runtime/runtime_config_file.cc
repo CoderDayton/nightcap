@@ -246,6 +246,7 @@ bool ValidateAndMap(const ValueMap& yaml, ValueMap* environment,
        "input.controller_deadzone",
       "overlay.server_info",
       "overlay.location",
+      "overlay.location_flag",
       "overlay.location_offset",
       "overlay.fps",
       "overlay.ping",
@@ -528,6 +529,7 @@ bool ValidateAndMap(const ValueMap& yaml, ValueMap* environment,
   }
   for (const auto& [key, variable] :
        {std::pair{"overlay.location", "MOCKTAIL_OVERLAY_LOCATION"},
+        std::pair{"overlay.location_flag", "NIGHTCAP_OVERLAY_LOCATION_FLAG"},
         std::pair{"overlay.fps", "MOCKTAIL_OVERLAY_FPS"},
         std::pair{"overlay.ping", "MOCKTAIL_OVERLAY_PING"}}) {
     if (const auto shown = value(key); shown.has_value()) {
@@ -1359,6 +1361,9 @@ bool ExportRuntimeConfigEnvironment(const RuntimeConfig& config,
       SetEnvironmentValue("MOCKTAIL_THEME", config.theme_mode(), error) &&
       SetEnvironmentValue("MOCKTAIL_OVERLAY_LOCATION",
                           config.overlay().location ? "on" : "off", error) &&
+      SetEnvironmentValue("NIGHTCAP_OVERLAY_LOCATION_FLAG",
+                          config.overlay().location_flag ? "on" : "off",
+                          error) &&
       SetEnvironmentValue(
           "MOCKTAIL_OVERLAY_LOCATION_OFFSET",
           std::to_string(config.overlay().location_offset), error) &&

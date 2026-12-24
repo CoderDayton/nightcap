@@ -316,6 +316,8 @@ RuntimeConfig RuntimeConfig::FromEnvironment(const Environment& environment) {
       environment.GetOr("MOCKTAIL_THEME", config.theme_mode_);
   for (const auto& [name, field] :
        {std::pair{"MOCKTAIL_OVERLAY_LOCATION", &config.overlay_.location},
+        std::pair{"NIGHTCAP_OVERLAY_LOCATION_FLAG",
+                  &config.overlay_.location_flag},
         std::pair{"MOCKTAIL_OVERLAY_FPS", &config.overlay_.fps},
         std::pair{"MOCKTAIL_OVERLAY_PING", &config.overlay_.ping}}) {
     if (const std::optional<bool> shown = InputEnabled(environment, name)) {

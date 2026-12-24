@@ -182,6 +182,8 @@ overlay:
   # server list, and asks ipinfo.io about servers not on it, only while
   # this is on.
   location: false
+  # Boolean (default: false): show the country's flag instead of its code.
+  location_flag: false
   # Integer (default: 12, 0-200): the location popup's distance from the top,
   # in pixels. 12 lines it up with Roblox's top bar.
   location_offset: 12

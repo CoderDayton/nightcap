@@ -26,6 +26,14 @@ std::optional<std::uint32_t> ParseDatacenterIdLog(std::string_view message);
 
 std::string ParseIpInfoPlace(const nlohmann::json& document);
 
+// "Ashburn, US" as "Ashburn" and the emoji that draws as the US flag. A place
+// that does not end in a two-letter code keeps its text and has no flag.
+struct FlaggedPlace {
+  std::string name;
+  std::string flag;
+};
+FlaggedPlace SplitCountryFlag(std::string_view place);
+
 bool StatsHaveSomethingToShow(bool fps_on, bool ping_on, std::optional<int> ping_ms);
 enum class PingRating { kGood, kFair, kPoor };
 PingRating RatePing(int ping_ms);

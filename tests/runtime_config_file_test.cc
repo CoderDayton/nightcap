@@ -812,6 +812,7 @@ version: 1
 )yaml"));
   ASSERT_TRUE(defaulted) << defaulted.error;
   EXPECT_FALSE(defaulted.config.overlay().location);
+  EXPECT_FALSE(defaulted.config.overlay().location_flag);
   EXPECT_FALSE(defaulted.config.overlay().fps);
   EXPECT_FALSE(defaulted.config.overlay().ping);
   EXPECT_EQ(defaulted.config.overlay().position, OverlayPosition::kBottomLeft);
@@ -826,10 +827,12 @@ overlay:
   fps: true
   ping: false
   position: top_right
+  location_flag: true
   location_offset: 40
 )yaml"));
   ASSERT_TRUE(configured) << configured.error;
   EXPECT_EQ(configured.config.overlay().location_offset, 40);
+  EXPECT_TRUE(configured.config.overlay().location_flag);
   EXPECT_TRUE(configured.config.overlay().location);
   EXPECT_TRUE(configured.config.overlay().fps);
   EXPECT_FALSE(configured.config.overlay().ping);

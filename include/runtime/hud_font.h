@@ -8,8 +8,11 @@ typedef struct TTF_Font TTF_Font;
 
 namespace mocktail::runtime {
 
-// `file` from Roblox's fonts in MOCKTAIL_ASSET_PATH, or else fontconfig's
-// match for `family` at `weight` (an FC_WEIGHT_* value). Empty if neither.
+// `file` from Roblox's fonts in MOCKTAIL_ASSET_PATH, empty if it isn't there.
+std::string RobloxFontPath(const char* file);
+
+// RobloxFontPath, or else fontconfig's match for `family` at `weight` (an
+// FC_WEIGHT_* value). Empty if neither.
 std::string HudFontPath(const char* file, const char* family, int weight);
 
 // HudFontPath, but `file` from the asset and Settings-font overlays first, the
