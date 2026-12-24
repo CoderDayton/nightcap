@@ -108,9 +108,6 @@ FlaggedPlace SplitCountryFlag(std::string_view place) {
   return split;
 }
 
-bool StatsHaveSomethingToShow(bool fps_on, bool ping_on, std::optional<int> ping_ms) {
-  return fps_on || (ping_on && ping_ms.has_value());
-}
 PingRating RatePing(int ping_ms) {
   if (ping_ms < 80) {
     return PingRating::kGood;

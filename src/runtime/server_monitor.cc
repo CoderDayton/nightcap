@@ -177,6 +177,7 @@ ServerMonitor::ServerMonitor() : ServerMonitor(Options{}) {}
 ServerMonitor::ServerMonitor(Options options) : options_(std::move(options)) {
   if (!options_.look_up) options_.look_up = &LookupPlace;
   if (!options_.frames) options_.frames = &window::PresentedFrameCount;
+  if (!options_.session_active) options_.session_active = &window::GameSessionActive;
   Shared& shared = State();
   shared.target.store(0, std::memory_order_relaxed);
   shared.last_packet_us.store(0, std::memory_order_relaxed);
@@ -277,6 +278,7 @@ void ServerMonitor::Tick(std::int64_t now) {
       stun_block_ = 0;
       searched_at_ = 0;
       searches_ = 0;
+      answered_ = false;
       joined_at_ = now;
     }
   }
@@ -329,6 +331,7 @@ void ServerMonitor::Tick(std::int64_t now) {
   }
   const std::int64_t last_packet = shared.last_packet_us.load(std::memory_order_relaxed);
   next.in_game = last_packet != 0 && now - last_packet < kInGameSilenceUs;
+  next.in_session = next.in_game || (next.in_session && options_.session_active());
   Ping(now, next.in_game);
   // No ping without a STUN server in the server's block or a same-city one.
   next.ping_ms = ping_.EstimateMs(now);
@@ -361,6 +364,7 @@ void ServerMonitor::Ping(std::int64_t now, bool in_game) {
     heard_at_ = now;
     if (responder_ == 0) {
       responder_ = reply.from;
+      answered_ = true;
       char text[INET_ADDRSTRLEN] = {};
       in_addr address{};
       address.s_addr = responder_;
@@ -376,7 +380,7 @@ void ServerMonitor::Ping(std::int64_t now, bool in_game) {
   }
   if (ping_wanted_.load(std::memory_order_relaxed) == 0) return;
   if (!in_game && now - joined_at_ >= kPingAfterJoinUs) return;
-  if (responder_ == 0 && (searches_ >= kSearchesPerJoin ||
+  if (responder_ == 0 && ((!answered_ && searches_ >= kSearchesPerJoin) ||
                           (searched_at_ != 0 && now - searched_at_ < kSearchEveryUs))) {
     return;
   }

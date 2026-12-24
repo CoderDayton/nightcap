@@ -1807,7 +1807,14 @@ bool SetMouseLockQueryCallback(MouseLockQueryCallback callback, void* context) {
   return owner != nullptr && owner->RegisterQuery(callback, context);
 }
 
+static std::atomic<bool> g_nightcap_game_session_active{false};
+
+bool GameSessionActive() {
+  return g_nightcap_game_session_active.load(std::memory_order_relaxed);
+}
+
 void SetGameSessionActive(bool active) {
+  g_nightcap_game_session_active.store(active, std::memory_order_relaxed);
   const std::shared_ptr<WindowPointerCaptureOwner> owner =
       SharedPointerCaptureOwner();
   if (owner != nullptr) {

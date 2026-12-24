@@ -667,8 +667,7 @@ void ServerInfoOverlay::Run() {
         window::GetWindowViewportSnapshot();
     const bool can_show = ttf_ready && viewport.valid();
     const bool want_popup = can_show && looks_up && now < notice_until;
-    const bool want_hud = can_show && shows_hud && in_game &&
-                          StatsHaveSomethingToShow(hud_fps, hud_ping, ping);
+    const bool want_hud = can_show && shows_hud && server.in_session;
     if (!can_show) {
       popup_opacity = 0.0F;
       hud_opacity = 0.0F;
@@ -700,7 +699,7 @@ void ServerInfoOverlay::Run() {
       }
       if (content.show_hud) {
         content.show_fps = hud_fps;
-        content.show_ping = hud_ping && ping.has_value();
+        content.show_ping = hud_ping;
         content.fps = hud_fps ? fps : -1;
         content.ping_ms = hud_ping ? ping.value_or(-1) : -1;
         content.position = config.position;

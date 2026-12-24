@@ -95,6 +95,7 @@ void ClearMouseLockQueryCallback();
 // Gates the RMB camera-drag fallback, which only stands in for a camera and
 // must not capture over the app surface's own UI.
 void SetGameSessionActive(bool active);
+bool GameSessionActive();
 
 void RequestQuit();
 
