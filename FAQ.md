@@ -80,7 +80,7 @@ command in your desktop's shortcut settings to show it with a key.
 
 While the ping is shown, Nightcap times a small STUN request once a second to
 Roblox's STUN server next to your game server, where the datacentre has one.
-Elsewhere no ping is shown.
+Elsewhere, or while your connection is down, it reads `-- ms`.
 
 ## Play on roblox.com only says to download Roblox
 

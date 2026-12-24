@@ -20,7 +20,10 @@
 namespace mocktail::runtime {
 
 struct ServerSnapshot {
+  // Game packets arrived in the last few seconds.
   bool in_game = false;
+  // Set with in_game, and kept through a lost connection until the game is left.
+  bool in_session = false;
   // Bumped each time Roblox joins a server, even the same one again.
   std::uint64_t join = 0;
   std::string address;
@@ -50,6 +53,7 @@ class ServerMonitor final {
     std::function<ServerPlace(const std::string& address, const std::atomic<bool>* cancel)>
         look_up;
     std::function<std::uint64_t()> frames;
+    std::function<bool()> session_active;
     // A StunSocket when hooked and these are unset.
     std::function<std::optional<std::int64_t>(std::uint32_t address, std::uint16_t sequence)>
         ping_send;
@@ -112,6 +116,7 @@ class ServerMonitor final {
   std::int64_t joined_at_ = 0;
   std::int64_t searched_at_ = 0;
   int searches_ = 0;
+  bool answered_ = false;  // A STUN server has answered since the join.
   std::int64_t heard_at_ = 0;
 
   std::thread worker_;

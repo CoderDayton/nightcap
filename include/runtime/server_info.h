@@ -34,7 +34,6 @@ struct FlaggedPlace {
 };
 FlaggedPlace SplitCountryFlag(std::string_view place);
 
-bool StatsHaveSomethingToShow(bool fps_on, bool ping_on, std::optional<int> ping_ms);
 enum class PingRating { kGood, kFair, kPoor };
 PingRating RatePing(int ping_ms);
 
