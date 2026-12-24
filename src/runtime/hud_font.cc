@@ -37,7 +37,7 @@ std::string FindFont(const char* family, int weight) {
 
 }
 
-std::string HudFontPath(const char* file, const char* family, int weight) {
+std::string RobloxFontPath(const char* file) {
   const char* content = std::getenv("MOCKTAIL_ASSET_PATH");
   if (content != nullptr && content[0] != '\0') {
     const std::string path = std::string(content) + "/fonts/" + file;
@@ -45,7 +45,12 @@ std::string HudFontPath(const char* file, const char* family, int weight) {
       return path;
     }
   }
-  return FindFont(family, weight);
+  return {};
+}
+
+std::string HudFontPath(const char* file, const char* family, int weight) {
+  const std::string path = RobloxFontPath(file);
+  return path.empty() ? FindFont(family, weight) : path;
 }
 
 std::string OverlaidHudFontPath(const char* file, const char* family, int weight) {

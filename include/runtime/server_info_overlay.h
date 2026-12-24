@@ -53,6 +53,7 @@ class ServerInfoOverlay final {
     int popup_alpha = 0;
     int hud_alpha = 0;
     std::string place;
+    bool place_flag = false;
     int ping_ms = -1;
     int fps = -1;
     bool show_fps = false;

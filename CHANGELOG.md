@@ -20,6 +20,11 @@ Release notes on GitHub are taken from the matching section here.
   (`No provider of eglGetCurrentContext`). They now draw without the GPU. Setting `GSK_RENDERER` still
   picks another renderer.
 
+### Overlay
+
+- The server location can show the country's flag instead of its code. Turn on Country flag in Settings, or
+  set `overlay.location_flag`.
+
 ### Fixed
 
 - An arrow key held while opening chat or a text box no longer stays stuck down.

@@ -584,6 +584,13 @@ const std::vector<SettingsPage>& SettingsPages() {
                       {},
                       "false",
                       {}}),
+                Live({"overlay.location_flag",
+                      "Country flag",
+                      "Instead of the country code.",
+                      SettingKind::kToggle,
+                      {},
+                      "false",
+                      {}}),
                 Live({"overlay.location_offset",
                       "Distance from top",
                       "In pixels. 12 lines it up with the top bar.",
@@ -1785,7 +1792,8 @@ bool SettingsDocument::IsActive(std::string_view key) const {
   if (key == "cursor" && IsSwitchedOn("input.system_cursor")) {
     return false;
   }
-  if (key == "overlay.location_offset" && !IsSwitchedOn("overlay.location")) {
+  if ((key == "overlay.location_flag" || key == "overlay.location_offset") &&
+      !IsSwitchedOn("overlay.location")) {
     return false;
   }
   if (key == "launcher.reopen_after_game") {
