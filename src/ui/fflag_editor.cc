@@ -10,6 +10,7 @@
 
 #include "accessible_rows.h"
 #include "runtime/runtime_config_store.h"
+#include "ui/alert_dialog.h"
 #include "ui/fflag_presets.h"
 
 namespace mocktail {
@@ -192,16 +193,9 @@ void OnCloseAttempt(AdwDialog* dialog, gpointer data) {
   auto* editor = static_cast<Editor*>(data);
   if (editor->asking_discard) return;
   editor->asking_discard = true;
-  AdwDialog* question = adw_alert_dialog_new(
-      "Discard changes?", "Your changes to your flags are not saved.");
-  adw_alert_dialog_add_responses(ADW_ALERT_DIALOG(question), "keep",
-                                 "Keep Editing", "discard", "Discard",
-                                 nullptr);
-  adw_alert_dialog_set_response_appearance(ADW_ALERT_DIALOG(question),
-                                           "discard",
-                                           ADW_RESPONSE_DESTRUCTIVE);
-  adw_alert_dialog_set_default_response(ADW_ALERT_DIALOG(question), "keep");
-  adw_alert_dialog_set_close_response(ADW_ALERT_DIALOG(question), "keep");
+  AdwDialog* question = nightcap::ui::NewAlertDialog(
+      "Discard changes?", "Your changes to your flags are not saved.", "keep",
+      "Keep Editing", "discard", "Discard", ADW_RESPONSE_DESTRUCTIVE, "keep");
   g_signal_connect(question, "response", G_CALLBACK(OnDiscardResponse), data);
   adw_dialog_present(question, GTK_WIDGET(dialog));
 }
@@ -852,17 +846,13 @@ void OnNameResponse(AdwAlertDialog*, const char* response, gpointer data) {
 
 void AskName(Editor* editor, const char* heading, const std::string& initial,
              const char* confirm, std::string old_name) {
-  AdwDialog* question = adw_alert_dialog_new(heading, nullptr);
+  AdwDialog* question = nightcap::ui::NewAlertDialog(
+      heading, nullptr, "cancel", "Cancel", "ok", confirm,
+      ADW_RESPONSE_SUGGESTED, "ok");
   GtkWidget* entry = gtk_entry_new();
   gtk_editable_set_text(GTK_EDITABLE(entry), initial.c_str());
   gtk_entry_set_activates_default(GTK_ENTRY(entry), TRUE);
   adw_alert_dialog_set_extra_child(ADW_ALERT_DIALOG(question), entry);
-  adw_alert_dialog_add_responses(ADW_ALERT_DIALOG(question), "cancel",
-                                 "Cancel", "ok", confirm, nullptr);
-  adw_alert_dialog_set_response_appearance(ADW_ALERT_DIALOG(question), "ok",
-                                           ADW_RESPONSE_SUGGESTED);
-  adw_alert_dialog_set_default_response(ADW_ALERT_DIALOG(question), "ok");
-  adw_alert_dialog_set_close_response(ADW_ALERT_DIALOG(question), "cancel");
   auto* prompt = new NamePrompt{editor, GTK_EDITABLE(entry),
                                 std::move(old_name)};
   g_object_set_data_full(G_OBJECT(question), "prompt", prompt,
@@ -991,14 +981,9 @@ void OnDeleteResponse(AdwAlertDialog*, const char* response, gpointer data) {
 void OnDelete(GSimpleAction*, GVariant*, gpointer data) {
   auto* editor = static_cast<Editor*>(data);
   const std::string heading = "Delete " + editor->shown + "?";
-  AdwDialog* question = adw_alert_dialog_new(
-      heading.c_str(), "Its flags are deleted with it.");
-  adw_alert_dialog_add_responses(ADW_ALERT_DIALOG(question), "cancel",
-                                 "Cancel", "delete", "Delete", nullptr);
-  adw_alert_dialog_set_response_appearance(ADW_ALERT_DIALOG(question),
-                                           "delete",
-                                           ADW_RESPONSE_DESTRUCTIVE);
-  adw_alert_dialog_set_close_response(ADW_ALERT_DIALOG(question), "cancel");
+  AdwDialog* question = nightcap::ui::NewAlertDialog(
+      heading.c_str(), "Its flags are deleted with it.", "cancel", "Cancel",
+      "delete", "Delete", ADW_RESPONSE_DESTRUCTIVE);
   g_signal_connect(question, "response", G_CALLBACK(OnDeleteResponse),
                    editor);
   adw_dialog_present(question, GTK_WIDGET(editor->dialog));

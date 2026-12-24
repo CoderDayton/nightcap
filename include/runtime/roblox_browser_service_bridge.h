@@ -8,7 +8,6 @@
 #include <condition_variable>
 #include <cstddef>
 #include <cstdint>
-#include <deque>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -30,16 +29,12 @@ inline constexpr char kRobloxBrowserServiceSendCommandKey[] =
     "BrowserService.SendCommand";
 inline constexpr char kRobloxBrowserServiceExecuteJavaScriptKey[] =
     "BrowserService.ExecuteJavaScript";
-inline constexpr char kRobloxBrowserServiceJavaScriptCallbackKey[] =
-    "BrowserService.JavaScriptCallback";
 inline constexpr char kRobloxBrowserServiceBrowserWindowClosedKey[] =
     "BrowserService.BrowserWindowClosed";
 inline constexpr std::size_t kMaximumRobloxBrowserServicePayloadBytes =
     64 * 1024;
 inline constexpr std::size_t kMaximumRobloxBrowserServiceUrlBytes = 16 * 1024;
 inline constexpr std::size_t kMaximumRobloxBrowserServiceQueuedEvents = 64;
-inline constexpr std::size_t kMaximumRobloxBrowserServiceQueuedBytes =
-    1024 * 1024;
 
 // Owned browser request copied before Callback.onItemSet(String) returns.
 // URL policy and navigation remain the responsibility of the downstream
@@ -153,7 +148,6 @@ public:
   Status HandleOwnedExecuteJavaScript(std::string payload);
   Status HandleCloseWindow();
 
-  Status QueueJavaScriptCallback(std::string payload);
   Status QueueBrowserWindowClosed();
   Status DrainOutgoingEvents();
 
@@ -167,16 +161,6 @@ private:
    kExecuteJavaScript,
  };
 
- enum class OutgoingEventKind {
-   kJavaScriptCallback,
-   kBrowserWindowClosed,
- };
-
- struct OutgoingEvent {
-   OutgoingEventKind kind = OutgoingEventKind::kJavaScriptCallback;
-   std::string payload;
- };
-
   struct CallbackTarget;
   struct BrowserWindowCloseTarget;
   struct BrowserWindowExitContext;
@@ -185,8 +169,7 @@ private:
   Status BeginDispatch();
   void EndDispatch();
   Status DispatchOpenRequest(RobloxBrowserServiceOpenRequest request);
-  Status QueueOutgoingEvent(OutgoingEventKind kind, std::string payload);
-  void FinishOutgoingDrain(std::deque<OutgoingEvent> remaining_events);
+  void FinishOutgoingDrain(std::size_t remaining_events);
   Status HandleItemSet(EventKind kind, JNIEnv *env, jstring payload);
   static void ItemSetCallback(void *context, JNIEnv *env, jstring payload);
   static void BrowserWindowExited(void* context);
@@ -203,10 +186,8 @@ private:
   std::array<jobject, 4> connections_{};
   std::array<std::shared_ptr<CallbackTarget>, 4> callback_targets_{};
   std::shared_ptr<BrowserWindowCloseTarget> browser_window_close_target_;
-  std::deque<OutgoingEvent> outgoing_events_;
-  std::size_t outgoing_event_bytes_ = 0;
+  std::size_t outgoing_events_ = 0;
   std::size_t outgoing_drain_events_ = 0;
-  std::size_t outgoing_drain_bytes_ = 0;
   std::size_t in_flight_dispatches_ = 0;
   bool outgoing_drain_active_ = false;
   bool initializing_ = false;

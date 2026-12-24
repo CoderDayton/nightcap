@@ -3,17 +3,15 @@
 #include <string>
 #include <utility>
 
+#include "runtime/status_factories.h"
+
 namespace mocktail {
 namespace runtime {
 namespace {
 
-Status InvalidArgument(const char* message) {
-  return Status::Error(StatusCode::kInvalidArgument, message);
-}
-
 Status CheckJni(JNIEnv* env, const char* operation) {
   if (env == nullptr) {
-    return InvalidArgument("NativeTextBoxInfo reader requires JNIEnv");
+    return Invalid("NativeTextBoxInfo reader requires JNIEnv");
   }
   if (env->ExceptionCheck() == JNI_FALSE) {
     return Status::Ok();
@@ -186,7 +184,7 @@ Status QueryRobloxNativeTextBoxInfo(
     RobloxNativeTextBoxInfoQueryResult* result) {
   if (env == nullptr || native_gl_class == nullptr ||
       native_get_text_box_info == nullptr || result == nullptr) {
-    return InvalidArgument(
+    return Invalid(
         "NativeTextBoxInfo query requires env, class, export and output");
   }
   *result = {};

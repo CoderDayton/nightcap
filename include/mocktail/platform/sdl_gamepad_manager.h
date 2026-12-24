@@ -6,6 +6,7 @@
 #include <map>
 
 #include "mocktail/platform/platform_runtime.h"
+#include "mocktail/status.h"
 
 namespace mocktail {
 namespace platform {

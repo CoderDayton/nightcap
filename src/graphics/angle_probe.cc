@@ -35,9 +35,8 @@ class SharedLibrary final {
   void* handle_ = nullptr;
 };
 
-BackendCapability Unavailable(std::string detail) {
-  return {GraphicsBackendKind::kAngleVulkan, CapabilityState::kUnavailable,
-          std::move(detail)};
+Status Unavailable(std::string detail) {
+  return Status::Error(StatusCode::kUnavailable, std::move(detail));
 }
 
 std::string DlErrorFor(const char* library_kind, const std::string& path) {
@@ -67,7 +66,7 @@ bool HasSymbols(const SharedLibrary& library,
 
 }  // namespace
 
-BackendCapability InspectAngleLibraries(const AngleProbeOptions& options) {
+Status InspectAngleLibraries(const AngleProbeOptions& options) {
   if (options.egl_library_path.empty() || options.gles_library_path.empty()) {
     return Unavailable(
         "pinned ANGLE EGL and GLES library paths are both required");
@@ -110,8 +109,7 @@ BackendCapability InspectAngleLibraries(const AngleProbeOptions& options) {
   if (extension_list.find(" EGL_ANGLE_platform_angle ") == std::string::npos) {
     return Unavailable("EGL library does not support EGL_ANGLE_platform_angle");
   }
-  return {GraphicsBackendKind::kAngleVulkan, CapabilityState::kLoadable,
-          "ANGLE EGL/GLES entry points available"};
+  return Status::Ok();
 }
 
 }  // namespace graphics

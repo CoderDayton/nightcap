@@ -207,11 +207,6 @@ otherwise draws the 3D scene a pixel smaller than the window and stretches it,
 which blurs everything but the UI. Set it to `false` to let Roblox lower the
 resolution when the frame rate drops.
 
-PC profiles compile the app's menus to native code with
-`FFlagDebugLuauCodegenAll`, and turn it off while you are in a game. Setting
-it yourself turns the switching off and your value applies everywhere. See
-[docs/PERFORMANCE.md](docs/PERFORMANCE.md#native-code-in-the-menus).
-
 ```json
 {
   "FFlagExample": "True",

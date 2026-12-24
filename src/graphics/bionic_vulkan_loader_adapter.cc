@@ -32,9 +32,9 @@
 #include "mocktail/graphics/vulkan_object_reuse.h"
 #include "mocktail/graphics/vulkan_driver_pin.h"
 #include "mocktail/graphics/present_mode_policy.h"
+#include "mocktail/graphics/sdl_vulkan_wsi.h"
 #include "mocktail/graphics/vulkan_etc2_emulation.h"
 #include "mocktail/graphics/vulkan_text_overlay_compositor.h"
-#include "mocktail/platform/platform_runtime.h"
 
 extern "C" {
 VKAPI_ATTR VkResult VKAPI_CALL
@@ -272,7 +272,6 @@ struct AdapterState {
 
   std::mutex mutex;
   mocktail::graphics::SdlVulkanWsi host_wsi;
-  mocktail::graphics::AndroidVulkanWsiAdapter android_wsi;
   PFN_vkGetInstanceProcAddr host_get_instance_proc_addr = nullptr;
   std::atomic<PFN_vkGetDeviceProcAddr> host_get_device_proc_addr{nullptr};
   std::vector<DeviceDispatch> device_dispatches;
@@ -617,27 +616,17 @@ bool EnsureInitialized() {
     return false;
   }
 
-  mocktail::platform::NativeWindowDescriptor descriptor;
-  descriptor.surface_api = mocktail::platform::WindowSurfaceApi::kDirectVulkan;
-  descriptor.backend_window = backend_window();
-  mocktail::Status status = state.host_wsi.Initialize(descriptor);
+  const mocktail::Status status =
+      state.host_wsi.Initialize(static_cast<SDL_Window*>(backend_window()));
   if (!status.ok()) {
     std::fprintf(stderr, "  [vulkan] SDL WSI initialization failed: %s\n",
                  status.message().c_str());
-    return false;
-  }
-  status = state.android_wsi.Initialize(&state.host_wsi);
-  if (!status.ok()) {
-    std::fprintf(stderr, "  [vulkan] Android WSI initialization failed: %s\n",
-                 status.message().c_str());
-    state.host_wsi.Shutdown();
     return false;
   }
   state.host_get_instance_proc_addr =
       reinterpret_cast<PFN_vkGetInstanceProcAddr>(
           state.host_wsi.GetInstanceProcAddress());
   if (state.host_get_instance_proc_addr == nullptr) {
-    state.android_wsi.Shutdown();
     state.host_wsi.Shutdown();
     return false;
   }
@@ -2249,7 +2238,9 @@ vkCreateInstance(const VkInstanceCreateInfo* create_info,
   }
   std::vector<std::string> translated;
   const mocktail::Status status =
-      State().android_wsi.TranslateInstanceExtensions(requested, &translated);
+      mocktail::graphics::TranslateAndroidVulkanInstanceExtensions(
+          requested, State().host_wsi.required_instance_extensions(),
+          &translated);
   if (!status.ok()) {
     std::fprintf(stderr, "  [vulkan] instance extension rewrite failed: %s\n",
                  status.message().c_str());
@@ -2412,7 +2403,7 @@ vkDestroyInstance(VkInstance instance, const VkAllocationCallbacks* allocator) {
   } else if (host_destroy != nullptr) {
     const std::uint64_t start_ns = MonotonicNanos();
     if (window_surface != VK_NULL_HANDLE) {
-      State().android_wsi.DestroySurface(instance, window_surface, nullptr);
+      State().host_wsi.DestroySurface(instance, window_surface, nullptr);
     }
     host_destroy(instance, allocator);
     const std::uint64_t elapsed_ms = (MonotonicNanos() - start_ns) / 1000000;
@@ -2427,7 +2418,6 @@ vkDestroyInstance(VkInstance instance, const VkAllocationCallbacks* allocator) {
     --state.active_instance_count;
   }
   if (state.active_instance_count == 0 && state.initialized) {
-    state.android_wsi.Shutdown();
     state.host_wsi.Shutdown();
     state.host_get_instance_proc_addr = nullptr;
     ForgetGameDevices(&state);
@@ -2478,13 +2468,17 @@ VKAPI_ATTR VkResult VKAPI_CALL vkCreateAndroidSurfaceKHR(
                  "Android surface\n");
     return VK_SUCCESS;
   }
-  const auto result = State().android_wsi.CreateAndroidSurface(
-      instance, create_info, allocator, surface);
-  if (result == VK_SUCCESS) {
-    WindowSurface().Store(instance, *surface, allocator);
-    std::fprintf(stderr, "  [vulkan] Android surface mapped to SDL WSI\n");
+  // SDL alone creates the host surface; the guest's native window is ignored.
+  static_cast<void>(create_info);
+  if (surface != nullptr) {
+    *surface = VK_NULL_HANDLE;
   }
-  return static_cast<VkResult>(result);
+  if (!State().host_wsi.CreateSurface(instance, allocator, surface).ok()) {
+    return VK_ERROR_INITIALIZATION_FAILED;
+  }
+  WindowSurface().Store(instance, *surface, allocator);
+  std::fprintf(stderr, "  [vulkan] Android surface mapped to SDL WSI\n");
+  return VK_SUCCESS;
 }
 
 VKAPI_ATTR void VKAPI_CALL
@@ -2508,7 +2502,7 @@ vkDestroySurfaceKHR(VkInstance instance, VkSurfaceKHR surface,
   const auto host_destroy = reinterpret_cast<PFN_vkDestroySurfaceKHR>(
       HostInstanceProc(instance, "vkDestroySurfaceKHR"));
   if (host_destroy == nullptr || !Teardown().Busy()) {
-    State().android_wsi.DestroySurface(instance, surface, allocator);
+    State().host_wsi.DestroySurface(instance, surface, allocator);
     return;
   }
   // Its swapchain is still being destroyed in the background.

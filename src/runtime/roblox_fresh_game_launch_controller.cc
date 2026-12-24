@@ -7,6 +7,8 @@
 #include <utility>
 #include <vector>
 
+#include "runtime/status_factories.h"
+
 namespace mocktail {
 namespace runtime {
 namespace {
@@ -17,22 +19,6 @@ namespace {
 constexpr char kStartGameParamsClass[] =
     "com/roblox/engine/jni/autovalue/AutoValue_StartGameParams";
 constexpr std::size_t kMaximumLaunchFieldBytes = 16 * 1024;
-
-Status Invalid(std::string message) {
-  return Status::Error(StatusCode::kInvalidArgument, std::move(message));
-}
-
-Status Unavailable(std::string message) {
-  return Status::Error(StatusCode::kUnavailable, std::move(message));
-}
-
-Status FailedPrecondition(std::string message) {
-  return Status::Error(StatusCode::kFailedPrecondition, std::move(message));
-}
-
-Status PlatformError(std::string message) {
-  return Status::Error(StatusCode::kPlatformError, std::move(message));
-}
 
 Status CheckJni(JNIEnv* env, const char* operation) {
   if (env == nullptr) {

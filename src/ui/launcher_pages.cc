@@ -29,6 +29,7 @@
 #include "runtime/place_metadata.h"
 #include "runtime/server_history.h"
 #include "runtime/server_status.h"
+#include "ui/alert_dialog.h"
 #include "ui/launcher_model.h"
 #include "ui/settings_model.h"
 #include "mocktail/vr/runtime_manifests.h"
@@ -1295,16 +1296,11 @@ void OnClearResponse(AdwAlertDialog*, const char* response, gpointer user_data) 
 }
 
 void OnClearClicked(GtkButton* button, gpointer user_data) {
-  AdwDialog* question = adw_alert_dialog_new("Clear server history?", nullptr);
-  adw_alert_dialog_set_body(ADW_ALERT_DIALOG(question),
-                            "Nightcap forgets every server in the list, with "
-                            "the codes of private servers.");
-  adw_alert_dialog_add_responses(ADW_ALERT_DIALOG(question), "cancel", "Cancel",
-                                 "clear", "Clear", nullptr);
-  adw_alert_dialog_set_response_appearance(ADW_ALERT_DIALOG(question), "clear",
-                                           ADW_RESPONSE_DESTRUCTIVE);
-  adw_alert_dialog_set_default_response(ADW_ALERT_DIALOG(question), "cancel");
-  adw_alert_dialog_set_close_response(ADW_ALERT_DIALOG(question), "cancel");
+  AdwDialog* question = NewAlertDialog(
+      "Clear server history?",
+      "Nightcap forgets every server in the list, with the codes of private "
+      "servers.",
+      "cancel", "Cancel", "clear", "Clear", ADW_RESPONSE_DESTRUCTIVE, "cancel");
   g_signal_connect(question, "response", G_CALLBACK(OnClearResponse), user_data);
   adw_dialog_present(question, GTK_WIDGET(button));
 }
@@ -1577,15 +1573,9 @@ void OnPlayVr(GtkButton* button, gpointer user_data) {
     launcher->host.play_vr();
     return;
   }
-  AdwDialog* dialog =
-      adw_alert_dialog_new("VR can't start", (missing + ".").c_str());
-  auto* alert = ADW_ALERT_DIALOG(dialog);
-  adw_alert_dialog_add_responses(alert, "close", "Close", "settings",
-                                 "VR settings", nullptr);
-  adw_alert_dialog_set_response_appearance(alert, "settings",
-                                           ADW_RESPONSE_SUGGESTED);
-  adw_alert_dialog_set_default_response(alert, "settings");
-  adw_alert_dialog_set_close_response(alert, "close");
+  AdwDialog* dialog = NewAlertDialog(
+      "VR can't start", (missing + ".").c_str(), "close", "Close", "settings",
+      "VR settings", ADW_RESPONSE_SUGGESTED, "settings");
   g_signal_connect(dialog, "response", G_CALLBACK(OnVrMissingResponse),
                    launcher);
   adw_dialog_present(dialog, GTK_WIDGET(button));

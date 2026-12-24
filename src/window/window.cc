@@ -149,7 +149,6 @@ struct WindowState {
   // Written on the main thread. The render thread reads it to decide whether
   // to ask for the window to be shown.
   std::atomic<bool> visible{false};
-  bool software_window = false;
   bool direct_vulkan = false;
   bool input_test_sequence_queued = false;
   bool fullscreen_readiness_requested = false;
@@ -277,25 +276,6 @@ void ApplyWindowIcon(SDL_Window* window) {
   }
 }
 
-bool TraceFlagEnabled(const char* name) {
-  const char* value = std::getenv(name);
-  return value != nullptr && value[0] != '\0' && std::strcmp(value, "0") != 0;
-}
-
-bool WindowTraceEnabled() {
-  static const bool enabled = TraceFlagEnabled("MOCKTAIL_WINDOW_TRACE") ||
-                              TraceFlagEnabled("MOCKTAIL_TRACE_ALL") ||
-                              TraceFlagEnabled("MOCKTAIL_FULL_TRACE");
-  return enabled;
-}
-
-bool SdlEventTraceEnabled() {
-  static const bool enabled = TraceFlagEnabled("MOCKTAIL_SDL_EVENT_TRACE") ||
-                              TraceFlagEnabled("MOCKTAIL_TRACE_ALL") ||
-                              TraceFlagEnabled("MOCKTAIL_FULL_TRACE");
-  return enabled;
-}
-
 const char* GetEnvNonEmpty(const char* name) {
   if (name == nullptr) {
     return nullptr;
@@ -309,6 +289,19 @@ bool IsEnabledEnv(const char* name) {
   return value != nullptr && std::strcmp(value, "0") != 0;
 }
 
+bool WindowTraceEnabled() {
+  static const bool enabled = IsEnabledEnv("MOCKTAIL_WINDOW_TRACE") ||
+                              IsEnabledEnv("MOCKTAIL_TRACE_ALL") ||
+                              IsEnabledEnv("MOCKTAIL_FULL_TRACE");
+  return enabled;
+}
+
+bool SdlEventTraceEnabled() {
+  static const bool enabled = IsEnabledEnv("MOCKTAIL_SDL_EVENT_TRACE") ||
+                              IsEnabledEnv("MOCKTAIL_TRACE_ALL") ||
+                              IsEnabledEnv("MOCKTAIL_FULL_TRACE");
+  return enabled;
+}
 bool IsDisabledEnv(const char* name) {
   const char* value = GetEnvNonEmpty(name);
   return value != nullptr &&
@@ -629,7 +622,7 @@ GraphicsLibraries FindInstalledAngleLibraries() {
         FileExists(libraries.gles_path.c_str()) &&
         graphics::InspectAngleLibraries(
             {libraries.egl_path, libraries.gles_path})
-                .state == graphics::CapabilityState::kLoadable) {
+            .ok()) {
       return libraries;
     }
   }
@@ -740,10 +733,10 @@ bool ConfigureGraphicsBackendBeforeSDL() {
   }
 
   if (ShouldUseAngleVulkanBackend()) {
-    const auto capability =
+    const Status status =
         graphics::InspectAngleLibraries({egl_library, gles_library});
-    if (capability.state != graphics::CapabilityState::kLoadable) {
-      SDL_SetError("ANGLE unavailable: %s", capability.detail.c_str());
+    if (!status.ok()) {
+      SDL_SetError("ANGLE unavailable: %s", status.message().c_str());
       fprintf(stderr, "  [window] %s\n", SDL_GetError());
       return false;
     }
@@ -845,7 +838,7 @@ bool ConfigureGraphicsBackendAfterSDLInit() {
       fprintf(stderr, "  [window] SDL_GL_LoadLibrary(%s) succeeded\n",
               gles_library);
     }
-    if (WindowTraceEnabled() || TraceFlagEnabled("MOCKTAIL_EGL_TRACE")) {
+    if (WindowTraceEnabled() || IsEnabledEnv("MOCKTAIL_EGL_TRACE")) {
       EnableEglErrorLogging();
     }
   }
@@ -1074,7 +1067,6 @@ bool CreateSoftwareWaitingWindow(int width, int height, const char* title) {
   ApplyRestoredWindowPosition();
   ApplyRestoredWindowMaximization(g_state.sdl_window, presentation);
 
-  g_state.software_window = true;
   fprintf(stderr, "  [window] software SDL waiting window created (%dx%d)\n",
           width, height);
   ResolveNativeWindowHandle();
@@ -1248,14 +1240,18 @@ bool Init(int width, int height, const char* title) {
     // SDL_SyncWindow can time out there while waiting for an unrelated WM
     // state request (notably restored maximization) even though the native
     // window is already valid for Vulkan WSI.
-    if (!SDL_ShowWindow(g_state.sdl_window)) {
-      fprintf(stderr, "  [window] SDL_ShowWindow failed: %s\n", SDL_GetError());
+    const auto destroy_window = [] {
       SDL_DestroyWindow(g_state.sdl_window);
       g_state.sdl_window = nullptr;
       SDL_Quit();
+      g_state.native_window = nullptr;
       g_state.direct_vulkan = false;
       g_state.initialised = false;
       return false;
+    };
+    if (!SDL_ShowWindow(g_state.sdl_window)) {
+      fprintf(stderr, "  [window] SDL_ShowWindow failed: %s\n", SDL_GetError());
+      return destroy_window();
     }
     const char* active_video_driver = SDL_GetCurrentVideoDriver();
     if (DirectVulkanWindowRequiresInitialSync(
@@ -1292,26 +1288,14 @@ bool Init(int width, int height, const char* title) {
     if (!g_present_lifecycle.Activate()) {
       fprintf(stderr, "  [window] host present lifecycle is already active\n");
       g_present_lifecycle.Deactivate();
-      SDL_DestroyWindow(g_state.sdl_window);
-      g_state.sdl_window = nullptr;
-      SDL_Quit();
-      g_state.native_window = nullptr;
-      g_state.direct_vulkan = false;
-      g_state.initialised = false;
-      return false;
+      return destroy_window();
     }
     if (!g_vulkan_surface_recovery_gate.Activate()) {
       fprintf(stderr,
               "  [window] direct Vulkan surface recovery is already active\n");
       g_vulkan_surface_recovery_gate.Deactivate();
       g_present_lifecycle.Deactivate();
-      SDL_DestroyWindow(g_state.sdl_window);
-      g_state.sdl_window = nullptr;
-      SDL_Quit();
-      g_state.native_window = nullptr;
-      g_state.direct_vulkan = false;
-      g_state.initialised = false;
-      return false;
+      return destroy_window();
     }
     if (!g_vulkan_present_progress_gate.Activate()) {
       fprintf(stderr,
@@ -1319,25 +1303,13 @@ bool Init(int width, int height, const char* title) {
       g_vulkan_present_progress_gate.Deactivate();
       g_vulkan_surface_recovery_gate.Deactivate();
       g_present_lifecycle.Deactivate();
-      SDL_DestroyWindow(g_state.sdl_window);
-      g_state.sdl_window = nullptr;
-      SDL_Quit();
-      g_state.native_window = nullptr;
-      g_state.direct_vulkan = false;
-      g_state.initialised = false;
-      return false;
+      return destroy_window();
     }
     if (!ActivateWindowEventLifecycles()) {
       g_vulkan_present_progress_gate.Deactivate();
       g_vulkan_surface_recovery_gate.Deactivate();
       g_present_lifecycle.Deactivate();
-      SDL_DestroyWindow(g_state.sdl_window);
-      g_state.sdl_window = nullptr;
-      SDL_Quit();
-      g_state.native_window = nullptr;
-      g_state.direct_vulkan = false;
-      g_state.initialised = false;
-      return false;
+      return destroy_window();
     }
     return true;
   }
@@ -1387,12 +1359,10 @@ bool Init(int width, int height, const char* title) {
     window_flags |= SDL_WINDOW_HIDDEN;
   }
 
-  g_state.sdl_window = SDL_CreateWindow(title ? title : "Mocktail — Roblox",
-                                        width, height, window_flags);
-  if (!g_state.sdl_window) {
-    fprintf(stderr, "  [window] SDL_CreateWindow failed: %s\n", SDL_GetError());
+  // Called with no window or context left.
+  const auto fall_back = [&](const char* failed_step) {
     if (RetryWithAutoAngleFallback(requested_width, requested_height, title,
-                                   "SDL_CreateWindow")) {
+                                   failed_step)) {
       return true;
     }
     if (IsDisabledEnv("MOCKTAIL_SOFTWARE_WINDOW_FALLBACK")) {
@@ -1400,6 +1370,13 @@ bool Init(int width, int height, const char* title) {
       return false;
     }
     return CreateSoftwareWaitingWindow(width, height, title);
+  };
+
+  g_state.sdl_window = SDL_CreateWindow(title ? title : "Mocktail — Roblox",
+                                        width, height, window_flags);
+  if (!g_state.sdl_window) {
+    fprintf(stderr, "  [window] SDL_CreateWindow failed: %s\n", SDL_GetError());
+    return fall_back("SDL_CreateWindow");
   }
   ApplyWindowIcon(g_state.sdl_window);
   ApplyMinimumWindowSize(g_state.sdl_window);
@@ -1421,15 +1398,7 @@ bool Init(int width, int height, const char* title) {
             SDL_GetError());
     SDL_DestroyWindow(g_state.sdl_window);
     g_state.sdl_window = nullptr;
-    if (RetryWithAutoAngleFallback(requested_width, requested_height, title,
-                                   "SDL_GL_CreateContext")) {
-      return true;
-    }
-    if (IsDisabledEnv("MOCKTAIL_SOFTWARE_WINDOW_FALLBACK")) {
-      SDL_Quit();
-      return false;
-    }
-    return CreateSoftwareWaitingWindow(width, height, title);
+    return fall_back("SDL_GL_CreateContext");
   }
 
   if (!SDL_GL_MakeCurrent(g_state.sdl_window, sdl_context)) {
@@ -1438,15 +1407,7 @@ bool Init(int width, int height, const char* title) {
     SDL_GL_DestroyContext(sdl_context);
     SDL_DestroyWindow(g_state.sdl_window);
     g_state.sdl_window = nullptr;
-    if (RetryWithAutoAngleFallback(requested_width, requested_height, title,
-                                   "SDL_GL_MakeCurrent")) {
-      return true;
-    }
-    if (IsDisabledEnv("MOCKTAIL_SOFTWARE_WINDOW_FALLBACK")) {
-      SDL_Quit();
-      return false;
-    }
-    return CreateSoftwareWaitingWindow(width, height, title);
+    return fall_back("SDL_GL_MakeCurrent");
   }
   if (WindowTraceEnabled()) {
     fprintf(stderr, "  [window] SDL_GL_MakeCurrent succeeded (context=%p)\n",
@@ -1473,15 +1434,7 @@ bool Init(int width, int height, const char* title) {
     SDL_GL_DestroyContext(sdl_context);
     SDL_DestroyWindow(g_state.sdl_window);
     g_state.sdl_window = nullptr;
-    if (RetryWithAutoAngleFallback(requested_width, requested_height, title,
-                                   "OpenGL ES version check")) {
-      return true;
-    }
-    if (IsDisabledEnv("MOCKTAIL_SOFTWARE_WINDOW_FALLBACK")) {
-      SDL_Quit();
-      return false;
-    }
-    return CreateSoftwareWaitingWindow(width, height, title);
+    return fall_back("OpenGL ES version check");
   }
 
   g_state.egl_display = SDL_EGL_GetCurrentDisplay();
@@ -1501,15 +1454,7 @@ bool Init(int width, int height, const char* title) {
     g_state.egl_config = nullptr;
     g_state.egl_surface = nullptr;
     g_state.egl_context = nullptr;
-    if (RetryWithAutoAngleFallback(requested_width, requested_height, title,
-                                   "SDL_EGL handle query")) {
-      return true;
-    }
-    if (IsDisabledEnv("MOCKTAIL_SOFTWARE_WINDOW_FALLBACK")) {
-      SDL_Quit();
-      return false;
-    }
-    return CreateSoftwareWaitingWindow(width, height, title);
+    return fall_back("SDL_EGL handle query");
   }
   if (!AttachVrEgl()) {
     SDL_GL_DestroyContext(sdl_context);
@@ -2011,8 +1956,6 @@ void ApplyShowWindowRequest() {
   fprintf(stderr, "  [window] shown on first Roblox frame\n");
 }
 
-extern "C" void mocktail_window_show_if_hidden() { ShowIfHidden(); }
-
 extern "C" bool mocktail_window_swap_buffers() { return SwapBuffers(); }
 
 extern "C" bool mocktail_window_set_swap_interval(int interval) {
@@ -2023,10 +1966,6 @@ extern "C" bool mocktail_window_make_current() { return MakeCurrentOnThread(); }
 
 extern "C" bool mocktail_window_release_current() {
   return ReleaseCurrentOnThread();
-}
-
-extern "C" bool mocktail_window_has_presented_frame() {
-  return HasPresentedFrame();
 }
 
 extern "C" bool nightcap_window_app_exiting() {
@@ -2083,6 +2022,30 @@ bool SetSwapInterval(int interval) {
   }
   return true;
 }
+
+namespace {
+
+void RecordResizePresent(const char* backend, int frame) {
+  if (g_resize_readiness_gate == nullptr) {
+    return;
+  }
+  const WindowResizeReadinessState before =
+      g_resize_readiness_gate->Snapshot().state;
+  const Status status =
+      g_resize_readiness_gate->RecordPresent(static_cast<uint64_t>(frame));
+  if (!status.ok()) {
+    fprintf(stderr, "  [resize] present evidence rejected: %s\n",
+            status.message().c_str());
+  } else if (before == WindowResizeReadinessState::kSurfaceCommitted &&
+             g_resize_readiness_gate->Snapshot().state ==
+                 WindowResizeReadinessState::kPostRebindPresented) {
+    fprintf(stderr,
+            "  [resize] post-rebind host present backend=%s frame=%d\n",
+            backend, frame);
+  }
+}
+
+}  // namespace
 
 bool SwapBuffers() {
   auto present_scope = g_present_lifecycle.EnterPresent();
@@ -2141,24 +2104,7 @@ bool SwapBuffers() {
   const int swap_count =
       g_real_swap_count.fetch_add(1, std::memory_order_relaxed) + 1;
   const uint64_t now_ticks_ns = SDL_GetTicksNS();
-  WindowResizeReadinessState resize_state_before =
-      WindowResizeReadinessState::kDisabled;
-  if (g_resize_readiness_gate != nullptr) {
-    resize_state_before = g_resize_readiness_gate->Snapshot().state;
-    const Status resize_status = g_resize_readiness_gate->RecordPresent(
-        static_cast<uint64_t>(swap_count));
-    if (!resize_status.ok()) {
-      fprintf(stderr, "  [resize] present evidence rejected: %s\n",
-              resize_status.message().c_str());
-    } else if (resize_state_before ==
-                   WindowResizeReadinessState::kSurfaceCommitted &&
-               g_resize_readiness_gate->Snapshot().state ==
-                   WindowResizeReadinessState::kPostRebindPresented) {
-      fprintf(stderr,
-              "  [resize] post-rebind host present backend=opengl frame=%d\n",
-              swap_count);
-    }
-  }
+  RecordResizePresent("opengl", swap_count);
   RecordFirstPresentTime(swap_count);
   present_scope.NotifyObserver(static_cast<uint64_t>(swap_count));
   ShowIfHidden();
@@ -2191,24 +2137,7 @@ void NoteVulkanPresent() {
   g_vulkan_present_progress_gate.NotifyFramePresented(
       now_ticks_ns, static_cast<uint64_t>(present_count),
       SDL_GetCurrentThreadID());
-  WindowResizeReadinessState resize_state_before =
-      WindowResizeReadinessState::kDisabled;
-  if (g_resize_readiness_gate != nullptr) {
-    resize_state_before = g_resize_readiness_gate->Snapshot().state;
-    const Status resize_status = g_resize_readiness_gate->RecordPresent(
-        static_cast<uint64_t>(present_count));
-    if (!resize_status.ok()) {
-      fprintf(stderr, "  [resize] present evidence rejected: %s\n",
-              resize_status.message().c_str());
-    } else if (resize_state_before ==
-                   WindowResizeReadinessState::kSurfaceCommitted &&
-               g_resize_readiness_gate->Snapshot().state ==
-                   WindowResizeReadinessState::kPostRebindPresented) {
-      fprintf(stderr,
-              "  [resize] post-rebind host present backend=vulkan frame=%d\n",
-              present_count);
-    }
-  }
+  RecordResizePresent("vulkan", present_count);
   RecordFirstPresentTime(present_count);
   present_scope.NotifyObserver(static_cast<uint64_t>(present_count));
   ShowIfHidden();
@@ -2291,14 +2220,8 @@ extern "C" void mocktail_window_note_vulkan_surface_out_of_date() {
 }
 
 bool ShouldIgnoreCloseRequest() {
-  const char* explicit_ignore = std::getenv("MOCKTAIL_IGNORE_WINDOW_CLOSE");
-  if (explicit_ignore && explicit_ignore[0] != '\0' &&
-      std::strcmp(explicit_ignore, "0") != 0) {
-    return true;
-  }
-  const char* keepalive_ms = std::getenv("MOCKTAIL_KEEPALIVE_MS");
-  return keepalive_ms && keepalive_ms[0] != '\0' &&
-         std::strcmp(keepalive_ms, "0") != 0;
+  return IsEnabledEnv("MOCKTAIL_IGNORE_WINDOW_CLOSE") ||
+         IsEnabledEnv("MOCKTAIL_KEEPALIVE_MS");
 }
 
 void MaybeQueueInputReadinessSequence() {
@@ -3009,7 +2932,6 @@ void Shutdown() {
   g_state.egl_swap_interval = nullptr;
   g_state.min_swap_interval = 1;
   g_state.max_swap_interval = 1;
-  g_state.software_window = false;
   g_state.direct_vulkan = false;
   g_state.display_refresh = {};
   g_state.input_test_sequence_queued = false;

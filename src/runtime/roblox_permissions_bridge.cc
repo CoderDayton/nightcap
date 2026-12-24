@@ -2,10 +2,11 @@
 
 #include <nlohmann/json.hpp>
 
+#include "runtime/message_bus_json.h"
+
 namespace mocktail {
 namespace runtime {
 namespace {
-constexpr std::size_t kMaximumJsonBytes = 64 * 1024;
 constexpr std::size_t kMaximumFeatures = 64;
 constexpr char kMicrophone[] = "MICROPHONE_ACCESS";
 constexpr char kLocalNetwork[] = "LOCAL_NETWORK";
@@ -15,30 +16,6 @@ struct Response {
   jint code = 0;
   const char* outcome = "DENIED";
 };
-
-bool HasBoundedDepth(const std::string& json) {
-  int depth = 0;
-  bool quoted = false;
-  bool escaped = false;
-  for (const char ch : json) {
-    if (quoted) {
-      if (escaped)
-        escaped = false;
-      else if (ch == '\\')
-        escaped = true;
-      else if (ch == '"')
-        quoted = false;
-    } else if (ch == '"') {
-      quoted = true;
-    } else if (ch == '{' || ch == '[') {
-      if (++depth > 8)
-        return false;
-    } else if (ch == '}' || ch == ']') {
-      --depth;
-    }
-  }
-  return true;  // Syntax is checked by the JSON parser below.
-}
 
 Response Answer(JNIEnv* env, jstring message, std::size_t method,
                 bool microphone_enabled) {
@@ -51,27 +28,14 @@ Response Answer(JNIEnv* env, jstring message, std::size_t method,
                : nlohmann::json{{"status", "DENIED"},
                                 {"missingPermissions", {kMicrophone}}},
       13, "invalid_request"};
-  if (!message)
-    return rejected;
-  const jsize size = env->GetStringUTFLength(message);
-  if (size <= 0 || static_cast<std::size_t>(size) > kMaximumJsonBytes) {
-    return rejected;
-  }
-  const char* bytes = env->GetStringUTFChars(message, nullptr);
-  if (!bytes)
-    return rejected;
-  const std::string owned(bytes, static_cast<std::size_t>(size));
-  env->ReleaseStringUTFChars(message, bytes);
-  if (!HasBoundedDepth(owned))
-    return rejected;
-  const auto request = nlohmann::json::parse(owned, nullptr, false);
-  if (!request.is_object())
+  const auto request = ParseJsonMessage(env, message);
+  if (!request)
     return rejected;
   if (support) {
     return {{{"permissions", {kMicrophone, kLocalNetwork}}}, 0, "supported"};
   }
-  const auto features = request.find("permissions");
-  if (features == request.end() || !features->is_array() ||
+  const auto features = request->find("permissions");
+  if (features == request->end() || !features->is_array() ||
       features->size() > kMaximumFeatures) {
     return rejected;
   }
@@ -106,31 +70,21 @@ Response Answer(JNIEnv* env, jstring message, std::size_t method,
 
 }  // namespace
 
-RobloxPermissionsBridge::RobloxPermissionsBridge(
+std::unique_ptr<RobloxMessageBusRequestBridge> MakeRobloxPermissionsBridge(
     JniEnvironmentProvider environment,
     RobloxPermissionsMessageBusSymbols symbols,
-    RobloxPermissionsMessageBusObjects objects, bool microphone_enabled)
-    : bridge_(std::make_unique<RobloxMessageBusRequestBridge>(
-          environment, symbols, objects, "PermissionsProtocol",
-          std::vector<std::string>{"SupportsPermissions", "HasPermissions",
-                                   "PermissionsRequest",
-                                   "ShouldShowPermissionUpsell",
-                                   "ShouldShowRequestPermissionRationale"},
-          [microphone_enabled](JNIEnv* env, jstring message,
-                               std::size_t method) {
-            auto response = Answer(env, message, method, microphone_enabled);
-            return RobloxMessageBusReply{response.body.dump(), response.code,
-                                         response.outcome};
-          })) {}
-
-RobloxPermissionsBridge::~RobloxPermissionsBridge() = default;
-
-Status RobloxPermissionsBridge::Initialize() {
-  return bridge_->Initialize();
-}
-
-Status RobloxPermissionsBridge::Shutdown() {
-  return bridge_->Shutdown();
+    RobloxPermissionsMessageBusObjects objects, bool microphone_enabled) {
+  return std::make_unique<RobloxMessageBusRequestBridge>(
+      environment, symbols, objects, "PermissionsProtocol",
+      std::vector<std::string>{"SupportsPermissions", "HasPermissions",
+                               "PermissionsRequest",
+                               "ShouldShowPermissionUpsell",
+                               "ShouldShowRequestPermissionRationale"},
+      [microphone_enabled](JNIEnv* env, jstring message, std::size_t method) {
+        auto response = Answer(env, message, method, microphone_enabled);
+        return RobloxMessageBusReply{response.body.dump(), response.code,
+                                     response.outcome};
+      });
 }
 }  // namespace runtime
 }  // namespace mocktail

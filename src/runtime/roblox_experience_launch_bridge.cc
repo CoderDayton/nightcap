@@ -7,6 +7,8 @@
 #include <string>
 #include <utility>
 
+#include "runtime/status_factories.h"
+
 namespace mocktail {
 namespace runtime {
 namespace {
@@ -15,18 +17,6 @@ constexpr char kExperienceProtocolClass[] =
     "com/roblox/universalapp/experience/JNIExperienceProtocol";
 constexpr char kConnectionPointerField[] = "f10205a";
 constexpr std::size_t kMaximumLaunchStringBytes = 16 * 1024;
-
-Status Invalid(std::string message) {
-  return Status::Error(StatusCode::kInvalidArgument, std::move(message));
-}
-
-Status Unavailable(std::string message) {
-  return Status::Error(StatusCode::kUnavailable, std::move(message));
-}
-
-Status FailedPrecondition(std::string message) {
-  return Status::Error(StatusCode::kFailedPrecondition, std::move(message));
-}
 
 Status ReadOptionalInteger(const nlohmann::json &object, const char *name,
                            int64_t *value) {

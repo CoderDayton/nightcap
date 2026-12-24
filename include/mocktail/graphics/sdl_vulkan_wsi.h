@@ -9,7 +9,6 @@
 #include <string>
 #include <vector>
 
-#include "mocktail/platform/platform_runtime.h"
 #include "mocktail/status.h"
 
 namespace mocktail {
@@ -25,8 +24,7 @@ class SdlVulkanWsi final {
   SdlVulkanWsi(const SdlVulkanWsi&) = delete;
   SdlVulkanWsi& operator=(const SdlVulkanWsi&) = delete;
 
-  Status Initialize(const platform::NativeWindowDescriptor& window,
-                    const std::string& vulkan_loader_path = std::string());
+  Status Initialize(SDL_Window* window);
   void Shutdown();
   bool IsInitialized() const { return initialized_; }
 
@@ -42,7 +40,7 @@ class SdlVulkanWsi final {
                       const VkAllocationCallbacks* allocator) const;
 
  private:
-  void* sdl_window_ = nullptr;
+  SDL_Window* sdl_window_ = nullptr;
   std::vector<std::string> required_instance_extensions_;
   bool initialized_ = false;
 };

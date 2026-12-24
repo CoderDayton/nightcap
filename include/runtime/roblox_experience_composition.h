@@ -267,8 +267,8 @@ class RobloxExperienceComposition final {
   std::unique_ptr<RobloxExperienceLaunchBridge> bridge_;
   std::unique_ptr<RobloxWebViewBridge> web_view_bridge_;
   std::unique_ptr<RobloxBrowserServiceBridge> browser_service_bridge_;
-  std::unique_ptr<RobloxPermissionsBridge> permissions_bridge_;
-  std::unique_ptr<RobloxCallProtocolBridge> call_protocol_bridge_;
+  std::unique_ptr<RobloxMessageBusRequestBridge> permissions_bridge_;
+  std::unique_ptr<RobloxMessageBusRequestBridge> call_protocol_bridge_;
   std::unique_ptr<RobloxHapticProtocolBridge> haptic_protocol_bridge_;
   // Optional: a payload without the AccountProtocol entrypoints still starts.
   std::unique_ptr<RobloxAccountBridge> account_bridge_;

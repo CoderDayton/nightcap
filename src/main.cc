@@ -51,7 +51,6 @@
 #include "runtime/game_mode.h"
 #include "runtime/graphics_launch_policy.h"
 #include "runtime/launcher.h"
-#include "runtime/luau_codegen_switch.h"
 #include "runtime/memory_limit.h"
 #include "runtime/owned_pthread.h"
 #include "runtime/payload_update_preflight.h"
@@ -843,13 +842,10 @@ int main(int argc, char* argv[]) {
   // Normalize inherited process state before bootstrap or helpers can create
   // threads. Keep research/canary resource limits under their caller's control.
   const std::string process_launch_diagnostics =
-      command_line.options.mode == mocktail::runtime::CommandMode::kRun
-          ? mocktail::runtime::ApplyInteractiveProcessLaunchPolicy()
-          : std::string{};
+      mocktail::runtime::ApplyInteractiveProcessLaunchPolicy();
   std::string command_line_error;
-  if (!mocktail::runtime::ApplySupportedLaunchPolicy(
-          command_line.options.mode == mocktail::runtime::CommandMode::kRun,
-          &command_line_error)) {
+  if (!mocktail::runtime::ApplySupportedLaunchPolicy(true,
+                                                     &command_line_error)) {
     std::cerr << "[FATAL] " << command_line_error << '\n';
     return EXIT_FAILURE;
   }
@@ -915,8 +911,7 @@ int main(int argc, char* argv[]) {
   }
   mocktail::runtime::SessionLog session_log;
   mocktail::runtime::FailureSupportBundleGuard support_bundle_guard(
-      environment, paths,
-      command_line.options.mode == mocktail::runtime::CommandMode::kRun);
+      environment, paths, true);
   std::optional<mocktail::runtime::SingleInstanceLock> instance_lock;
   ExternalLaunchBrokerScope external_launch_broker;
   mocktail::runtime::ExternalLaunchBrokerOptions broker_options;
@@ -927,7 +922,7 @@ int main(int argc, char* argv[]) {
                  "canary\n";
     return EXIT_FAILURE;
   }
-  if (command_line.options.mode == mocktail::runtime::CommandMode::kRun) {
+  {
     instance_lock.emplace(
         mocktail::runtime::SingleInstanceLock::AcquireForLaunch(environment,
                                                                 paths));
@@ -967,7 +962,7 @@ int main(int argc, char* argv[]) {
         &*instance_lock);
   }
   std::optional<mocktail::runtime::SingleInstanceLock> roblox_data_lock;
-  if (command_line.options.mode == mocktail::runtime::CommandMode::kRun) {
+  {
     std::error_code lock_directory_error;
     std::filesystem::create_directories(paths.android_runtime_root(),
                                         lock_directory_error);
@@ -1013,10 +1008,8 @@ int main(int argc, char* argv[]) {
   if (!config_bootstrap) {
     std::cerr << "[FATAL] Cannot prepare " << paths.config_file() << ": "
               << config_bootstrap.error << '\n';
-    if (command_line.options.mode == mocktail::runtime::CommandMode::kRun) {
-      (void)mocktail::runtime::ShowFailureDialog(
-          environment, "Nightcap could not prepare its configuration.");
-    }
+    (void)mocktail::runtime::ShowFailureDialog(
+        environment, "Nightcap could not prepare its configuration.");
     return EXIT_FAILURE;
   }
   const std::shared_ptr<const mocktail::runtime::Environment> unexported =
@@ -1030,10 +1023,8 @@ int main(int argc, char* argv[]) {
   if (!runtime_config) {
     std::cerr << "[FATAL] Cannot load " << paths.config_file() << ": "
               << runtime_config.error << '\n';
-    if (command_line.options.mode == mocktail::runtime::CommandMode::kRun) {
-      (void)mocktail::runtime::ShowFailureDialog(
-          environment, "Nightcap could not load its configuration.");
-    }
+    (void)mocktail::runtime::ShowFailureDialog(
+        environment, "Nightcap could not load its configuration.");
     return EXIT_FAILURE;
   }
   for (const mocktail::runtime::IgnoredConfigKey& ignored :
@@ -1041,8 +1032,7 @@ int main(int argc, char* argv[]) {
     std::cerr << "  [config] ignoring " << ignored.key
               << ", which this version cannot use: " << ignored.reason << '\n';
   }
-  if (command_line.options.mode == mocktail::runtime::CommandMode::kRun &&
-      runtime_config.config.vr_mode() == mocktail::runtime::VrMode::kAuto) {
+  if (runtime_config.config.vr_mode() == mocktail::runtime::VrMode::kAuto) {
     std::error_code self_error;
     const std::filesystem::path self =
         std::filesystem::read_symlink("/proc/self/exe", self_error);
@@ -1110,8 +1100,7 @@ int main(int argc, char* argv[]) {
       return EXIT_FAILURE;
     }
   }
-  if (command_line.options.mode == mocktail::runtime::CommandMode::kRun &&
-      runtime_config.config.has_unsafe_detached_thread_overrides()) {
+  if (runtime_config.config.has_unsafe_detached_thread_overrides()) {
     std::cerr << "[FATAL] Unsupported detached legacy thread overrides:\n";
     for (const std::string& name :
          runtime_config.config.unsafe_detached_thread_overrides()) {
@@ -1125,22 +1114,20 @@ int main(int argc, char* argv[]) {
         "overrides enabled.");
     return EXIT_FAILURE;
   }
-  if (command_line.options.mode == mocktail::runtime::CommandMode::kRun &&
-      !mocktail::runtime::ApplyGraphicsLaunchPolicy(&runtime_config.config,
-                                                     &command_line_error)) {
+  if (!mocktail::runtime::ApplyGraphicsLaunchPolicy(&runtime_config.config,
+                                                    &command_line_error)) {
     std::cerr << "[FATAL] " << command_line_error << '\n';
     return EXIT_FAILURE;
   }
   mocktail::runtime::FailureDialogMonitor failure_dialog;
   mocktail::runtime::MemoryLimitWatchdog memory_limit_watchdog;
   const bool use_memory_limit =
-      command_line.options.mode == mocktail::runtime::CommandMode::kRun &&
       runtime_config.config.performance().memory_limit_enabled();
   const std::uint64_t memory_limit_bytes =
       use_memory_limit
           ? runtime_config.config.performance().memory_limit_bytes()
           : 0;
-  if (command_line.options.mode == mocktail::runtime::CommandMode::kRun) {
+  {
     session_log = mocktail::runtime::SessionLog::Start(
         environment, paths, process_started_at);
     if (session_log) {
@@ -1186,7 +1173,7 @@ int main(int argc, char* argv[]) {
     std::cout << "  [network] Roblox trusts " << *runtime_config.config.ca_bundle()
               << " instead of its built-in CAs\n";
   }
-  if (command_line.options.mode == mocktail::runtime::CommandMode::kRun) {
+  {
     if (const std::optional<int> framerate_cap =
             mocktail::runtime::RobloxSettingsFramerateCap(
                 runtime_config.config.frame_rate())) {
@@ -1217,8 +1204,7 @@ int main(int argc, char* argv[]) {
     std::cout << "  [runtime] created first-run configuration: "
               << paths.config_file() << '\n';
   }
-  if (command_line.options.mode == mocktail::runtime::CommandMode::kRun &&
-      runtime_config.config.use_system_proxy()) {
+  if (runtime_config.config.use_system_proxy()) {
     if (runtime_config.config.network_proxy().has_value()) {
       std::cout << "  [network] system proxy="
                 << mocktail::runtime::BuildNetworkProxyUrl(
@@ -1228,17 +1214,15 @@ int main(int argc, char* argv[]) {
       std::cout << "  [network] system proxy=direct\n";
     }
   }
-  if (command_line.options.mode == mocktail::runtime::CommandMode::kRun) {
-    std::cout << "  [runtime] graphics backend="
-              << runtime_config.config.graphics_backend_name()
-              << (runtime_config.config.graphics_backend() ==
-                          mocktail::runtime::GraphicsBackend::kSystem
-                      ? " (EGL/OpenGL ES)"
-                      : "")
-              << '\n';
-    ConfigureLinuxulatorAudio(paths);
-    WarnAboutLinuxulatorShadowHome(environment);
-  }
+  std::cout << "  [runtime] graphics backend="
+            << runtime_config.config.graphics_backend_name()
+            << (runtime_config.config.graphics_backend() ==
+                        mocktail::runtime::GraphicsBackend::kSystem
+                    ? " (EGL/OpenGL ES)"
+                    : "")
+            << '\n';
+  ConfigureLinuxulatorAudio(paths);
+  WarnAboutLinuxulatorShadowHome(environment);
 
   // Register before starting helper processes or loading the Android payload.
   // libgamemode caches its shared
@@ -1246,9 +1230,7 @@ int main(int argc, char* argv[]) {
   const mocktail::runtime::GameModePolicy game_mode_policy =
       runtime_config.config.performance().game_mode;
   mocktail::runtime::GameModeSession game_mode_session =
-      command_line.options.mode == mocktail::runtime::CommandMode::kRun
-          ? mocktail::runtime::GameModeSession::Start(game_mode_policy)
-          : mocktail::runtime::GameModeSession();
+      mocktail::runtime::GameModeSession::Start(game_mode_policy);
   switch (game_mode_session.state()) {
     case mocktail::runtime::GameModeSessionState::kActive:
       std::cout << "  [gamemode] performance request active\n";
@@ -1273,22 +1255,17 @@ int main(int argc, char* argv[]) {
       }
       break;
     case mocktail::runtime::GameModeSessionState::kDisabled:
-      if (command_line.options.mode == mocktail::runtime::CommandMode::kRun) {
-        std::cout << "  [gamemode] disabled by runtime policy\n";
-      }
+      std::cout << "  [gamemode] disabled by runtime policy\n";
       break;
     case mocktail::runtime::GameModeSessionState::kStopped:
     case mocktail::runtime::GameModeSessionState::kStopFailed:
       break;
   }
-  if (command_line.options.mode == mocktail::runtime::CommandMode::kRun) {
-    failure_dialog = mocktail::runtime::FailureDialogMonitor::Start(
-        environment,
-        "Nightcap could not start Roblox.");
-    failure_dialog.SetLogFolder(paths.logs_root() / "sessions");
-    if (session_log) {
-      failure_dialog.SetSessionLog(session_log.path());
-    }
+  failure_dialog = mocktail::runtime::FailureDialogMonitor::Start(
+      environment, "Nightcap could not start Roblox.");
+  failure_dialog.SetLogFolder(paths.logs_root() / "sessions");
+  if (session_log) {
+    failure_dialog.SetSessionLog(session_log.path());
   }
   if (use_memory_limit) {
     if (!memory_limit_watchdog.Start(memory_limit_bytes, &command_line_error)) {
@@ -1320,8 +1297,7 @@ int main(int argc, char* argv[]) {
               << adjacent_assets << '\n';
   }
   mocktail::runtime::BackgroundPayloadUpdate background_update;
-  if (command_line.options.mode == mocktail::runtime::CommandMode::kRun &&
-      uses_managed_payload) {
+  if (uses_managed_payload) {
     if (setenv("MOCKTAIL_GRAPHICS_BACKEND",
                runtime_config.config.graphics_backend_name().c_str(), 1) != 0) {
       std::cerr << "[FATAL] Cannot configure the Roblox update graphics backend\n";
@@ -1372,19 +1348,17 @@ int main(int argc, char* argv[]) {
     std::cerr << "[FATAL] " << command_line_error << '\n';
     return EXIT_FAILURE;
   }
-  if (command_line.options.mode == mocktail::runtime::CommandMode::kRun) {
-    const mocktail::Status window_state_status =
-        mocktail::window::ConfigureWindowStatePersistence(paths.state_root() /
-                                                          "window-state.json");
-    if (!window_state_status.ok()) {
-      std::cerr << "[FATAL] Cannot configure window state persistence: "
-                << window_state_status.message() << '\n';
-      return EXIT_FAILURE;
-    }
+  const mocktail::Status window_state_status =
+      mocktail::window::ConfigureWindowStatePersistence(paths.state_root() /
+                                                        "window-state.json");
+  if (!window_state_status.ok()) {
+    std::cerr << "[FATAL] Cannot configure window state persistence: "
+              << window_state_status.message() << '\n';
+    return EXIT_FAILURE;
   }
   std::filesystem::path app_storage_file;
   std::vector<mocktail::runtime::OtaPatchSeed> ota_patches;
-  if (command_line.options.mode == mocktail::runtime::CommandMode::kRun) {
+  {
     const mocktail::runtime::InputCapabilityConfig& input =
         runtime_config.config.input_capabilities();
     const std::string platform_profile =
@@ -1486,23 +1460,20 @@ int main(int argc, char* argv[]) {
     std::cerr << "[FATAL] " << command_line_error << '\n';
     return EXIT_FAILURE;
   }
-  if (command_line.options.mode == mocktail::runtime::CommandMode::kRun &&
-      !environment.HasNonEmpty("MOCKTAIL_NATIVE_SET_DEFAULT_POLICY_FILE") &&
+  if (!environment.HasNonEmpty("MOCKTAIL_NATIVE_SET_DEFAULT_POLICY_FILE") &&
       setenv("MOCKTAIL_NATIVE_SET_DEFAULT_POLICY_FILE", "1", 1) != 0) {
     std::cerr << "[FATAL] Cannot enable Roblox default app-policy file\n";
     return EXIT_FAILURE;
   }
-  if (command_line.options.mode == mocktail::runtime::CommandMode::kRun) {
-    std::cout << "  [runtime] device profile="
-              << runtime_config.config.device_profile().name << " class="
-              << mocktail::runtime::DeviceClassName(
-                     runtime_config.config.device_profile().device_class)
-              << " model=\""
-              << runtime_config.config.device_profile().display_name << "\"\n";
-  }
+  std::cout << "  [runtime] device profile="
+            << runtime_config.config.device_profile().name << " class="
+            << mocktail::runtime::DeviceClassName(
+                   runtime_config.config.device_profile().device_class)
+            << " model=\""
+            << runtime_config.config.device_profile().display_name << "\"\n";
   mocktail::compat::PayloadCompatibilityResult compatibility;
   bool vr_active = false;
-  if (command_line.options.mode == mocktail::runtime::CommandMode::kRun) {
+  {
     const std::string compatibility_manifest =
         environment.GetOr("MOCKTAIL_COMPATIBILITY_MANIFEST",
                           MOCKTAIL_DEFAULT_COMPATIBILITY_MANIFEST);
@@ -1698,9 +1669,8 @@ int main(int argc, char* argv[]) {
   const mocktail::runtime::FrameRatePolicy& active_frame_rate =
       vr_active ? runtime_config.config.vr_frame_rate()
                 : runtime_config.config.frame_rate();
-  if (command_line.options.mode == mocktail::runtime::CommandMode::kRun &&
-      active_frame_rate.mode ==
-          mocktail::runtime::FrameRateLimitMode::kUnlimited) {
+  if (active_frame_rate.mode ==
+      mocktail::runtime::FrameRateLimitMode::kUnlimited) {
     std::cout << "  [runtime] " << (vr_active ? "vr " : "")
               << "frame-rate mode=unlimited scheduler_target="
               << mocktail::runtime::kMaximumSupportedRobloxSchedulerFps
@@ -1725,7 +1695,7 @@ int main(int argc, char* argv[]) {
   struct DisarmOnExit {
     ~DisarmOnExit() { xr_backend.Disarm(); }
   } disarm_xr_backend_on_exit;
-  if (command_line.options.mode == mocktail::runtime::CommandMode::kRun) {
+  {
     const mocktail::Status fullscreen_status =
         fullscreen_bridge.Install(compatibility.profile);
     if (!fullscreen_status.ok()) {
@@ -1822,7 +1792,7 @@ int main(int argc, char* argv[]) {
   }
 
   mocktail::legacy::RuntimeDependencies dependencies;
-  if (command_line.options.mode == mocktail::runtime::CommandMode::kRun) {
+  {
     auto http_client = std::make_shared<mocktail::services::CurlHttpClient>();
     mocktail::services::BrowserTrackerService browser_tracker(*http_client);
     std::filesystem::path tracker_cookie_file =
@@ -1925,7 +1895,6 @@ int main(int argc, char* argv[]) {
       std::cout
           << "  [auth] explicit guest identity selected for production VM\n";
     }
-    unsetenv("MOCKTAIL_LUAU_CODEGEN_MENU_SWITCH");
     std::filesystem::path assets = paths.DefaultAssetPath();
     if (environment.HasNonEmpty("MOCKTAIL_ASSET_PATH")) {
       assets = environment.GetOr("MOCKTAIL_ASSET_PATH", "");
@@ -1970,9 +1939,6 @@ int main(int argc, char* argv[]) {
       std::string desktop_client_settings;
       const std::string user_client_settings =
           environment.GetOr("MOCKTAIL_CLIENT_SETTINGS_OVERRIDES_JSON", "{}");
-      const bool user_set_luau_codegen =
-          mocktail::runtime::ClientSettingsSetLuauCodegenAll(
-              user_client_settings);
       if (!mocktail::runtime::MergeDesktopAppPolicyClientSettingsOverride(
               desktop_policy.policy_json, user_client_settings,
               &desktop_client_settings, &command_line_error)) {
@@ -1985,8 +1951,6 @@ int main(int argc, char* argv[]) {
         std::cerr << "[FATAL] Cannot export desktop Roblox app-policy\n";
         return EXIT_FAILURE;
       }
-      setenv("MOCKTAIL_LUAU_CODEGEN_MENU_SWITCH",
-             user_set_luau_codegen ? "0" : "1", 1);
       std::cout << "  [runtime] desktop app-policy ready: normalized="
                 << desktop_policy.normalized_policy_count
                 << " updated=" << (desktop_policy.updated ? 1 : 0)
@@ -2052,8 +2016,7 @@ int main(int argc, char* argv[]) {
     }
   }
   const bool launched_for_join = external_launch_request.has_value();
-  if (command_line.options.mode == mocktail::runtime::CommandMode::kRun &&
-      !isolated_canary) {
+  if (!isolated_canary) {
     // Listen only after re-exec, preflight, and bridge setup, so an ACK cannot
     // precede a known startup failure. Isolated canaries expose no endpoint.
     mocktail::runtime::SetShowLocationHandler(
@@ -2076,14 +2039,10 @@ int main(int argc, char* argv[]) {
     UpdateAppImageMenu(environment, paths);
   }
   failure_dialog.SetMessage("Roblox closed unexpectedly.");
-  if (command_line.options.mode == mocktail::runtime::CommandMode::kRun) {
-    mocktail::runtime::LogProcessDiagnostics(
-        mocktail::runtime::ProcessDiagnosticStage::kNativeRuntime);
-  }
+  mocktail::runtime::LogProcessDiagnostics(
+      mocktail::runtime::ProcessDiagnosticStage::kNativeRuntime);
   OtaPatchRestartWatch ota_restart_watch;
-  if (command_line.options.mode == mocktail::runtime::CommandMode::kRun &&
-      !isolated_canary && !launched_for_join &&
-      !ota_patches.empty() &&
+  if (!isolated_canary && !launched_for_join && !ota_patches.empty() &&
       environment.Get(kOtaRestartedVariable) != "1" &&
       mocktail::runtime::CountUnrecordedOtaPatches(
           app_storage_file, OtaPatchBackupDirectory(app_storage_file),
@@ -2093,23 +2052,19 @@ int main(int argc, char* argv[]) {
     ForgetLauncherLink();
   }
   dependencies.set_overlay_baseline(overlay_baseline);
-  if (command_line.options.mode == mocktail::runtime::CommandMode::kRun) {
-    dependencies.set_live_config(
-        std::make_unique<mocktail::runtime::LiveConfigReloader>(
-            paths.config_file(), unexported, runtime_config.config,
-            overlay_baseline.written),
-        &memory_limit_watchdog);
-  }
+  dependencies.set_live_config(
+      std::make_unique<mocktail::runtime::LiveConfigReloader>(
+          paths.config_file(), unexported, runtime_config.config,
+          overlay_baseline.written),
+      &memory_limit_watchdog);
   int runtime_status =
       mocktail::legacy::Run(command_line.options, std::move(dependencies));
   ota_restart_watch.Stop();
   background_update.Stop();
-  if (command_line.options.mode == mocktail::runtime::CommandMode::kRun) {
-    mocktail::runtime::LogProcessDiagnostics(
-        mocktail::runtime::ProcessDiagnosticStage::kShutdown);
-    std::cerr << "[diagnostic] native runtime exit_status=" << runtime_status
-              << '\n';
-  }
+  mocktail::runtime::LogProcessDiagnostics(
+      mocktail::runtime::ProcessDiagnosticStage::kShutdown);
+  std::cerr << "[diagnostic] native runtime exit_status=" << runtime_status
+            << '\n';
   const mocktail::Status launch_broker_shutdown_status =
       external_launch_broker.Shutdown();
   if (!launch_broker_shutdown_status.ok()) {
@@ -2134,8 +2089,7 @@ int main(int argc, char* argv[]) {
     std::cerr << "  [gamemode] release failed: "
               << game_mode_stop_status.message() << '\n';
   }
-  if (runtime_status == EXIT_SUCCESS &&
-      command_line.options.mode == mocktail::runtime::CommandMode::kRun) {
+  if (runtime_status == EXIT_SUCCESS) {
     failure_dialog.MarkSuccessful();
     support_bundle_guard.Disarm();
     const bool restart =
@@ -2153,16 +2107,9 @@ int main(int argc, char* argv[]) {
     std::cerr.flush();
     std::_Exit(EXIT_SUCCESS);
   }
-  if (command_line.options.mode == mocktail::runtime::CommandMode::kRun) {
-    failure_dialog = mocktail::runtime::FailureDialogMonitor();
-    support_bundle_guard.Finish();
-    std::cout.flush();
-    std::cerr.flush();
-    std::_Exit(runtime_status);
-  }
-  if (runtime_status == EXIT_SUCCESS) {
-    failure_dialog.MarkSuccessful();
-    support_bundle_guard.Disarm();
-  }
-  return runtime_status;
+  failure_dialog = mocktail::runtime::FailureDialogMonitor();
+  support_bundle_guard.Finish();
+  std::cout.flush();
+  std::cerr.flush();
+  std::_Exit(runtime_status);
 }

@@ -447,12 +447,6 @@ TEST(GameModeSessionTest, MissingAffinityApiKeepsTheRequest) {
   EXPECT_EQ(probe.end_calls, 0);
 }
 
-TEST(GameModeSessionTest, NamesTheDeclinedState) {
-  EXPECT_STREQ(
-      GameModeSessionStateName(GameModeSessionState::kDeclinedCorePinning),
-      "declined-core-pinning");
-}
-
 }  // namespace
 }  // namespace runtime
 }  // namespace mocktail

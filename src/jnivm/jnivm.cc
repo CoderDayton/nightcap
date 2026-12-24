@@ -1090,19 +1090,70 @@ bool LocalStorageDeleteUserValues(jlong user_id) {
   return JNI_TRUE;
 }
 
-bool LocalStorageObjectResultForMethodV(jmethodID method_id, va_list args,
-                                        jobject* result) {
+// Reads JNI call arguments in order, from a va_list or a jvalue array.
+class VaListArgs {
+ public:
+  explicit VaListArgs(va_list args) { va_copy(args_, args); }
+  ~VaListArgs() { va_end(args_); }
+  VaListArgs(const VaListArgs&) = delete;
+  VaListArgs& operator=(const VaListArgs&) = delete;
+
+  bool missing() const { return false; }
+  jint Int() { return va_arg(args_, jint); }
+  jlong Long() { return va_arg(args_, jlong); }
+  jdouble Double() { return va_arg(args_, jdouble); }
+  jboolean Boolean() { return static_cast<jboolean>(va_arg(args_, jint)); }
+  template <typename T>
+  T Object() {
+    return va_arg(args_, T);
+  }
+
+ private:
+  va_list args_;
+};
+
+// A null array reads as zeros; handlers check missing() where that differs.
+class JValueArgs {
+ public:
+  explicit JValueArgs(const jvalue* args) : next_(args) {}
+
+  bool missing() const { return next_ == nullptr; }
+  jint Int() { return Next().i; }
+  jlong Long() { return Next().j; }
+  jdouble Double() { return Next().d; }
+  jboolean Boolean() { return Next().z; }
+  template <typename T>
+  T Object() {
+    return static_cast<T>(Next().l);
+  }
+
+ private:
+  jvalue Next() {
+    if (next_ != nullptr) {
+      return *next_++;
+    }
+    jvalue zero;
+    zero.j = 0;
+    return zero;
+  }
+
+  const jvalue* next_;
+};
+
+template <typename Args>
+bool LocalStorageObjectResultForMethod(jmethodID method_id, Args&& args,
+                                       jobject* result) {
   const JniMethod method = MethodOf(method_id);
   if (!result) {
     return false;
   }
   if (method == JniMethod::kGetSecureValue) {
-    jstring key = va_arg(args, jstring);
+    jstring key = args.template Object<jstring>();
     *result = MakeString(LocalStorageGetValue(StringFromJString(key)).c_str());
     return true;
   }
   if (method == JniMethod::kGetSecureValueForCurrentUser) {
-    jstring key = va_arg(args, jstring);
+    jstring key = args.template Object<jstring>();
     jlong user_id = 0;
     {
       std::lock_guard<std::recursive_mutex> lock(g_jni_state_mutex);
@@ -1117,8 +1168,8 @@ bool LocalStorageObjectResultForMethodV(jmethodID method_id, va_list args,
     return true;
   }
   if (method == JniMethod::kGetSecureValueForUser) {
-    jstring key = va_arg(args, jstring);
-    jlong user_id = va_arg(args, jlong);
+    jstring key = args.template Object<jstring>();
+    jlong user_id = args.Long();
     *result = MakeString(LocalStorageGetValue(
         LocalStorageUserKey(StringFromJString(key), user_id)).c_str());
     return true;
@@ -1141,65 +1192,15 @@ bool LocalStorageObjectResultForMethodV(jmethodID method_id, va_list args,
   return false;
 }
 
-bool LocalStorageObjectResultForMethodA(jmethodID method_id, const jvalue* args,
-                                        jobject* result) {
-  const JniMethod method = MethodOf(method_id);
-  if (!result) {
-    return false;
-  }
-  if (method == JniMethod::kGetSecureValue) {
-    jstring key = args ? static_cast<jstring>(args[0].l) : nullptr;
-    *result = MakeString(LocalStorageGetValue(StringFromJString(key)).c_str());
-    return true;
-  }
-  if (method == JniMethod::kGetSecureValueForCurrentUser) {
-    jstring key = args ? static_cast<jstring>(args[0].l) : nullptr;
-    jlong user_id = 0;
-    {
-      std::lock_guard<std::recursive_mutex> lock(g_jni_state_mutex);
-      user_id = CurrentLocalStorageUserLocked();
-    }
-    std::string value;
-    if (user_id != kLocalStorageNoUser) {
-      value = LocalStorageGetValue(LocalStorageUserKey(StringFromJString(key),
-                                                       user_id));
-    }
-    *result = MakeString(value.c_str());
-    return true;
-  }
-  if (method == JniMethod::kGetSecureValueForUser) {
-    jstring key = args ? static_cast<jstring>(args[0].l) : nullptr;
-    jlong user_id = args ? args[1].j : 0;
-    *result = MakeString(LocalStorageGetValue(
-        LocalStorageUserKey(StringFromJString(key), user_id)).c_str());
-    return true;
-  }
-  if (method == JniMethod::kGetUsers) {
-    jobject users = MakeObjectForClass("java/util/HashSet");
-    {
-      std::lock_guard<std::recursive_mutex> lock(g_jni_state_mutex);
-      CurrentLocalStorageUserLocked();
-      SetIntFieldRaw(users, "size",
-                     static_cast<jint>(g_local_storage_users.size()));
-    }
-    *result = users;
-    return true;
-  }
-  if (method == JniMethod::kIterator) {
-    *result = SingletonObject("java/util/Iterator");
-    return true;
-  }
-  return false;
-}
-
-bool LocalStorageBooleanResultForMethodV(jmethodID method_id, va_list args,
-                                         jboolean* result) {
+template <typename Args>
+bool LocalStorageBooleanResultForMethod(jmethodID method_id, Args&& args,
+                                        jboolean* result) {
   const JniMethod method = MethodOf(method_id);
   if (!result) {
     return false;
   }
   if (method == JniMethod::kSetCurrentUser) {
-    jlong user_id = va_arg(args, jlong);
+    jlong user_id = args.Long();
     std::lock_guard<std::recursive_mutex> lock(g_jni_state_mutex);
     g_local_storage_current_user = user_id;
     if (user_id != kLocalStorageNoUser) {
@@ -1211,8 +1212,8 @@ bool LocalStorageBooleanResultForMethodV(jmethodID method_id, va_list args,
     return true;
   }
   if (method == JniMethod::kSetSecureValue) {
-    jstring key = va_arg(args, jstring);
-    jstring value = va_arg(args, jstring);
+    jstring key = args.template Object<jstring>();
+    jstring value = args.template Object<jstring>();
     std::lock_guard<std::recursive_mutex> lock(g_jni_state_mutex);
     CurrentLocalStorageUserLocked();
     g_local_storage_values[StringFromJString(key)] = StringFromJString(value);
@@ -1220,8 +1221,8 @@ bool LocalStorageBooleanResultForMethodV(jmethodID method_id, va_list args,
     return true;
   }
   if (method == JniMethod::kSetSecureValueForCurrentUser) {
-    jstring key = va_arg(args, jstring);
-    jstring value = va_arg(args, jstring);
+    jstring key = args.template Object<jstring>();
+    jstring value = args.template Object<jstring>();
     std::lock_guard<std::recursive_mutex> lock(g_jni_state_mutex);
     jlong user_id = CurrentLocalStorageUserLocked();
     if (user_id == kLocalStorageNoUser) {
@@ -1234,9 +1235,9 @@ bool LocalStorageBooleanResultForMethodV(jmethodID method_id, va_list args,
     return true;
   }
   if (method == JniMethod::kSetSecureValueForUser) {
-    jstring key = va_arg(args, jstring);
-    jstring value = va_arg(args, jstring);
-    jlong user_id = va_arg(args, jlong);
+    jstring key = args.template Object<jstring>();
+    jstring value = args.template Object<jstring>();
+    jlong user_id = args.Long();
     std::lock_guard<std::recursive_mutex> lock(g_jni_state_mutex);
     CurrentLocalStorageUserLocked();
     LocalStorageSetUserValueLocked(user_id, StringFromJString(key),
@@ -1245,7 +1246,7 @@ bool LocalStorageBooleanResultForMethodV(jmethodID method_id, va_list args,
     return true;
   }
   if (method == JniMethod::kDeleteSecureValue) {
-    jstring key = va_arg(args, jstring);
+    jstring key = args.template Object<jstring>();
     std::lock_guard<std::recursive_mutex> lock(g_jni_state_mutex);
     CurrentLocalStorageUserLocked();
     g_local_storage_values.erase(StringFromJString(key));
@@ -1253,92 +1254,7 @@ bool LocalStorageBooleanResultForMethodV(jmethodID method_id, va_list args,
     return true;
   }
   if (method == JniMethod::kDeleteUserValues) {
-    jlong user_id = va_arg(args, jlong);
-    *result = LocalStorageDeleteUserValues(user_id);
-    return true;
-  }
-  if (method == JniMethod::kDeleteCurrentUserValues) {
-    jlong user_id = 0;
-    {
-      std::lock_guard<std::recursive_mutex> lock(g_jni_state_mutex);
-      user_id = CurrentLocalStorageUserLocked();
-    }
-    if (user_id == kLocalStorageNoUser) {
-      *result = JNI_FALSE;
-    } else {
-      *result = LocalStorageDeleteUserValues(user_id);
-    }
-    return true;
-  }
-  if (method == JniMethod::kHasNext) {
-    *result = JNI_FALSE;
-    return true;
-  }
-  return false;
-}
-
-bool LocalStorageBooleanResultForMethodA(jmethodID method_id, const jvalue* args,
-                                         jboolean* result) {
-  const JniMethod method = MethodOf(method_id);
-  if (!result) {
-    return false;
-  }
-  if (method == JniMethod::kSetCurrentUser) {
-    jlong user_id = args ? args[0].j : 0;
-    std::lock_guard<std::recursive_mutex> lock(g_jni_state_mutex);
-    g_local_storage_current_user = user_id;
-    if (user_id != kLocalStorageNoUser) {
-      g_local_storage_users.insert(user_id);
-    }
-    RefreshLocalStorageUsersValueLocked();
-    g_local_storage_values["CurrentUser"] = std::to_string(user_id);
-    *result = JNI_TRUE;
-    return true;
-  }
-  if (method == JniMethod::kSetSecureValue) {
-    jstring key = args ? static_cast<jstring>(args[0].l) : nullptr;
-    jstring value = args ? static_cast<jstring>(args[1].l) : nullptr;
-    std::lock_guard<std::recursive_mutex> lock(g_jni_state_mutex);
-    CurrentLocalStorageUserLocked();
-    g_local_storage_values[StringFromJString(key)] = StringFromJString(value);
-    *result = JNI_TRUE;
-    return true;
-  }
-  if (method == JniMethod::kSetSecureValueForCurrentUser) {
-    jstring key = args ? static_cast<jstring>(args[0].l) : nullptr;
-    jstring value = args ? static_cast<jstring>(args[1].l) : nullptr;
-    std::lock_guard<std::recursive_mutex> lock(g_jni_state_mutex);
-    jlong user_id = CurrentLocalStorageUserLocked();
-    if (user_id == kLocalStorageNoUser) {
-      *result = JNI_FALSE;
-      return true;
-    }
-    LocalStorageSetUserValueLocked(user_id, StringFromJString(key),
-                                   StringFromJString(value));
-    *result = JNI_TRUE;
-    return true;
-  }
-  if (method == JniMethod::kSetSecureValueForUser) {
-    jstring key = args ? static_cast<jstring>(args[0].l) : nullptr;
-    jstring value = args ? static_cast<jstring>(args[1].l) : nullptr;
-    jlong user_id = args ? args[2].j : 0;
-    std::lock_guard<std::recursive_mutex> lock(g_jni_state_mutex);
-    CurrentLocalStorageUserLocked();
-    LocalStorageSetUserValueLocked(user_id, StringFromJString(key),
-                                   StringFromJString(value));
-    *result = JNI_TRUE;
-    return true;
-  }
-  if (method == JniMethod::kDeleteSecureValue) {
-    jstring key = args ? static_cast<jstring>(args[0].l) : nullptr;
-    std::lock_guard<std::recursive_mutex> lock(g_jni_state_mutex);
-    CurrentLocalStorageUserLocked();
-    g_local_storage_values.erase(StringFromJString(key));
-    *result = JNI_TRUE;
-    return true;
-  }
-  if (method == JniMethod::kDeleteUserValues) {
-    jlong user_id = args ? args[0].j : 0;
+    jlong user_id = args.Long();
     *result = LocalStorageDeleteUserValues(user_id);
     return true;
   }
@@ -2206,7 +2122,8 @@ jobject ObjectResultForMethodV(jobject obj, jmethodID method_id, va_list args) {
                          : nullptr;
   }
   jobject local_storage_result = nullptr;
-  if (LocalStorageObjectResultForMethodV(method_id, args, &local_storage_result)) {
+  if (LocalStorageObjectResultForMethod(method_id, VaListArgs(args),
+                                        &local_storage_result)) {
     return local_storage_result;
   }
   jobject cookie_result = nullptr;
@@ -2685,25 +2602,16 @@ void DispatchRobloxPromptNativePurchase(jmethodID method_id, jlong player_id,
   }
 }
 
-bool HandleRobloxPromptNativePurchaseV(jclass clazz, jmethodID method_id,
-                                       va_list args) {
+template <typename Args>
+bool HandleRobloxPromptNativePurchase(jclass clazz, jmethodID method_id,
+                                      Args&& args) {
   if (!IsRobloxPromptNativePurchase(clazz, method_id)) {
     return false;
   }
-  const jlong player_id = va_arg(args, jlong);
-  const auto product_id = va_arg(args, jstring);
-  DispatchRobloxPromptNativePurchase(method_id, player_id, product_id);
-  return true;
-}
-
-bool HandleRobloxPromptNativePurchaseA(jclass clazz, jmethodID method_id,
-                                       const jvalue* args) {
-  if (!IsRobloxPromptNativePurchase(clazz, method_id)) {
-    return false;
-  }
-  if (args != nullptr) {
-    DispatchRobloxPromptNativePurchase(method_id, args[0].j,
-                                       static_cast<jstring>(args[1].l));
+  if (!args.missing()) {
+    const jlong player_id = args.Long();
+    const auto product_id = args.template Object<jstring>();
+    DispatchRobloxPromptNativePurchase(method_id, player_id, product_id);
   }
   return true;
 }
@@ -2739,50 +2647,18 @@ void DispatchRobloxTextInputReplaceText(jstring text) {
   ClearSensitiveString(&snapshot);
 }
 
-bool HandleRobloxTextInputStaticVoidMethodV(jclass clazz,
-                                             jmethodID method_id,
-                                             va_list args) {
+template <typename Args>
+bool HandleRobloxTextInputStaticVoidMethod(jclass clazz, jmethodID method_id,
+                                           Args&& args) {
   if (IsRobloxTextInputStaticMethod(clazz, method_id, JniMethod::kShowKeyboard,
                                     kRobloxShowKeyboardSignature)) {
-    const jlong text_box = va_arg(args, jlong);
-    const auto show_native_input =
-        static_cast<jboolean>(va_arg(args, jint));
-    const auto text = va_arg(args, jbyteArray);
-    const auto info = va_arg(args, jobject);
-    return DispatchRobloxTextInputShow(text_box, show_native_input, text, info);
-  }
-  if (IsRobloxTextInputStaticMethod(clazz, method_id, JniMethod::kHideKeyboard, "()V")) {
-    VM* vm = CurrentVM();
-    if (vm != nullptr) {
-      (void)vm->DispatchRobloxTextInputHide();
-    }
-    return true;
-  }
-  if (IsRobloxTextInputStaticMethod(
-          clazz, method_id, JniMethod::kOnLuaTextBoxChangedCallback,
-          "(Ljava/lang/String;)V")) {
-    DispatchRobloxTextInputReplaceText(va_arg(args, jstring));
-    return true;
-  }
-  if (IsRobloxTextInputStaticMethod(
-          clazz, method_id, JniMethod::kOnLuaTextBoxPropertyChangedCallback, "()V")) {
-    VM* vm = CurrentVM();
-    if (vm != nullptr) {
-      (void)vm->DispatchRobloxTextInputPropertiesChanged();
-    }
-    return true;
-  }
-  return false;
-}
-
-bool HandleRobloxTextInputStaticVoidMethodA(jclass clazz,
-                                             jmethodID method_id,
-                                             const jvalue* args) {
-  if (IsRobloxTextInputStaticMethod(clazz, method_id, JniMethod::kShowKeyboard,
-                                    kRobloxShowKeyboardSignature)) {
-    if (args != nullptr) {
-      return DispatchRobloxTextInputShow(
-          args[0].j, args[1].z, static_cast<jbyteArray>(args[2].l), args[3].l);
+    if (!args.missing()) {
+      const jlong text_box = args.Long();
+      const jboolean show_native_input = args.Boolean();
+      const auto text = args.template Object<jbyteArray>();
+      const auto info = args.template Object<jobject>();
+      return DispatchRobloxTextInputShow(text_box, show_native_input, text,
+                                         info);
     }
     return true;
   }
@@ -2796,8 +2672,8 @@ bool HandleRobloxTextInputStaticVoidMethodA(jclass clazz,
   if (IsRobloxTextInputStaticMethod(
           clazz, method_id, JniMethod::kOnLuaTextBoxChangedCallback,
           "(Ljava/lang/String;)V")) {
-    if (args != nullptr) {
-      DispatchRobloxTextInputReplaceText(static_cast<jstring>(args[0].l));
+    if (!args.missing()) {
+      DispatchRobloxTextInputReplaceText(args.template Object<jstring>());
     }
     return true;
   }
@@ -2812,76 +2688,21 @@ bool HandleRobloxTextInputStaticVoidMethodA(jclass clazz,
   return false;
 }
 
-bool HandleRobloxTextInputInstanceVoidMethodV(jobject obj,
-                                               jmethodID method_id,
-                                               va_list args) {
+template <typename Args>
+bool HandleRobloxTextInputInstanceVoidMethod(jobject obj, jmethodID method_id,
+                                             Args&& args) {
   if (IsRobloxTextInputInstanceMethod(obj, method_id,
                                       JniMethod::kGameActivityShowKeyboard,
                                       kRobloxShowKeyboardSignature) ||
       IsRobloxEngineJavaTextInputMethod(obj, method_id, JniMethod::kQ,
                                         kRobloxShowKeyboardSignature)) {
-    const jlong text_box = va_arg(args, jlong);
-    const auto show_native_input =
-        static_cast<jboolean>(va_arg(args, jint));
-    const auto text = va_arg(args, jbyteArray);
-    const auto info = va_arg(args, jobject);
-    return DispatchRobloxTextInputShow(text_box, show_native_input, text, info);
-  }
-  if (IsRobloxTextInputInstanceMethod(obj, method_id,
-                                      JniMethod::kGameActivityHideKeyboard, "()V")) {
-    VM* vm = CurrentVM();
-    if (vm != nullptr) {
-      (void)vm->DispatchRobloxTextInputHide();
-    }
-    return true;
-  }
-  if (IsRobloxEngineJavaTextInputMethod(obj, method_id, JniMethod::kD, "()V")) {
-    VM* vm = CurrentVM();
-    if (vm != nullptr) {
-      (void)vm->DispatchRobloxTextInputHide();
-    }
-    return true;
-  }
-  if (IsRobloxTextInputInstanceMethod(
-          obj, method_id, JniMethod::kGameActivityOnLuaTextBoxChanged,
-          "(Ljava/lang/String;)V")) {
-    DispatchRobloxTextInputReplaceText(va_arg(args, jstring));
-    return true;
-  }
-  if (IsRobloxEngineJavaTextInputMethod(obj, method_id, JniMethod::kG,
-                                        "(Ljava/lang/String;)V")) {
-    DispatchRobloxTextInputReplaceText(va_arg(args, jstring));
-    return true;
-  }
-  if (IsRobloxTextInputInstanceMethod(
-          obj, method_id, JniMethod::kGameActivityOnLuaTextBoxPropertyChanged, "()V")) {
-    VM* vm = CurrentVM();
-    if (vm != nullptr) {
-      (void)vm->DispatchRobloxTextInputPropertiesChanged();
-    }
-    return true;
-  }
-  if (IsRobloxEngineJavaTextInputMethod(obj, method_id, JniMethod::kH, "()V")) {
-    VM* vm = CurrentVM();
-    if (vm != nullptr) {
-      (void)vm->DispatchRobloxTextInputPropertiesChanged();
-    }
-    return true;
-  }
-  return false;
-}
-
-bool HandleRobloxTextInputInstanceVoidMethodA(jobject obj,
-                                               jmethodID method_id,
-                                               const jvalue* args) {
-  if (IsRobloxTextInputInstanceMethod(obj, method_id,
-                                      JniMethod::kGameActivityShowKeyboard,
-                                      kRobloxShowKeyboardSignature) ||
-      IsRobloxEngineJavaTextInputMethod(obj, method_id, JniMethod::kQ,
-                                        kRobloxShowKeyboardSignature)) {
-    if (args != nullptr) {
-      return DispatchRobloxTextInputShow(
-          args[0].j, args[1].z, static_cast<jbyteArray>(args[2].l), args[3].l);
+    if (!args.missing()) {
+      const jlong text_box = args.Long();
+      const jboolean show_native_input = args.Boolean();
+      const auto text = args.template Object<jbyteArray>();
+      const auto info = args.template Object<jobject>();
+      return DispatchRobloxTextInputShow(text_box, show_native_input, text,
+                                         info);
     }
     return true;
   }
@@ -2903,15 +2724,15 @@ bool HandleRobloxTextInputInstanceVoidMethodA(jobject obj,
   if (IsRobloxTextInputInstanceMethod(
           obj, method_id, JniMethod::kGameActivityOnLuaTextBoxChanged,
           "(Ljava/lang/String;)V")) {
-    if (args != nullptr) {
-      DispatchRobloxTextInputReplaceText(static_cast<jstring>(args[0].l));
+    if (!args.missing()) {
+      DispatchRobloxTextInputReplaceText(args.template Object<jstring>());
     }
     return true;
   }
   if (IsRobloxEngineJavaTextInputMethod(obj, method_id, JniMethod::kG,
                                         "(Ljava/lang/String;)V")) {
-    if (args != nullptr) {
-      DispatchRobloxTextInputReplaceText(static_cast<jstring>(args[0].l));
+    if (!args.missing()) {
+      DispatchRobloxTextInputReplaceText(args.template Object<jstring>());
     }
     return true;
   }
@@ -2944,37 +2765,20 @@ bool DispatchFmodAudioDeviceInit(jobject obj, jint channels,
       obj, channels, sample_rate_hz, block_size_frames, block_count);
 }
 
-bool HandleFmodAudioDeviceBooleanMethodV(jobject obj, jmethodID method_id,
-                                         va_list args, jboolean* result) {
+template <typename Args>
+bool HandleFmodAudioDeviceBooleanMethod(jobject obj, jmethodID method_id,
+                                        Args&& args, jboolean* result) {
   if (!IsFmodAudioDeviceMethod(obj, method_id, JniMethod::kInit, "(IIII)Z")) {
     return false;
   }
-  const jint channels = va_arg(args, jint);
-  const jint sample_rate_hz = va_arg(args, jint);
-  const jint block_size_frames = va_arg(args, jint);
-  const jint block_count = va_arg(args, jint);
-  const bool initialized = DispatchFmodAudioDeviceInit(
-      obj, channels, sample_rate_hz, block_size_frames, block_count);
-  if (!initialized) {
-    std::cerr << "  [nightcap][audio] FMOD AudioDevice.init rejected by "
-                 "host bridge\n";
-  }
-  if (result != nullptr) {
-    *result = initialized ? JNI_TRUE : JNI_FALSE;
-  }
-  return true;
-}
-
-bool HandleFmodAudioDeviceBooleanMethodA(jobject obj, jmethodID method_id,
-                                         const jvalue* args,
-                                         jboolean* result) {
-  if (!IsFmodAudioDeviceMethod(obj, method_id, JniMethod::kInit, "(IIII)Z")) {
-    return false;
-  }
+  const jint channels = args.Int();
+  const jint sample_rate_hz = args.Int();
+  const jint block_size_frames = args.Int();
+  const jint block_count = args.Int();
   const bool initialized =
-      args != nullptr &&
-      DispatchFmodAudioDeviceInit(obj, args[0].i, args[1].i, args[2].i,
-                                  args[3].i);
+      !args.missing() &&
+      DispatchFmodAudioDeviceInit(obj, channels, sample_rate_hz,
+                                  block_size_frames, block_count);
   if (!initialized) {
     std::cerr << "  [nightcap][audio] FMOD AudioDevice.init rejected by "
                  "host bridge\n";
@@ -2985,17 +2789,18 @@ bool HandleFmodAudioDeviceBooleanMethodA(jobject obj, jmethodID method_id,
   return true;
 }
 
-bool HandleWebRtcAudioRecordIntMethodV(jobject obj, jmethodID method_id,
-                                       va_list args, jint *result) {
+template <typename Args>
+bool HandleWebRtcAudioRecordIntMethod(jobject obj, jmethodID method_id,
+                                      Args&& args, jint *result) {
   if (!IsWebRtcAudioRecordMethod(obj, method_id, JniMethod::kInitRecording, "(II)I")) {
     return false;
   }
-  const jint sample_rate_hz = va_arg(args, jint);
-  const jint channels = va_arg(args, jint);
+  const jint sample_rate_hz = args.Int();
+  const jint channels = args.Int();
   void *direct_buffer = nullptr;
   std::size_t direct_buffer_capacity = 0;
   VM *vm = CurrentVM();
-  const int frames = vm != nullptr
+  const int frames = vm != nullptr && !args.missing()
                          ? vm->DispatchWebRtcAudioRecordInit(
                                obj, sample_rate_hz, channels, &direct_buffer,
                                &direct_buffer_capacity)
@@ -3006,27 +2811,9 @@ bool HandleWebRtcAudioRecordIntMethodV(jobject obj, jmethodID method_id,
   return true;
 }
 
-bool HandleWebRtcAudioRecordIntMethodA(jobject obj, jmethodID method_id,
-                                       const jvalue *args, jint *result) {
-  if (!IsWebRtcAudioRecordMethod(obj, method_id, JniMethod::kInitRecording, "(II)I")) {
-    return false;
-  }
-  void *direct_buffer = nullptr;
-  std::size_t direct_buffer_capacity = 0;
-  VM *vm = CurrentVM();
-  const int frames = vm != nullptr && args != nullptr
-                         ? vm->DispatchWebRtcAudioRecordInit(
-                               obj, args[0].i, args[1].i, &direct_buffer,
-                               &direct_buffer_capacity)
-                         : -1;
-  if (result != nullptr) {
-    *result = frames;
-  }
-  return true;
-}
-
-bool HandleWebRtcAudioRecordBooleanMethodV(jobject obj, jmethodID method_id,
-                                           va_list args, jboolean *result) {
+template <typename Args>
+bool HandleWebRtcAudioRecordBooleanMethod(jobject obj, jmethodID method_id,
+                                          Args&& args, jboolean *result) {
   bool handled = true;
   bool value = false;
   if (IsWebRtcAudioRecordMethod(obj, method_id, JniMethod::kStartRecording, "()Z")) {
@@ -3042,7 +2829,7 @@ bool HandleWebRtcAudioRecordBooleanMethodV(jobject obj, jmethodID method_id,
                                        "(Z)Z") ||
              IsWebRtcAudioRecordMethod(obj, method_id, JniMethod::kEnableBuiltInAGC,
                                        "(Z)Z")) {
-    (void)va_arg(args, jint);
+    (void)args.Int();
     // WebRTC's software processing remains active; these Android controls are
     // accepted as compatibility no-ops.
     value = true;
@@ -3061,50 +2848,18 @@ bool HandleWebRtcAudioRecordBooleanMethodV(jobject obj, jmethodID method_id,
   return handled;
 }
 
-bool HandleWebRtcAudioRecordBooleanMethodA(jobject obj, jmethodID method_id,
-                                           const jvalue * /*args*/,
-                                           jboolean *result) {
-  bool handled = true;
-  bool value = false;
-  if (IsWebRtcAudioRecordMethod(obj, method_id, JniMethod::kStartRecording, "()Z")) {
-    VM *vm = CurrentVM();
-    value = vm != nullptr && vm->DispatchWebRtcAudioRecordStart(obj);
-  } else if (IsWebRtcAudioRecordMethod(obj, method_id, JniMethod::kStopRecording,
-                                       "()Z")) {
-    VM *vm = CurrentVM();
-    value = vm != nullptr && vm->DispatchWebRtcAudioRecordStop(obj);
-  } else if (IsWebRtcAudioRecordMethod(obj, method_id, JniMethod::kEnableBuiltInAEC,
-                                       "(Z)Z") ||
-             IsWebRtcAudioRecordMethod(obj, method_id, JniMethod::kEnableBuiltInNS,
-                                       "(Z)Z") ||
-             IsWebRtcAudioRecordMethod(obj, method_id, JniMethod::kEnableBuiltInAGC,
-                                       "(Z)Z") ||
-             IsWebRtcAudioRecordMethod(obj, method_id, JniMethod::kIsAudioConfigVerified,
-                                       "()Z") ||
-             IsWebRtcAudioRecordMethod(obj, method_id,
-                                       JniMethod::kIsAudioSourceMatchingRecordingSession,
-                                       "()Z")) {
-    value = true;
-  } else {
-    handled = false;
-  }
-  if (handled && result != nullptr) {
-    *result = value ? JNI_TRUE : JNI_FALSE;
-  }
-  return handled;
-}
-
-bool HandleWebRtcAudioTrackIntMethodV(jobject obj, jmethodID method_id,
-                                      va_list args, jint *result) {
+template <typename Args>
+bool HandleWebRtcAudioTrackIntMethod(jobject obj, jmethodID method_id,
+                                     Args&& args, jint *result) {
   jint value = 0;
   if (IsWebRtcAudioTrackMethod(obj, method_id, JniMethod::kInitPlayout, "(IID)I")) {
-    const jint sample_rate_hz = va_arg(args, jint);
-    const jint channels = va_arg(args, jint);
-    const jdouble buffer_size_factor = va_arg(args, jdouble);
+    const jint sample_rate_hz = args.Int();
+    const jint channels = args.Int();
+    const jdouble buffer_size_factor = args.Double();
     void *direct_buffer = nullptr;
     std::size_t direct_buffer_capacity = 0;
     VM *vm = CurrentVM();
-    value = vm != nullptr
+    value = vm != nullptr && !args.missing()
                 ? vm->DispatchWebRtcAudioTrackInit(
                       obj, sample_rate_hz, channels, buffer_size_factor,
                       &direct_buffer, &direct_buffer_capacity)
@@ -3130,39 +2885,9 @@ bool HandleWebRtcAudioTrackIntMethodV(jobject obj, jmethodID method_id,
   return true;
 }
 
-bool HandleWebRtcAudioTrackIntMethodA(jobject obj, jmethodID method_id,
-                                      const jvalue *args, jint *result) {
-  jint value = 0;
-  if (IsWebRtcAudioTrackMethod(obj, method_id, JniMethod::kInitPlayout, "(IID)I")) {
-    void *direct_buffer = nullptr;
-    std::size_t direct_buffer_capacity = 0;
-    VM *vm = CurrentVM();
-    value = vm != nullptr && args != nullptr
-                ? vm->DispatchWebRtcAudioTrackInit(obj, args[0].i, args[1].i,
-                                                   args[2].d, &direct_buffer,
-                                                   &direct_buffer_capacity)
-                : -1;
-  } else if (IsWebRtcAudioTrackMethod(obj, method_id, JniMethod::kGetBufferSizeInFrames,
-                                      "()I")) {
-    VM *vm = CurrentVM();
-    value =
-        vm != nullptr ? vm->DispatchWebRtcAudioTrackBufferSizeFrames(obj) : 0;
-  } else if (IsWebRtcAudioTrackMethod(obj, method_id, JniMethod::kGetStreamMaxVolume,
-                                      "()I") ||
-             IsWebRtcAudioTrackMethod(obj, method_id, JniMethod::kGetStreamVolume,
-                                      "()I")) {
-    value = 100;
-  } else {
-    return false;
-  }
-  if (result != nullptr) {
-    *result = value;
-  }
-  return true;
-}
-
-bool HandleWebRtcAudioTrackBooleanMethodV(jobject obj, jmethodID method_id,
-                                          va_list args, jboolean *result) {
+template <typename Args>
+bool HandleWebRtcAudioTrackBooleanMethod(jobject obj, jmethodID method_id,
+                                         Args&& args, jboolean *result) {
   bool value = false;
   if (IsWebRtcAudioTrackMethod(obj, method_id, JniMethod::kStartPlayout, "()Z")) {
     VM *vm = CurrentVM();
@@ -3172,29 +2897,7 @@ bool HandleWebRtcAudioTrackBooleanMethodV(jobject obj, jmethodID method_id,
     value = vm != nullptr && vm->DispatchWebRtcAudioTrackStop(obj);
   } else if (IsWebRtcAudioTrackMethod(obj, method_id, JniMethod::kSetStreamVolume,
                                       "(I)Z")) {
-    (void)va_arg(args, jint);
-    value = true;
-  } else {
-    return false;
-  }
-  if (result != nullptr) {
-    *result = value ? JNI_TRUE : JNI_FALSE;
-  }
-  return true;
-}
-
-bool HandleWebRtcAudioTrackBooleanMethodA(jobject obj, jmethodID method_id,
-                                          const jvalue * /*args*/,
-                                          jboolean *result) {
-  bool value = false;
-  if (IsWebRtcAudioTrackMethod(obj, method_id, JniMethod::kStartPlayout, "()Z")) {
-    VM *vm = CurrentVM();
-    value = vm != nullptr && vm->DispatchWebRtcAudioTrackStart(obj);
-  } else if (IsWebRtcAudioTrackMethod(obj, method_id, JniMethod::kStopPlayout, "()Z")) {
-    VM *vm = CurrentVM();
-    value = vm != nullptr && vm->DispatchWebRtcAudioTrackStop(obj);
-  } else if (IsWebRtcAudioTrackMethod(obj, method_id, JniMethod::kSetStreamVolume,
-                                      "(I)Z")) {
+    (void)args.Int();
     value = true;
   } else {
     return false;
@@ -3231,30 +2934,12 @@ bool DispatchFmodAudioDeviceWrite(jobject obj, jbyteArray array,
   return vm->DispatchFmodAudioDeviceWrite(obj, snapshot.data(), size);
 }
 
-bool HandleFmodAudioDeviceVoidMethodV(jobject obj, jmethodID method_id,
-                                      va_list args) {
+template <typename Args>
+bool HandleFmodAudioDeviceVoidMethod(jobject obj, jmethodID method_id,
+                                     Args&& args) {
   if (IsFmodAudioDeviceMethod(obj, method_id, JniMethod::kWrite, "([BI)V")) {
-    const auto array = va_arg(args, jbyteArray);
-    const jint size = va_arg(args, jint);
-    (void)DispatchFmodAudioDeviceWrite(obj, array, size);
-    return true;
-  }
-  if (IsFmodAudioDeviceMethod(obj, method_id, JniMethod::kClose, "()V")) {
-    VM* vm = CurrentVM();
-    if (vm != nullptr) {
-      (void)vm->DispatchFmodAudioDeviceClose(obj);
-    }
-    return true;
-  }
-  return false;
-}
-
-bool HandleFmodAudioDeviceVoidMethodA(jobject obj, jmethodID method_id,
-                                      const jvalue* args) {
-  if (IsFmodAudioDeviceMethod(obj, method_id, JniMethod::kWrite, "([BI)V")) {
-    const auto array =
-        args == nullptr ? nullptr : static_cast<jbyteArray>(args[0].l);
-    const jint size = args == nullptr ? -1 : args[1].i;
+    const auto array = args.template Object<jbyteArray>();
+    const jint size = args.missing() ? -1 : args.Int();
     (void)DispatchFmodAudioDeviceWrite(obj, array, size);
     return true;
   }
@@ -3292,10 +2977,8 @@ jobject StaticObjectResultForMethod(jmethodID method_id) {
       std::strcmp(MethodSignature(method_id), "([B)[B") == 0) {
     return MakeQuoteUnavailableResponse();
   }
-  const PlatformIdentity identity = CurrentPlatformIdentity();
-  jobject android_object = AndroidObjectForMethod(method_id);
-  if (android_object) {
-    return android_object;
+  if (jobject shared = ObjectResultForMethod(method_id)) {
+    return shared;
   }
   if (method == JniMethod::kGetLocale ||
       method == JniMethod::kGetRobloxLocale ||
@@ -3311,7 +2994,7 @@ jobject StaticObjectResultForMethod(jmethodID method_id) {
     return MakeString(RobloxIdentityForJava().display_name.c_str());
   }
   if (method == JniMethod::kGetPlatformName) {
-    return MakeString(identity.platform_name.c_str());
+    return MakeString(CurrentPlatformIdentity().platform_name.c_str());
   }
   if (method == JniMethod::kGetBaseUrl ||
       method == JniMethod::kGetBaseURL ||
@@ -3328,50 +3011,6 @@ jobject StaticObjectResultForMethod(jmethodID method_id) {
     return MakeString(
         "https://clientsettingscdn.roblox.com/v2/settings-compressed/"
         "application/AndroidApp.zst");
-  }
-  if (method == JniMethod::kGetDevice) {
-    return MakeString(identity.device_code.c_str());
-  }
-  if (method == JniMethod::kGetBrand) {
-    return MakeString(identity.brand.c_str());
-  }
-  if (method == JniMethod::kGetDeviceModel ||
-      method == JniMethod::kGetModel) {
-    return MakeString(identity.model.c_str());
-  }
-  if (method == JniMethod::kGetProduct) {
-    return MakeString(identity.device_code.c_str());
-  }
-  if (method == JniMethod::kGetBuildId) {
-    return MakeString("MOCKTAIL");
-  }
-  if (method == JniMethod::kGetBuildType) {
-    return MakeString("user");
-  }
-  if (method == JniMethod::kGetBuildRelease) {
-    return MakeString("13");
-  }
-  if (method == JniMethod::kGetDeviceManufacturer ||
-      method == JniMethod::kGetManufacturer) {
-    return MakeString(identity.manufacturer.c_str());
-  }
-  if (method == JniMethod::kGetPackageName) {
-    return MakeString("com.roblox.client");
-  }
-  if (method == JniMethod::kGetInstallerPackageName) {
-    return MakeString("com.android.vending");
-  }
-  if (method == JniMethod::kGetAbsolutePath ||
-      method == JniMethod::kGetCanonicalPath ||
-      method == JniMethod::kGetPath) {
-    return MakeString("/data/user/0/com.roblox.client/files");
-  }
-  if (method == JniMethod::kGetString ||
-      method == JniMethod::kOptString) {
-    return MakeString("");
-  }
-  if (method == JniMethod::kGetProperty) {
-    return MakeString("");
   }
   if (method == JniMethod::kGetTheme) {
     return MakeString(ResolvedDarkTheme() ? "Dark" : "Light");
@@ -3535,10 +3174,10 @@ void DispatchDataModelNotification(JNIEnv* env, jstring type, jstring data) {
 
 void HandleStaticVoidMethodV(JNIEnv *env, jclass clazz, jmethodID methodID,
                              va_list args) {
-  if (HandleRobloxTextInputStaticVoidMethodV(clazz, methodID, args)) {
+  if (HandleRobloxTextInputStaticVoidMethod(clazz, methodID, VaListArgs(args))) {
     return;
   }
-  if (HandleRobloxPromptNativePurchaseV(clazz, methodID, args)) {
+  if (HandleRobloxPromptNativePurchase(clazz, methodID, VaListArgs(args))) {
     return;
   }
   if (HandleRobloxExperienceLifecycleStaticVoidMethod(clazz, methodID)) {
@@ -3625,10 +3264,10 @@ void HandleStaticVoidMethodV(JNIEnv *env, jclass clazz, jmethodID methodID,
 
 void HandleStaticVoidMethodA(JNIEnv *env, jclass clazz, jmethodID methodID,
                              const jvalue *args) {
-  if (HandleRobloxTextInputStaticVoidMethodA(clazz, methodID, args)) {
+  if (HandleRobloxTextInputStaticVoidMethod(clazz, methodID, JValueArgs(args))) {
     return;
   }
-  if (HandleRobloxPromptNativePurchaseA(clazz, methodID, args)) {
+  if (HandleRobloxPromptNativePurchase(clazz, methodID, JValueArgs(args))) {
     return;
   }
   if (HandleRobloxExperienceLifecycleStaticVoidMethod(clazz, methodID)) {
@@ -3930,34 +3569,47 @@ void HandleVoidMethodA(jobject obj, jmethodID method_id, const jvalue *args) {
   MarkCallUnhandled();
 }
 
+void TraceCall(const char* label, jmethodID methodID) {
+  if (TraceEnabled()) {
+    std::cout << "  [JNI] " << label << ": " << MethodName(methodID) << '\n';
+  }
+}
+
+void CallStaticVoidMethodImpl(const char* label, JNIEnv* env, jclass clazz,
+                              jmethodID methodID, va_list args) {
+  TraceCall(label, methodID);
+  const UnhandledCallScope unhandled_call(clazz, methodID, true);
+  HandleStaticVoidMethodV(env, clazz, methodID, args);
+}
+
 void JNICALL CallStaticVoidMethod(JNIEnv* env, jclass clazz,
                                   jmethodID methodID, ...) {
-  if (TraceEnabled()) {
-    std::cout << "  [JNI] CallStaticVoidMethod: " << MethodName(methodID) << '\n';
-  }
-  const UnhandledCallScope unhandled_call(clazz, methodID, true);
   va_list args;
   va_start(args, methodID);
-  HandleStaticVoidMethodV(env, clazz, methodID, args);
+  CallStaticVoidMethodImpl("CallStaticVoidMethod", env, clazz, methodID, args);
   va_end(args);
 }
 
-jobject JNICALL CallStaticObjectMethod(JNIEnv * /*env*/, jclass clazz,
-                                       jmethodID methodID, ...) {
-  if (TraceEnabled()) {
-    std::cout << "  [JNI] CallStaticObjectMethod: " << MethodName(methodID)
-              << '\n';
-  }
+jobject CallStaticObjectMethodImpl(const char* label, jclass clazz,
+                                   jmethodID methodID, va_list args) {
+  TraceCall(label, methodID);
   const UnhandledCallScope unhandled_call(clazz, methodID, true);
-  va_list args;
-  va_start(args, methodID);
   jobject result = ObjectResultForMethodV(nullptr, methodID, args);
-  va_end(args);
   if (result != nullptr) {
     return result;
   }
   result = ExactMessageBusStaticObject(clazz, methodID);
   return result != nullptr ? result : StaticObjectResultForMethod(methodID);
+}
+
+jobject JNICALL CallStaticObjectMethod(JNIEnv * /*env*/, jclass clazz,
+                                       jmethodID methodID, ...) {
+  va_list args;
+  va_start(args, methodID);
+  jobject result = CallStaticObjectMethodImpl("CallStaticObjectMethod", clazz,
+                                              methodID, args);
+  va_end(args);
+  return result;
 }
 
 jboolean StaticBooleanResultForMethod(jmethodID method_id) {
@@ -3975,12 +3627,16 @@ jboolean StaticBooleanResultForMethod(jmethodID method_id) {
   return JNI_FALSE;
 }
 
-jboolean JNICALL CallStaticBooleanMethod(JNIEnv* /*env*/, jclass clazz, jmethodID methodID, ...) {
-  if (TraceEnabled()) {
-    std::cout << "  [JNI] CallStaticBooleanMethod: " << MethodName(methodID) << '\n';
-  }
+jboolean CallStaticBooleanMethodImpl(const char* label, jclass clazz,
+                                     jmethodID methodID) {
+  TraceCall(label, methodID);
   const UnhandledCallScope unhandled_call(clazz, methodID, true);
   return StaticBooleanResultForMethod(methodID);
+}
+
+jboolean JNICALL CallStaticBooleanMethod(JNIEnv* /*env*/, jclass clazz, jmethodID methodID, ...) {
+  return CallStaticBooleanMethodImpl("CallStaticBooleanMethod", clazz,
+                                     methodID);
 }
 
 jlong LongResultForReceiverMethod(jobject obj, jmethodID method_id) {
@@ -4010,129 +3666,152 @@ jlong LongResultForReceiverMethod(jobject obj, jmethodID method_id) {
   return 0;
 }
 
+jint CallStaticIntMethodImpl(const char* label, jclass clazz,
+                             jmethodID methodID, va_list args) {
+  TraceCall(label, methodID);
+  const UnhandledCallScope unhandled_call(clazz, methodID, true);
+  return StaticIntResultForMethodV(methodID, args);
+}
+
 jint JNICALL CallStaticIntMethod(JNIEnv * /*env*/, jclass clazz,
                                  jmethodID methodID, ...) {
-  if (TraceEnabled()) {
-    std::cout << "  [JNI] CallStaticIntMethod: " << MethodName(methodID)
-              << '\n';
-  }
-  const UnhandledCallScope unhandled_call(clazz, methodID, true);
   va_list args;
   va_start(args, methodID);
-  jint result = StaticIntResultForMethodV(methodID, args);
+  jint result =
+      CallStaticIntMethodImpl("CallStaticIntMethod", clazz, methodID, args);
   va_end(args);
   return result;
 }
 
-jlong JNICALL CallStaticLongMethod(JNIEnv * /*env*/, jclass clazz,
-                                   jmethodID methodID, ...) {
-  if (TraceEnabled()) {
-    std::cout << "  [JNI] CallStaticLongMethod: " << MethodName(methodID)
-              << '\n';
-  }
+jlong CallStaticLongMethodImpl(const char* label, jclass clazz,
+                               jmethodID methodID) {
+  TraceCall(label, methodID);
   const UnhandledCallScope unhandled_call(clazz, methodID, true);
   return StaticLongResultForMethod(methodID);
 }
 
-void JNICALL CallVoidMethod(JNIEnv * /*env*/, jobject obj, jmethodID methodID,
-                            ...) {
-  if (TraceEnabled()) {
-    std::cout << "  [JNI] CallVoidMethod: " << MethodName(methodID) << '\n';
-  }
+jlong JNICALL CallStaticLongMethod(JNIEnv * /*env*/, jclass clazz,
+                                   jmethodID methodID, ...) {
+  return CallStaticLongMethodImpl("CallStaticLongMethod", clazz, methodID);
+}
+
+void CallVoidMethodImpl(const char* label, jobject obj, jmethodID methodID,
+                        va_list args) {
+  TraceCall(label, methodID);
   const UnhandledCallScope unhandled_call(obj, methodID, false);
-  va_list args;
-  va_start(args, methodID);
   if (!HandleRobloxExperienceLifecycleVoidMethod(obj, methodID) &&
       !HandleWebRtcAudioManagerVoidMethodV(obj, methodID, args) &&
       !HandleRobloxOpenWebActivityMethodV(obj, methodID, args) &&
-      !HandleRobloxTextInputInstanceVoidMethodV(obj, methodID, args) &&
-      !HandleFmodAudioDeviceVoidMethodV(obj, methodID, args) &&
+      !HandleRobloxTextInputInstanceVoidMethod(obj, methodID,
+                                               VaListArgs(args)) &&
+      !HandleFmodAudioDeviceVoidMethod(obj, methodID, VaListArgs(args)) &&
       !HandleRobloxCookieSetVoidMethodV(obj, methodID, args) &&
       !HandleMemStorageCallbackVoidMethodV(obj, methodID, args)) {
     HandleVoidMethod(obj, methodID, args);
   }
+}
+
+void JNICALL CallVoidMethod(JNIEnv * /*env*/, jobject obj, jmethodID methodID,
+                            ...) {
+  va_list args;
+  va_start(args, methodID);
+  CallVoidMethodImpl("CallVoidMethod", obj, methodID, args);
   va_end(args);
+}
+
+jobject CallObjectMethodImpl(const char* label, jobject obj,
+                             jmethodID methodID, va_list args) {
+  TraceCall(label, methodID);
+  const UnhandledCallScope unhandled_call(obj, methodID, false);
+  return ObjectResultForMethodV(obj, methodID, args);
 }
 
 jobject JNICALL CallObjectMethod(JNIEnv* /*env*/, jobject obj,
                                  jmethodID methodID, ...) {
-  if (TraceEnabled()) {
-    std::cout << "  [JNI] CallObjectMethod: " << MethodName(methodID) << '\n';
-  }
-  const UnhandledCallScope unhandled_call(obj, methodID, false);
   va_list args;
   va_start(args, methodID);
-  jobject result = ObjectResultForMethodV(obj, methodID, args);
+  jobject result = CallObjectMethodImpl("CallObjectMethod", obj, methodID, args);
   va_end(args);
   return result;
 }
 
+jboolean CallBooleanMethodImpl(const char* label, jobject obj,
+                               jmethodID methodID, va_list args) {
+  TraceCall(label, methodID);
+  const UnhandledCallScope unhandled_call(obj, methodID, false);
+  jboolean result = JNI_FALSE;
+  if (HandleWebRtcAudioManagerBooleanMethod(obj, methodID, &result)) {
+    return result;
+  }
+  if (HandleWebRtcAudioRecordBooleanMethod(obj, methodID, VaListArgs(args),
+                                           &result)) {
+    return result;
+  }
+  if (HandleWebRtcAudioTrackBooleanMethod(obj, methodID, VaListArgs(args),
+                                          &result)) {
+    return result;
+  }
+  if (HandleFmodAudioDeviceBooleanMethod(obj, methodID, VaListArgs(args),
+                                         &result)) {
+    return result;
+  }
+  if (PackageManagerBooleanResultForMethodV(obj, methodID, args, &result)) {
+    return result;
+  }
+  if (LocalStorageBooleanResultForMethod(methodID, VaListArgs(args), &result)) {
+    return result;
+  }
+  if (CookieBooleanResultForMethod(methodID, &result)) {
+    return result;
+  }
+  return BooleanResultForReceiverMethod(obj, methodID);
+}
+
 jboolean JNICALL CallBooleanMethod(JNIEnv* /*env*/, jobject obj,
                                    jmethodID methodID, ...) {
-  if (TraceEnabled()) {
-    std::cout << "  [JNI] CallBooleanMethod: " << MethodName(methodID) << '\n';
-  }
-  const UnhandledCallScope unhandled_call(obj, methodID, false);
   va_list args;
   va_start(args, methodID);
-  jboolean result = JNI_FALSE;
-  bool handled = HandleWebRtcAudioManagerBooleanMethod(obj, methodID, &result);
-  if (!handled) {
-    handled =
-        HandleWebRtcAudioRecordBooleanMethodV(obj, methodID, args, &result);
-  }
-  if (!handled) {
-    handled =
-        HandleWebRtcAudioTrackBooleanMethodV(obj, methodID, args, &result);
-  }
-  if (!handled) {
-    handled = HandleFmodAudioDeviceBooleanMethodV(obj, methodID, args, &result);
-  }
-  if (!handled) {
-    handled =
-        PackageManagerBooleanResultForMethodV(obj, methodID, args, &result);
-  }
-  if (!handled) {
-    handled =
-        LocalStorageBooleanResultForMethodV(methodID, args, &result);
-  }
-  if (!handled) {
-    handled = CookieBooleanResultForMethod(methodID, &result);
-  }
+  const jboolean result =
+      CallBooleanMethodImpl("CallBooleanMethod", obj, methodID, args);
   va_end(args);
-  return handled ? result
-                 : BooleanResultForReceiverMethod(obj, methodID);
+  return result;
+}
+
+jint CallIntMethodImpl(const char* label, jobject obj, jmethodID methodID,
+                       va_list args) {
+  TraceCall(label, methodID);
+  const UnhandledCallScope unhandled_call(obj, methodID, false);
+  jint result = 0;
+  if (HandleWebRtcAudioRecordIntMethod(obj, methodID, VaListArgs(args),
+                                       &result) ||
+      HandleWebRtcAudioTrackIntMethod(obj, methodID, VaListArgs(args),
+                                      &result)) {
+    return result;
+  }
+  return IntResultForReceiverMethod(obj, methodID);
 }
 
 jint JNICALL CallIntMethod(JNIEnv* /*env*/, jobject obj, jmethodID methodID, ...) {
-  if (TraceEnabled()) {
-    std::cout << "  [JNI] CallIntMethod: " << MethodName(methodID) << '\n';
-  }
-  const UnhandledCallScope unhandled_call(obj, methodID, false);
   va_list args;
   va_start(args, methodID);
-  jint result = 0;
-  bool handled =
-      HandleWebRtcAudioRecordIntMethodV(obj, methodID, args, &result);
-  if (!handled) {
-    handled = HandleWebRtcAudioTrackIntMethodV(obj, methodID, args, &result);
-  }
+  const jint result = CallIntMethodImpl("CallIntMethod", obj, methodID, args);
   va_end(args);
-  return handled ? result
-                 : IntResultForReceiverMethod(obj, methodID);
+  return result;
 }
 
-jlong JNICALL CallLongMethod(JNIEnv* /*env*/, jobject obj,
-                             jmethodID methodID, ...) {
-  if (TraceEnabled()) {
-    std::cout << "  [JNI] CallLongMethod: " << MethodName(methodID) << '\n';
-  }
+jlong CallLongMethodImpl(const char* label, jobject obj, jmethodID methodID) {
+  TraceCall(label, methodID);
   const UnhandledCallScope unhandled_call(obj, methodID, false);
   jlong result = 0;
   if (LocalStorageLongResultForMethod(methodID, &result)) {
     return result;
   }
   return LongResultForReceiverMethod(obj, methodID);
+}
+
+jlong JNICALL CallLongMethod(JNIEnv* /*env*/, jobject obj,
+                             jmethodID methodID, ...) {
+  return CallLongMethodImpl("CallLongMethod", obj, methodID);
 }
 
 jobject ConstructObjectV(jclass clazz, jmethodID methodID, va_list args) {
@@ -4404,13 +4083,16 @@ jfloat FloatResultForReceiverMethod(jobject obj, jmethodID method_id) {
   return value;
 }
 
-jfloat JNICALL CallFloatMethod(JNIEnv* /*env*/, jobject obj,
-                               jmethodID methodID, ...) {
-  if (TraceEnabled()) {
-    std::cout << "  [JNI] CallFloatMethod: " << MethodName(methodID) << '\n';
-  }
+jfloat CallFloatMethodImpl(const char* label, jobject obj,
+                           jmethodID methodID) {
+  TraceCall(label, methodID);
   const UnhandledCallScope unhandled_call(obj, methodID, false);
   return FloatResultForReceiverMethod(obj, methodID);
+}
+
+jfloat JNICALL CallFloatMethod(JNIEnv* /*env*/, jobject obj,
+                               jmethodID methodID, ...) {
+  return CallFloatMethodImpl("CallFloatMethod", obj, methodID);
 }
 
 jdouble JNICALL CallDoubleMethod(JNIEnv* /*env*/, jobject obj,
@@ -6383,11 +6065,8 @@ void VM::InitJNIFunctionTables() {
 
   native_interface_.CallStaticVoidMethodV =
       [](JNIEnv* env, jclass clazz, jmethodID methodID, va_list args) {
-    if (TraceEnabled()) {
-      std::cout << "  [JNI] CallStaticVoidMethodV: " << MethodName(methodID) << '\n';
-    }
-    const UnhandledCallScope unhandled_call(clazz, methodID, true);
-    HandleStaticVoidMethodV(env, clazz, methodID, args);
+    CallStaticVoidMethodImpl("CallStaticVoidMethodV", env, clazz, methodID,
+                             args);
   };
 
   native_interface_.CallStaticVoidMethodA =
@@ -6405,17 +6084,8 @@ void VM::InitJNIFunctionTables() {
   native_interface_.CallStaticObjectMethodV = [](JNIEnv * /*env*/, jclass clazz,
                                                  jmethodID methodID,
                                                  va_list args) -> jobject {
-    if (TraceEnabled()) {
-      std::cout << "  [JNI] CallStaticObjectMethodV: " << MethodName(methodID)
-                << '\n';
-    }
-    const UnhandledCallScope unhandled_call(clazz, methodID, true);
-    jobject result = ObjectResultForMethodV(nullptr, methodID, args);
-    if (result != nullptr) {
-      return result;
-    }
-    result = ExactMessageBusStaticObject(clazz, methodID);
-    return result != nullptr ? result : StaticObjectResultForMethod(methodID);
+    return CallStaticObjectMethodImpl("CallStaticObjectMethodV", clazz,
+                                      methodID, args);
   };
 
   native_interface_.CallStaticObjectMethodA =
@@ -6446,11 +6116,8 @@ void VM::InitJNIFunctionTables() {
 
   native_interface_.CallStaticBooleanMethodV =
       [](JNIEnv* /*env*/, jclass clazz, jmethodID methodID, va_list /*args*/) -> jboolean {
-    if (TraceEnabled()) {
-      std::cout << "  [JNI] CallStaticBooleanMethodV: " << MethodName(methodID) << '\n';
-    }
-    const UnhandledCallScope unhandled_call(clazz, methodID, true);
-    return StaticBooleanResultForMethod(methodID);
+    return CallStaticBooleanMethodImpl("CallStaticBooleanMethodV", clazz,
+                                       methodID);
   };
 
   native_interface_.CallStaticBooleanMethodA =
@@ -6509,11 +6176,7 @@ void VM::InitJNIFunctionTables() {
 
   native_interface_.CallStaticIntMethodV =
       [](JNIEnv* /*env*/, jclass clazz, jmethodID methodID, va_list args) -> jint {
-    if (TraceEnabled()) {
-      std::cout << "  [JNI] CallStaticIntMethodV: " << MethodName(methodID) << '\n';
-    }
-    const UnhandledCallScope unhandled_call(clazz, methodID, true);
-    return StaticIntResultForMethodV(methodID, args);
+    return CallStaticIntMethodImpl("CallStaticIntMethodV", clazz, methodID, args);
   };
 
   native_interface_.CallStaticIntMethodA =
@@ -6530,11 +6193,7 @@ void VM::InitJNIFunctionTables() {
 
   native_interface_.CallStaticLongMethodV =
       [](JNIEnv* /*env*/, jclass clazz, jmethodID methodID, va_list /*args*/) -> jlong {
-    if (TraceEnabled()) {
-      std::cout << "  [JNI] CallStaticLongMethodV: " << MethodName(methodID) << '\n';
-    }
-    const UnhandledCallScope unhandled_call(clazz, methodID, true);
-    return StaticLongResultForMethod(methodID);
+    return CallStaticLongMethodImpl("CallStaticLongMethodV", clazz, methodID);
   };
 
   native_interface_.CallStaticLongMethodA =
@@ -6579,19 +6238,7 @@ void VM::InitJNIFunctionTables() {
 
   native_interface_.CallVoidMethodV = [](JNIEnv * /*env*/, jobject obj,
                                          jmethodID methodID, va_list args) {
-    if (TraceEnabled()) {
-      std::cout << "  [JNI] CallVoidMethodV: " << MethodName(methodID) << '\n';
-    }
-    const UnhandledCallScope unhandled_call(obj, methodID, false);
-    if (!HandleRobloxExperienceLifecycleVoidMethod(obj, methodID) &&
-        !HandleWebRtcAudioManagerVoidMethodV(obj, methodID, args) &&
-        !HandleRobloxOpenWebActivityMethodV(obj, methodID, args) &&
-        !HandleRobloxTextInputInstanceVoidMethodV(obj, methodID, args) &&
-        !HandleFmodAudioDeviceVoidMethodV(obj, methodID, args) &&
-        !HandleRobloxCookieSetVoidMethodV(obj, methodID, args) &&
-        !HandleMemStorageCallbackVoidMethodV(obj, methodID, args)) {
-      HandleVoidMethod(obj, methodID, args);
-    }
+    CallVoidMethodImpl("CallVoidMethodV", obj, methodID, args);
   };
 
   native_interface_.CallVoidMethodA = [](JNIEnv * /*env*/, jobject obj,
@@ -6604,8 +6251,9 @@ void VM::InitJNIFunctionTables() {
     if (!HandleRobloxExperienceLifecycleVoidMethod(obj, methodID) &&
         !HandleWebRtcAudioManagerVoidMethodA(obj, methodID, args) &&
         !HandleRobloxOpenWebActivityMethodA(obj, methodID, args) &&
-        !HandleRobloxTextInputInstanceVoidMethodA(obj, methodID, args) &&
-        !HandleFmodAudioDeviceVoidMethodA(obj, methodID, args) &&
+        !HandleRobloxTextInputInstanceVoidMethod(obj, methodID,
+                                                 JValueArgs(args)) &&
+        !HandleFmodAudioDeviceVoidMethod(obj, methodID, JValueArgs(args)) &&
         !HandleRobloxCookieSetVoidMethodA(obj, methodID, args) &&
         !HandleMemStorageCallbackVoidMethodA(obj, methodID, args)) {
       HandleVoidMethodA(obj, methodID, args);
@@ -6617,11 +6265,7 @@ void VM::InitJNIFunctionTables() {
   native_interface_.CallObjectMethodV =
       [](JNIEnv* /*env*/, jobject obj, jmethodID methodID,
          va_list args) -> jobject {
-    if (TraceEnabled()) {
-      std::cout << "  [JNI] CallObjectMethodV: " << MethodName(methodID) << '\n';
-    }
-    const UnhandledCallScope unhandled_call(obj, methodID, false);
-    return ObjectResultForMethodV(obj, methodID, args);
+    return CallObjectMethodImpl("CallObjectMethodV", obj, methodID, args);
   };
 
   native_interface_.CallObjectMethodA =
@@ -6648,7 +6292,8 @@ void VM::InitJNIFunctionTables() {
                  : nullptr;
     }
     jobject local_storage_result = nullptr;
-    if (LocalStorageObjectResultForMethodA(methodID, args, &local_storage_result)) {
+    if (LocalStorageObjectResultForMethod(methodID, JValueArgs(args),
+                                          &local_storage_result)) {
       return local_storage_result;
     }
     jobject cookie_result = nullptr;
@@ -6681,34 +6326,7 @@ void VM::InitJNIFunctionTables() {
   native_interface_.CallBooleanMethodV =
       [](JNIEnv* /*env*/, jobject obj, jmethodID methodID,
          va_list args) -> jboolean {
-    if (TraceEnabled()) {
-      std::cout << "  [JNI] CallBooleanMethodV: " << MethodName(methodID) << '\n';
-    }
-    const UnhandledCallScope unhandled_call(obj, methodID, false);
-    jboolean result = JNI_FALSE;
-    if (HandleWebRtcAudioManagerBooleanMethod(obj, methodID, &result)) {
-      return result;
-    }
-    if (HandleWebRtcAudioRecordBooleanMethodV(obj, methodID, args, &result)) {
-      return result;
-    }
-    if (HandleWebRtcAudioTrackBooleanMethodV(obj, methodID, args, &result)) {
-      return result;
-    }
-    if (HandleFmodAudioDeviceBooleanMethodV(obj, methodID, args, &result)) {
-      return result;
-    }
-    if (PackageManagerBooleanResultForMethodV(obj, methodID, args, &result)) {
-      return result;
-    }
-    if (LocalStorageBooleanResultForMethodV(methodID, args,
-                                            &result)) {
-      return result;
-    }
-    if (CookieBooleanResultForMethod(methodID, &result)) {
-      return result;
-    }
-    return BooleanResultForReceiverMethod(obj, methodID);
+    return CallBooleanMethodImpl("CallBooleanMethodV", obj, methodID, args);
   };
 
   native_interface_.CallBooleanMethodA =
@@ -6722,20 +6340,23 @@ void VM::InitJNIFunctionTables() {
     if (HandleWebRtcAudioManagerBooleanMethod(obj, methodID, &result)) {
       return result;
     }
-    if (HandleWebRtcAudioRecordBooleanMethodA(obj, methodID, args, &result)) {
+    if (HandleWebRtcAudioRecordBooleanMethod(obj, methodID, JValueArgs(args),
+                                             &result)) {
       return result;
     }
-    if (HandleWebRtcAudioTrackBooleanMethodA(obj, methodID, args, &result)) {
+    if (HandleWebRtcAudioTrackBooleanMethod(obj, methodID, JValueArgs(args),
+                                            &result)) {
       return result;
     }
-    if (HandleFmodAudioDeviceBooleanMethodA(obj, methodID, args, &result)) {
+    if (HandleFmodAudioDeviceBooleanMethod(obj, methodID, JValueArgs(args),
+                                           &result)) {
       return result;
     }
     if (PackageManagerBooleanResultForMethodA(obj, methodID, args, &result)) {
       return result;
     }
-    if (LocalStorageBooleanResultForMethodA(methodID, args,
-                                            &result)) {
+    if (LocalStorageBooleanResultForMethod(methodID, JValueArgs(args),
+                                           &result)) {
       return result;
     }
     if (CookieBooleanResultForMethod(methodID, &result)) {
@@ -6791,16 +6412,7 @@ void VM::InitJNIFunctionTables() {
   native_interface_.CallIntMethodV = [](JNIEnv * /*env*/, jobject obj,
                                         jmethodID methodID,
                                         va_list args) -> jint {
-    if (TraceEnabled()) {
-      std::cout << "  [JNI] CallIntMethodV: " << MethodName(methodID) << '\n';
-    }
-    const UnhandledCallScope unhandled_call(obj, methodID, false);
-    jint result = 0;
-    if (HandleWebRtcAudioRecordIntMethodV(obj, methodID, args, &result) ||
-        HandleWebRtcAudioTrackIntMethodV(obj, methodID, args, &result)) {
-      return result;
-    }
-    return IntResultForReceiverMethod(obj, methodID);
+    return CallIntMethodImpl("CallIntMethodV", obj, methodID, args);
   };
 
   native_interface_.CallIntMethodA = [](JNIEnv * /*env*/, jobject obj,
@@ -6811,8 +6423,10 @@ void VM::InitJNIFunctionTables() {
     }
     const UnhandledCallScope unhandled_call(obj, methodID, false);
     jint result = 0;
-    if (HandleWebRtcAudioRecordIntMethodA(obj, methodID, args, &result) ||
-        HandleWebRtcAudioTrackIntMethodA(obj, methodID, args, &result)) {
+    if (HandleWebRtcAudioRecordIntMethod(obj, methodID, JValueArgs(args),
+                                         &result) ||
+        HandleWebRtcAudioTrackIntMethod(obj, methodID, JValueArgs(args),
+                                        &result)) {
       return result;
     }
     return IntResultForReceiverMethod(obj, methodID);
@@ -6822,15 +6436,7 @@ void VM::InitJNIFunctionTables() {
 
   native_interface_.CallLongMethodV =
       [](JNIEnv* /*env*/, jobject obj, jmethodID methodID, va_list /*args*/) -> jlong {
-    if (TraceEnabled()) {
-      std::cout << "  [JNI] CallLongMethodV: " << MethodName(methodID) << '\n';
-    }
-    const UnhandledCallScope unhandled_call(obj, methodID, false);
-    jlong result = 0;
-    if (LocalStorageLongResultForMethod(methodID, &result)) {
-      return result;
-    }
-    return LongResultForReceiverMethod(obj, methodID);
+    return CallLongMethodImpl("CallLongMethodV", obj, methodID);
   };
 
   native_interface_.CallLongMethodA =
@@ -6851,12 +6457,7 @@ void VM::InitJNIFunctionTables() {
   native_interface_.CallFloatMethodV =
       [](JNIEnv* /*env*/, jobject obj, jmethodID methodID,
          va_list /*args*/) -> jfloat {
-    if (TraceEnabled()) {
-      std::cout << "  [JNI] CallFloatMethodV: " << MethodName(methodID)
-                << '\n';
-    }
-    const UnhandledCallScope unhandled_call(obj, methodID, false);
-    return FloatResultForReceiverMethod(obj, methodID);
+    return CallFloatMethodImpl("CallFloatMethodV", obj, methodID);
   };
   native_interface_.CallFloatMethodA =
       [](JNIEnv* /*env*/, jobject obj, jmethodID methodID,

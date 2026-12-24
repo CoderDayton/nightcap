@@ -8,6 +8,8 @@
 #include <utility>
 #include <variant>
 
+#include "runtime/status_factories.h"
+
 namespace mocktail {
 namespace runtime {
 namespace {
@@ -17,22 +19,6 @@ constexpr char kMemStorageClass[] =
 constexpr char kMemStorageConnectionClass[] =
     "com/roblox/engine/jni/memstorage/Connection";
 constexpr std::size_t kMaximumBrowserWindowTitleBytes = 512;
-
-Status Invalid(std::string message) {
-  return Status::Error(StatusCode::kInvalidArgument, std::move(message));
-}
-
-Status Unavailable(std::string message) {
-  return Status::Error(StatusCode::kUnavailable, std::move(message));
-}
-
-Status Unsupported(std::string message) {
-  return Status::Error(StatusCode::kUnsupported, std::move(message));
-}
-
-Status FailedPrecondition(std::string message) {
-  return Status::Error(StatusCode::kFailedPrecondition, std::move(message));
-}
 
 bool HasControlByte(const std::string& value) {
   for (const unsigned char byte : value) {
@@ -253,10 +239,8 @@ Status RobloxBrowserServiceBridge::Initialize() {
       accepting_messages_ = false;
       initializing_ = false;
       browser_window_close_target = std::move(browser_window_close_target_);
-      outgoing_events_.clear();
-      outgoing_event_bytes_ = 0;
+      outgoing_events_ = 0;
       outgoing_drain_events_ = 0;
-      outgoing_drain_bytes_ = 0;
       outgoing_drain_active_ = false;
       dispatch_drained_.notify_all();
     }
@@ -529,10 +513,8 @@ Status RobloxBrowserServiceBridge::Shutdown() {
   connections_ = {};
   callback_targets_ = {};
   browser_window_close_target_.reset();
-  outgoing_events_.clear();
-  outgoing_event_bytes_ = 0;
+  outgoing_events_ = 0;
   outgoing_drain_events_ = 0;
-  outgoing_drain_bytes_ = 0;
   outgoing_drain_active_ = false;
   initialized_ = false;
   shutting_down_ = false;
@@ -599,18 +581,18 @@ Status RobloxBrowserServiceBridge::HandleCloseWindow() {
   return status;
 }
 
-Status RobloxBrowserServiceBridge::QueueJavaScriptCallback(
-    std::string payload) {
-  if (payload.size() > kMaximumRobloxBrowserServicePayloadBytes ||
-      HasEmbeddedNul(payload)) {
-    return Invalid("BrowserService JavaScript callback payload is invalid");
-  }
-  return QueueOutgoingEvent(OutgoingEventKind::kJavaScriptCallback,
-                            std::move(payload));
-}
-
 Status RobloxBrowserServiceBridge::QueueBrowserWindowClosed() {
-  return QueueOutgoingEvent(OutgoingEventKind::kBrowserWindowClosed, {});
+  std::lock_guard<std::mutex> lock(mutex_);
+  if ((!initializing_ && !initialized_) || !accepting_messages_) {
+    return FailedPrecondition(
+        "BrowserService bridge is not accepting outgoing events");
+  }
+  if (outgoing_events_ + outgoing_drain_events_ >=
+      kMaximumRobloxBrowserServiceQueuedEvents) {
+    return Unavailable("BrowserService outgoing event queue is full");
+  }
+  ++outgoing_events_;
+  return Status::Ok();
 }
 
 Status RobloxBrowserServiceBridge::DrainOutgoingEvents() {
@@ -623,23 +605,20 @@ Status RobloxBrowserServiceBridge::DrainOutgoingEvents() {
     return FailedPrecondition(
         "BrowserService outgoing drain is already active");
   }
-  if (outgoing_events_.empty()) {
+  if (outgoing_events_ == 0) {
     return Status::Ok();
   }
   outgoing_drain_active_ = true;
-  outgoing_drain_events_ = outgoing_events_.size();
-  outgoing_drain_bytes_ = outgoing_event_bytes_;
-  outgoing_event_bytes_ = 0;
-  // A std::deque allocates when constructed, so make it only when needed.
-  std::deque<OutgoingEvent> events;
-  events.swap(outgoing_events_);
+  const std::size_t events = outgoing_events_;
+  outgoing_drain_events_ = events;
+  outgoing_events_ = 0;
   ++in_flight_dispatches_;
   queue_lock.unlock();
 
   JNIEnv* env = nullptr;
   Status status = environment_.Acquire(&env);
   if (!status.ok()) {
-    FinishOutgoingDrain(std::move(events));
+    FinishOutgoingDrain(events);
     return status;
   }
   jclass mem_storage_class = env->FindClass(kMemStorageClass);
@@ -648,20 +627,17 @@ Status RobloxBrowserServiceBridge::DrainOutgoingEvents() {
     if (mem_storage_class != nullptr) {
       env->DeleteLocalRef(mem_storage_class);
     }
-    FinishOutgoingDrain(std::move(events));
+    FinishOutgoingDrain(events);
     return status.ok()
                ? Unavailable("BrowserService MemStorage class is unavailable")
                : status;
   }
 
   std::size_t delivered = 0;
-  for (; delivered < events.size(); ++delivered) {
-    const OutgoingEvent& event = events[delivered];
-    const char* key = event.kind == OutgoingEventKind::kJavaScriptCallback
-                          ? kRobloxBrowserServiceJavaScriptCallbackKey
-                          : kRobloxBrowserServiceBrowserWindowClosedKey;
-    jstring jni_key = env->NewStringUTF(key);
-    jstring jni_payload = env->NewStringUTF(event.payload.c_str());
+  for (; delivered < events; ++delivered) {
+    jstring jni_key =
+        env->NewStringUTF(kRobloxBrowserServiceBrowserWindowClosedKey);
+    jstring jni_payload = env->NewStringUTF("");
     if (jni_key == nullptr || jni_payload == nullptr) {
       if (jni_payload != nullptr) {
         env->DeleteLocalRef(jni_payload);
@@ -682,11 +658,7 @@ Status RobloxBrowserServiceBridge::DrainOutgoingEvents() {
   }
   env->DeleteLocalRef(mem_storage_class);
 
-  if (delivered != 0) {
-    events.erase(events.begin(),
-                 events.begin() + static_cast<std::ptrdiff_t>(delivered));
-  }
-  FinishOutgoingDrain(std::move(events));
+  FinishOutgoingDrain(events - delivered);
   return status;
 }
 
@@ -780,41 +752,11 @@ Status RobloxBrowserServiceBridge::DispatchOpenRequest(
   return status;
 }
 
-Status RobloxBrowserServiceBridge::QueueOutgoingEvent(OutgoingEventKind kind,
-                                                      std::string payload) {
-  std::lock_guard<std::mutex> lock(mutex_);
-  if ((!initializing_ && !initialized_) || !accepting_messages_) {
-    return FailedPrecondition(
-        "BrowserService bridge is not accepting outgoing events");
-  }
-  const std::size_t total_events =
-      outgoing_events_.size() + outgoing_drain_events_;
-  const std::size_t total_bytes = outgoing_event_bytes_ + outgoing_drain_bytes_;
-  if (total_events >= kMaximumRobloxBrowserServiceQueuedEvents ||
-      total_bytes > kMaximumRobloxBrowserServiceQueuedBytes ||
-      payload.size() > kMaximumRobloxBrowserServiceQueuedBytes - total_bytes) {
-    return Unavailable("BrowserService outgoing event queue is full");
-  }
-  outgoing_event_bytes_ += payload.size();
-  outgoing_events_.push_back({kind, std::move(payload)});
-  return Status::Ok();
-}
-
 void RobloxBrowserServiceBridge::FinishOutgoingDrain(
-    std::deque<OutgoingEvent> remaining_events) {
+    std::size_t remaining_events) {
   std::lock_guard<std::mutex> lock(mutex_);
-  std::size_t remaining_bytes = 0;
-  for (const OutgoingEvent& event : remaining_events) {
-    remaining_bytes += event.payload.size();
-  }
-  if (!remaining_events.empty()) {
-    outgoing_events_.insert(outgoing_events_.begin(),
-                            std::make_move_iterator(remaining_events.begin()),
-                            std::make_move_iterator(remaining_events.end()));
-    outgoing_event_bytes_ += remaining_bytes;
-  }
+  outgoing_events_ += remaining_events;
   outgoing_drain_events_ = 0;
-  outgoing_drain_bytes_ = 0;
   outgoing_drain_active_ = false;
   if (in_flight_dispatches_ > 0) {
     --in_flight_dispatches_;

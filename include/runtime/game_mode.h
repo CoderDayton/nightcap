@@ -31,8 +31,6 @@ enum class GameModeSessionState {
   kStopFailed,
 };
 
-const char* GameModeSessionStateName(GameModeSessionState state);
-
 // libgamemode's public header exposes header-only wrappers. The shared object
 // itself exports the real_* entry points represented by this table.
 struct GameModeClientApi {

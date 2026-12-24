@@ -43,6 +43,7 @@
 #include "runtime/runtime_paths.h"
 #include "runtime/single_instance_lock.h"
 #include "tray_icon.h"
+#include "ui/alert_dialog.h"
 #include "accessible_rows.h"
 #include "fflag_editor.h"
 #include "launcher_pages.h"
@@ -852,17 +853,12 @@ void OnRestartResponse(AdwAlertDialog*, const char* response,
 }
 
 void AskRestart(SettingsWindow* window) {
-  AdwDialog* question = adw_alert_dialog_new(
+  AdwDialog* question = nightcap::ui::NewAlertDialog(
       "Restart Nightcap?",
       "Nightcap is running, so the changes apply after it restarts. "
-      "Restarting leaves the game you are in.");
-  adw_alert_dialog_add_responses(ADW_ALERT_DIALOG(question), "later",
-                                 "Later", "restart", "Restart Now", nullptr);
-  adw_alert_dialog_set_response_appearance(ADW_ALERT_DIALOG(question),
-                                           "restart",
-                                           ADW_RESPONSE_SUGGESTED);
-  adw_alert_dialog_set_default_response(ADW_ALERT_DIALOG(question), "restart");
-  adw_alert_dialog_set_close_response(ADW_ALERT_DIALOG(question), "later");
+      "Restarting leaves the game you are in.",
+      "later", "Later", "restart", "Restart Now", ADW_RESPONSE_SUGGESTED,
+      "restart");
   g_signal_connect(question, "response", G_CALLBACK(OnRestartResponse),
                    window);
   adw_dialog_present(question, window->widget);
@@ -1107,15 +1103,10 @@ void OnConfirmOffResponse(AdwAlertDialog*, const char* response,
 
 void AskBeforeTurningOff(Row* row) {
   const Setting& setting = *row->setting;
-  AdwDialog* question = adw_alert_dialog_new(
+  AdwDialog* question = nightcap::ui::NewAlertDialog(
       std::string(setting.confirm_off_title).c_str(),
-      std::string(setting.confirm_off_body).c_str());
-  adw_alert_dialog_add_responses(ADW_ALERT_DIALOG(question), "keep", "Keep On",
-                                 "off", "Turn Off", nullptr);
-  adw_alert_dialog_set_response_appearance(ADW_ALERT_DIALOG(question), "off",
-                                           ADW_RESPONSE_DESTRUCTIVE);
-  adw_alert_dialog_set_default_response(ADW_ALERT_DIALOG(question), "keep");
-  adw_alert_dialog_set_close_response(ADW_ALERT_DIALOG(question), "keep");
+      std::string(setting.confirm_off_body).c_str(), "keep", "Keep On", "off",
+      "Turn Off", ADW_RESPONSE_DESTRUCTIVE, "keep");
   g_signal_connect(question, "response", G_CALLBACK(OnConfirmOffResponse), row);
   adw_dialog_present(question, row->window->widget);
 }
@@ -1166,16 +1157,11 @@ void OnLinksQuestionResponse(AdwAlertDialog*, const char* response,
 }
 
 void AskAboutLinks(SettingsWindow* window) {
-  AdwDialog* question = adw_alert_dialog_new(
+  AdwDialog* question = nightcap::ui::NewAlertDialog(
       "Open Roblox links in Nightcap?",
       "Play buttons and server links on the Roblox website will open "
-      "Nightcap. You can change this later in Settings > Advanced.");
-  adw_alert_dialog_add_responses(ADW_ALERT_DIALOG(question), "later",
-                                 "Not Now", "use", "Use Nightcap", nullptr);
-  adw_alert_dialog_set_response_appearance(ADW_ALERT_DIALOG(question), "use",
-                                           ADW_RESPONSE_SUGGESTED);
-  adw_alert_dialog_set_default_response(ADW_ALERT_DIALOG(question), "use");
-  adw_alert_dialog_set_close_response(ADW_ALERT_DIALOG(question), "later");
+      "Nightcap. You can change this later in Settings > Advanced.",
+      "later", "Not Now", "use", "Use Nightcap", ADW_RESPONSE_SUGGESTED, "use");
   g_signal_connect(question, "response", G_CALLBACK(OnLinksQuestionResponse),
                    window);
   adw_dialog_present(question, window->widget);
@@ -1347,16 +1333,9 @@ void OnFFlagsDiscardResponse(AdwAlertDialog*, const char* response,
 
 // Runs when the dialog is asked to close with unsaved text in it.
 void OnFFlagsCloseAttempt(AdwDialog* dialog, gpointer user_data) {
-  AdwDialog* question = adw_alert_dialog_new(
-      "Discard changes?", "Your changes to fflags.json are not saved.");
-  adw_alert_dialog_add_responses(ADW_ALERT_DIALOG(question), "keep",
-                                 "Keep Editing", "discard", "Discard",
-                                 nullptr);
-  adw_alert_dialog_set_response_appearance(ADW_ALERT_DIALOG(question),
-                                           "discard",
-                                           ADW_RESPONSE_DESTRUCTIVE);
-  adw_alert_dialog_set_default_response(ADW_ALERT_DIALOG(question), "keep");
-  adw_alert_dialog_set_close_response(ADW_ALERT_DIALOG(question), "keep");
+  AdwDialog* question = nightcap::ui::NewAlertDialog(
+      "Discard changes?", "Your changes to fflags.json are not saved.", "keep",
+      "Keep Editing", "discard", "Discard", ADW_RESPONSE_DESTRUCTIVE, "keep");
   g_signal_connect(question, "response", G_CALLBACK(OnFFlagsDiscardResponse),
                    user_data);
   adw_dialog_present(question, GTK_WIDGET(dialog));
@@ -1558,20 +1537,26 @@ void OnFontPicked(GObject* source, GAsyncResult* result, gpointer user_data) {
   OnFontChanged(row);
 }
 
-void OnChooseFont(GtkButton*, gpointer user_data) {
-  Row* row = static_cast<Row*>(user_data);
-  GtkFileDialog* dialog = gtk_file_dialog_new();
-  gtk_file_dialog_set_title(dialog, "Choose a Font");
+void SetFileFilter(GtkFileDialog* dialog, const char* name,
+                   std::initializer_list<const char*> suffixes) {
   GtkFileFilter* filter = gtk_file_filter_new();
-  gtk_file_filter_set_name(filter, "Fonts (.ttf, .otf)");
-  gtk_file_filter_add_suffix(filter, "ttf");
-  gtk_file_filter_add_suffix(filter, "otf");
+  gtk_file_filter_set_name(filter, name);
+  for (const char* suffix : suffixes) {
+    gtk_file_filter_add_suffix(filter, suffix);
+  }
   GListStore* filters = g_list_store_new(GTK_TYPE_FILE_FILTER);
   g_list_store_append(filters, filter);
   gtk_file_dialog_set_filters(dialog, G_LIST_MODEL(filters));
   gtk_file_dialog_set_default_filter(dialog, filter);
   g_object_unref(filters);
   g_object_unref(filter);
+}
+
+void OnChooseFont(GtkButton*, gpointer user_data) {
+  Row* row = static_cast<Row*>(user_data);
+  GtkFileDialog* dialog = gtk_file_dialog_new();
+  gtk_file_dialog_set_title(dialog, "Choose a Font");
+  SetFileFilter(dialog, "Fonts (.ttf, .otf)", {"ttf", "otf"});
   gtk_file_dialog_open(dialog, GTK_WINDOW(row->window->widget), nullptr,
                        OnFontPicked, row);
   g_object_unref(dialog);
@@ -1627,15 +1612,7 @@ void OnChooseCursor(GtkButton* button, gpointer user_data) {
   const std::string title =
       "Choose the " + Text(mocktail::ui::CursorSlotLabel(slot)) + " Cursor";
   gtk_file_dialog_set_title(dialog, title.c_str());
-  GtkFileFilter* filter = gtk_file_filter_new();
-  gtk_file_filter_set_name(filter, "PNG images");
-  gtk_file_filter_add_suffix(filter, "png");
-  GListStore* filters = g_list_store_new(GTK_TYPE_FILE_FILTER);
-  g_list_store_append(filters, filter);
-  gtk_file_dialog_set_filters(dialog, G_LIST_MODEL(filters));
-  gtk_file_dialog_set_default_filter(dialog, filter);
-  g_object_unref(filters);
-  g_object_unref(filter);
+  SetFileFilter(dialog, "PNG images", {"png"});
   gtk_file_dialog_open(dialog, GTK_WINDOW(row->window->widget), nullptr,
                        OnCursorPicked, row);
   g_object_unref(dialog);
@@ -1736,17 +1713,8 @@ void OnChooseSound(GtkButton*, gpointer user_data) {
   const std::string title =
       "Choose the " + Text(row->setting->title) + " Sound";
   gtk_file_dialog_set_title(dialog, title.c_str());
-  GtkFileFilter* filter = gtk_file_filter_new();
-  gtk_file_filter_set_name(filter, "Sounds (.ogg, .mp3, .wav)");
-  for (const char* suffix : {"ogg", "oga", "mp3", "wav"}) {
-    gtk_file_filter_add_suffix(filter, suffix);
-  }
-  GListStore* filters = g_list_store_new(GTK_TYPE_FILE_FILTER);
-  g_list_store_append(filters, filter);
-  gtk_file_dialog_set_filters(dialog, G_LIST_MODEL(filters));
-  gtk_file_dialog_set_default_filter(dialog, filter);
-  g_object_unref(filters);
-  g_object_unref(filter);
+  SetFileFilter(dialog, "Sounds (.ogg, .mp3, .wav)",
+                {"ogg", "oga", "mp3", "wav"});
   gtk_file_dialog_open(dialog, GTK_WINDOW(row->window->widget), nullptr,
                        OnSoundPicked, row);
   g_object_unref(dialog);
@@ -2244,16 +2212,11 @@ void OnClearCacheResponse(AdwAlertDialog*, const char* response,
 
 void OnClearCacheClicked(GtkButton*, gpointer user_data) {
   auto* window = static_cast<SettingsWindow*>(user_data);
-  AdwDialog* question = adw_alert_dialog_new(
+  AdwDialog* question = nightcap::ui::NewAlertDialog(
       "Clear Roblox cache?",
       "Roblox downloads game assets again the next time you join a game. "
-      "Settings and sign-in are kept.");
-  adw_alert_dialog_add_responses(ADW_ALERT_DIALOG(question), "cancel",
-                                 "Cancel", "clear", "Clear", nullptr);
-  adw_alert_dialog_set_response_appearance(ADW_ALERT_DIALOG(question), "clear",
-                                           ADW_RESPONSE_DESTRUCTIVE);
-  adw_alert_dialog_set_default_response(ADW_ALERT_DIALOG(question), "cancel");
-  adw_alert_dialog_set_close_response(ADW_ALERT_DIALOG(question), "cancel");
+      "Settings and sign-in are kept.",
+      "cancel", "Cancel", "clear", "Clear", ADW_RESPONSE_DESTRUCTIVE, "cancel");
   g_signal_connect(question, "response", G_CALLBACK(OnClearCacheResponse),
                    window);
   adw_dialog_present(question, window->widget);
@@ -3030,6 +2993,12 @@ void HideLauncher(SettingsWindow* window) {
          StopGame(window);
          window->tray->MenuChanged();
        }},
+      {"Close launcher", nullptr,
+       [window] {
+         gtk_window_close(GTK_WINDOW(window->widget));
+         // Text not applied yet: the question is in the window.
+         if (!window->closed) RaiseLauncher(window);
+       }},
   };
   options.open = [window](const std::string& token) { RaiseLauncher(window, token); };
   options.tray_gone = [window] {
@@ -3482,16 +3451,9 @@ gboolean OnCloseRequest(GtkWindow*, gpointer user_data) {
   const std::string body = "The text typed into \"" +
                            Text(edited->setting->title) +
                            "\" is not applied.";
-  AdwDialog* question = adw_alert_dialog_new("Discard changes?", nullptr);
-  adw_alert_dialog_set_body(ADW_ALERT_DIALOG(question), body.c_str());
-  adw_alert_dialog_add_responses(ADW_ALERT_DIALOG(question), "keep",
-                                 "Keep Editing", "discard", "Discard",
-                                 nullptr);
-  adw_alert_dialog_set_response_appearance(ADW_ALERT_DIALOG(question),
-                                           "discard",
-                                           ADW_RESPONSE_DESTRUCTIVE);
-  adw_alert_dialog_set_default_response(ADW_ALERT_DIALOG(question), "keep");
-  adw_alert_dialog_set_close_response(ADW_ALERT_DIALOG(question), "keep");
+  AdwDialog* question = nightcap::ui::NewAlertDialog(
+      "Discard changes?", body.c_str(), "keep", "Keep Editing", "discard",
+      "Discard", ADW_RESPONSE_DESTRUCTIVE, "keep");
   g_signal_connect(question, "response", G_CALLBACK(OnDiscardTextResponse),
                    window);
   adw_dialog_present(question, window->widget);

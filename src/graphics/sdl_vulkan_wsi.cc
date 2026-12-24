@@ -21,22 +21,18 @@ Status SdlVulkanError(const char* operation) {
 
 SdlVulkanWsi::~SdlVulkanWsi() { Shutdown(); }
 
-Status SdlVulkanWsi::Initialize(const platform::NativeWindowDescriptor& window,
-                                const std::string& vulkan_loader_path) {
+Status SdlVulkanWsi::Initialize(SDL_Window* window) {
   if (initialized_) {
     return Status::Error(StatusCode::kFailedPrecondition,
                          "SDL Vulkan WSI is already initialized");
   }
-  if (window.surface_api != platform::WindowSurfaceApi::kDirectVulkan ||
-      window.backend_window == nullptr) {
+  if (window == nullptr) {
     return Status::Error(
         StatusCode::kInvalidArgument,
         "SDL Vulkan WSI requires a real SDL_WINDOW_VULKAN window");
   }
 
-  const char* loader =
-      vulkan_loader_path.empty() ? nullptr : vulkan_loader_path.c_str();
-  if (!SDL_Vulkan_LoadLibrary(loader)) {
+  if (!SDL_Vulkan_LoadLibrary(nullptr)) {
     return SdlVulkanError("SDL_Vulkan_LoadLibrary");
   }
 
@@ -64,7 +60,7 @@ Status SdlVulkanWsi::Initialize(const platform::NativeWindowDescriptor& window,
     required_instance_extensions_.emplace_back(extensions[i]);
   }
 
-  sdl_window_ = window.backend_window;
+  sdl_window_ = window;
   initialized_ = true;
   return Status::Ok();
 }
@@ -93,8 +89,7 @@ Status SdlVulkanWsi::CreateSurface(VkInstance instance,
     return Status::Error(StatusCode::kInvalidArgument,
                          "Vulkan instance and surface output are required");
   }
-  if (!SDL_Vulkan_CreateSurface(static_cast<SDL_Window*>(sdl_window_), instance,
-                                allocator, surface)) {
+  if (!SDL_Vulkan_CreateSurface(sdl_window_, instance, allocator, surface)) {
     return SdlVulkanError("SDL_Vulkan_CreateSurface");
   }
   return Status::Ok();

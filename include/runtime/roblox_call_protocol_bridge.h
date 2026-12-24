@@ -9,17 +9,9 @@ namespace runtime {
 // In-experience CoreScripts query the app's cross-experience call state before
 // initializing voice. Mocktail does not start or accept cross-experience calls,
 // so that state is Idle. This query neither joins voice nor opens a microphone.
-class RobloxCallProtocolBridge final {
- public:
-  RobloxCallProtocolBridge(JniEnvironmentProvider environment,
-                           RobloxMessageBusSymbols symbols,
-                           RobloxMessageBusObjects objects);
-  Status Initialize();
-  Status Shutdown();
-
- private:
-  RobloxMessageBusRequestBridge bridge_;
-};
+std::unique_ptr<RobloxMessageBusRequestBridge> MakeRobloxCallProtocolBridge(
+    JniEnvironmentProvider environment, RobloxMessageBusSymbols symbols,
+    RobloxMessageBusObjects objects);
 
 }  // namespace runtime
 }  // namespace mocktail

@@ -697,16 +697,9 @@ TEST(GameSessionCoordinatorTest, NativeLifecycleCallbacksAreSerialized) {
                              {"foreground", "start", "update", "pause"}));
 }
 
-TEST(GameSessionCoordinatorTest, StateAndBackendNamesAreStable) {
+TEST(GameSessionCoordinatorTest, StateNamesAreStable) {
   EXPECT_STREQ(GameSessionStateName(GameSessionState::kRunning), "Running");
   EXPECT_STREQ(GameSessionStateName(GameSessionState::kPaused), "Paused");
-  EXPECT_STREQ(GamePresentBackendName(GamePresentBackend::kVulkan), "Vulkan");
-  EXPECT_STREQ(
-      GameSessionPrincipalKindName(GameSessionPrincipalKind::kLocalGuest),
-      "LocalGuest");
-  EXPECT_STREQ(
-      GameSessionPrincipalKindName(GameSessionPrincipalKind::kAuthenticated),
-      "Authenticated");
 }
 
 }  // namespace

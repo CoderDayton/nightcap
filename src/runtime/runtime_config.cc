@@ -263,18 +263,6 @@ std::string BuildNetworkProxyUrl(const NetworkProxyConfig& proxy,
          proxy.host + (ipv6 ? "]" : "") + ":" + std::to_string(proxy.port);
 }
 
-const char* VrModeName(VrMode mode) {
-  switch (mode) {
-    case VrMode::kOn:
-      return "on";
-    case VrMode::kAuto:
-      return "auto";
-    case VrMode::kOff:
-      break;
-  }
-  return "off";
-}
-
 RuntimeConfig RuntimeConfig::FromEnvironment(const Environment& environment) {
   RuntimeConfig config;
   config.headless_ = LegacyEnabled(environment, "MOCKTAIL_HEADLESS");

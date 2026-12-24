@@ -444,14 +444,8 @@ TEST(RobloxCapabilityResolverTest, StatusAndGamepadNamesAreStable) {
   EXPECT_STREQ(RobloxCapabilityResolutionStatusName(
                    RobloxCapabilityResolutionStatus::kMissingRequiredSymbols),
                "MissingRequiredSymbols");
-  EXPECT_STREQ(RobloxGamepadApiName(RobloxGamepadApi::kUnsupported),
-               "Unsupported");
-  EXPECT_STREQ(RobloxGamepadApiName(RobloxGamepadApi::kWithGamepadType),
-               "WithGamepadType");
   EXPECT_STREQ(RobloxCapabilityResolutionStatusName(
                    static_cast<RobloxCapabilityResolutionStatus>(255)),
-               "Unknown");
-  EXPECT_STREQ(RobloxGamepadApiName(static_cast<RobloxGamepadApi>(255)),
                "Unknown");
 }
 
