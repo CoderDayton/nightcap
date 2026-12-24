@@ -789,6 +789,13 @@ int main(int argc, char* argv[]) {
                      command_line.options.program_name);
     // A browser or chat app starts Nightcap with no terminal to show this.
     if (command_line.launch_link_rejected) {
+      // The launcher waits for this start: a lock left closed ends its wait.
+      std::optional<mocktail::runtime::SingleInstanceLock> instance_lock;
+      if (std::getenv(nightcap::launcher::kFromLauncherVariable) != nullptr) {
+        instance_lock.emplace(
+            mocktail::runtime::SingleInstanceLock::AcquireForCurrentUser());
+        instance_lock->WriteState(mocktail::runtime::kNightcapInstanceClosed);
+      }
       (void)mocktail::runtime::ShowFailureDialog(
           mocktail::runtime::ProcessEnvironment(),
           "Nightcap could not open that Roblox link.\n\n" + command_line.error);
@@ -828,13 +835,9 @@ int main(int argc, char* argv[]) {
     return EXIT_FAILURE;
   }
   // A --launch-request-json document is not a link a restart can pass back.
-  if (std::getenv(nightcap::launcher::kFromLauncherVariable) != nullptr) {
-    mocktail::runtime::RobloxExperienceLaunchRequest link_request;
-    if (mocktail::runtime::ParseRobloxLaunchUri(
-            command_line.options.raw_launch_argument, &link_request)
-            .ok()) {
-      g_launcher_link = command_line.options.raw_launch_argument;
-    }
+  if (std::getenv(nightcap::launcher::kFromLauncherVariable) != nullptr &&
+      nightcap::launcher::Launchable(command_line.options.raw_launch_argument)) {
+    g_launcher_link = command_line.options.raw_launch_argument;
   }
   RunLauncher(command_line.options, argc, argv);
   // Normalize inherited process state before bootstrap or helpers can create

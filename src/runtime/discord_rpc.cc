@@ -47,7 +47,6 @@ constexpr std::chrono::seconds kDiscordActivityRateWindow{20};
 constexpr std::size_t kDiscordActivityRateLimit = 5;
 constexpr std::chrono::seconds kPlaceMetadataRetryBase{10};
 constexpr std::chrono::seconds kPlaceMetadataRetryMaximum{300};
-constexpr char kJoinPage[] = "https://komaruworld.github.io/mocktail/join.html";
 
 const char* PresencePhaseName(RobloxExperiencePresencePhase phase) {
   switch (phase) {
@@ -422,7 +421,7 @@ std::string BuildDiscordJoinUrl(const RobloxExperienceLaunchRequest& request) {
     return {};
   }
   std::string url =
-      std::string(kJoinPage) + "#placeId=" + std::to_string(request.place_id);
+      std::string(kDiscordJoinPage) + "#placeId=" + std::to_string(request.place_id);
   if (!request.game_instance_id.empty()) {
     url += "&gameInstanceId=" + PercentEncode(request.game_instance_id);
   }

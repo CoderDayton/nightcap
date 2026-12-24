@@ -16,6 +16,10 @@ Release notes on GitHub are taken from the matching section here.
 - It shows when Roblox is starting, and says so when the game crashes or doesn't start.
 - Clicking anywhere on a Jump back in card rejoins that server.
 - About has a button that opens the log folder.
+- Servers has a button that copies a link to a server, for friends to join it with. The tray menu can copy
+  the last server's.
+- Server links and Discord's Join button open Nightcap's own page.
+- Join a game opens private server share links (`roblox.com/share?code=…&type=Server`).
 - The launcher and error windows no longer crash on systems where GTK's OpenGL fails
   (`No provider of eglGetCurrentContext`). They now draw without the GPU. Setting `GSK_RENDERER` still
   picks another renderer.

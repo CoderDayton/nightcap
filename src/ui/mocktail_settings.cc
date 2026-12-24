@@ -37,7 +37,6 @@
 #include "runtime/payload_update_preflight.h"
 #include "update/roblox_update_offer.h"
 #include "update/update_config.h"
-#include "runtime/roblox_launch_uri.h"
 #include "runtime/session_log.h"
 #include "runtime/roblox_cache.h"
 #include "runtime/running_instance.h"
@@ -371,9 +370,11 @@ struct SettingsWindow {
   std::function<void()> launcher_history;
   std::function<bool()> has_last_server;
   std::function<void()> rejoin_last_server;
+  std::function<std::string()> last_server_link;
   std::function<void(bool updating)> launcher_updating;
   std::function<void(const std::string& version)> launcher_roblox_version;
   guint game_timer = 0;
+  guint tray_copy_timer = 0;
   // Over Home while Roblox or Nightcap is out of date.
   AdwBanner* update_strip = nullptr;
   nightcap::ui::UpdateStripFacts strip_facts;
@@ -2985,6 +2986,18 @@ std::string TrayBusName(const std::filesystem::path& instance_lock) {
   return std::string(kApplicationId) + ".tray_" + name;
 }
 
+// Wayland cancels a copy made after this window lost focus when something else
+// was copied since its last click. The Servers page's own button still works.
+gboolean OnTrayCopySettled(gpointer user_data) {
+  auto* window = static_cast<SettingsWindow*>(user_data);
+  window->tray_copy_timer = 0;
+  if (gdk_clipboard_is_local(gtk_widget_get_clipboard(window->widget))) return G_SOURCE_REMOVE;
+  RaiseLauncher(window);
+  OpenPage(window, "servers");
+  Toast(window, "Your desktop blocked the copy. Copy the link here.");
+  return G_SOURCE_REMOVE;
+}
+
 void HideLauncher(SettingsWindow* window) {
   if (window->tray != nullptr) return;
   nightcap::ui::TrayOptions options;
@@ -3004,6 +3017,14 @@ void HideLauncher(SettingsWindow* window) {
          return !window->game.running() && !window->game.starting() && window->has_last_server();
        },
        [window] { window->rejoin_last_server(); }},
+      {"Copy last server link", [window] { return !window->last_server_link().empty(); },
+       [window] {
+         gdk_clipboard_set_text(gtk_widget_get_clipboard(window->widget),
+                                window->last_server_link().c_str());
+         if (window->tray_copy_timer == 0) {
+           window->tray_copy_timer = g_timeout_add(300, OnTrayCopySettled, window);
+         }
+       }},
       {"Stop game", [window] { return window->game.running() && !window->stopping; },
        [window] {
          StopGame(window);
@@ -3123,8 +3144,7 @@ bool StartNightcap(SettingsWindow* window, const std::string& link, bool vr) {
     ShowError(window, "Start Nightcap from its menu entry to play.");
     return false;
   }
-  mocktail::runtime::RobloxExperienceLaunchRequest request;
-  if (!link.empty() && !mocktail::runtime::ParseRobloxLaunchUri(link, &request).ok()) {
+  if (!link.empty() && !nightcap::launcher::Launchable(link)) {
     ShowError(window, "Cannot join that server: its link is not valid.");
     return false;
   }
@@ -3236,6 +3256,7 @@ void AddLauncherPages(SettingsWindow* window, GtkWidget* stack) {
   window->launcher_history = std::move(pages.refresh_history);
   window->has_last_server = std::move(pages.has_last_server);
   window->rejoin_last_server = std::move(pages.rejoin_last_server);
+  window->last_server_link = std::move(pages.last_server_link);
   window->launcher_updating = std::move(pages.set_updating);
   window->launcher_roblox_version = std::move(pages.set_roblox_version);
   UpdateGame(window);
@@ -3485,6 +3506,10 @@ void OnWindowDestroy(GtkWidget*, gpointer user_data) {
   if (window->game_timer != 0) {
     g_source_remove(window->game_timer);
     window->game_timer = 0;
+  }
+  if (window->tray_copy_timer != 0) {
+    g_source_remove(window->tray_copy_timer);
+    window->tray_copy_timer = 0;
   }
   if (window->stepped_timer != 0) {
     g_source_remove(window->stepped_timer);

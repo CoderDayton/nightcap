@@ -15,6 +15,7 @@
 #include <thread>
 #include <utility>
 
+#include "runtime/discord_rpc.h"
 #include "runtime/json_file.h"
 
 namespace nightcap::session {
@@ -303,6 +304,21 @@ std::string RejoinLink(const PastServer& server) {
 bool CanRejoin(const PastServer& server) {
   return !server.link_code.empty() || !server.access_code.empty() ||
          (server.public_server && !server.job_id.empty());
+}
+
+std::string InviteLink(const PastServer& server) {
+  if (!server.link_code.empty()) {
+    return "https://www.roblox.com/games/" + std::to_string(server.place_id) +
+           "?privateServerLinkCode=" + server.link_code;
+  }
+  if (!server.access_code.empty() || !server.public_server || server.job_id.empty()) {
+    return {};
+  }
+  // Roblox's own /games/start links ignore gameInstanceId in a browser.
+  mocktail::runtime::RobloxExperienceLaunchRequest request;
+  request.place_id = server.place_id;
+  request.game_instance_id = server.job_id;
+  return mocktail::runtime::BuildDiscordJoinUrl(request);
 }
 
 std::optional<GameJoinLine> ParseGameJoinLog(std::string_view message) {

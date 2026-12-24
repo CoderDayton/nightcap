@@ -134,7 +134,7 @@ TEST(DiscordRpcTest, ShowsPlaceTimerAndPublicJoinWhenPlaying) {
   EXPECT_EQ(*activity.start_timestamp, 1770000000);
   EXPECT_EQ(activity.button_label, "Join Server");
   EXPECT_EQ(activity.button_url,
-            "https://komaruworld.github.io/mocktail/join.html#placeId="
+            "https://coderdayton.github.io/nightcap/join.html#placeId="
             "189707&gameInstanceId=job%2Fa%2Bb");
 }
 
@@ -188,7 +188,7 @@ TEST(DiscordRpcTest, ShowsPlaceJoinWhenServerIdIsUnavailable) {
 
   EXPECT_EQ(activity.button_label, "Join Server");
   EXPECT_EQ(activity.button_url,
-            "https://komaruworld.github.io/mocktail/join.html#placeId="
+            "https://coderdayton.github.io/nightcap/join.html#placeId="
             "189707");
 }
 

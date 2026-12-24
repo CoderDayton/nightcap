@@ -339,6 +339,25 @@ GtkWidget* RejoinButton(Launcher* launcher, const PastServer& server,
   return button;
 }
 
+void OnCopyLink(GtkButton* button, gpointer user_data) {
+  gdk_clipboard_set_text(
+      gtk_widget_get_clipboard(GTK_WIDGET(button)),
+      static_cast<const char*>(g_object_get_data(G_OBJECT(button), "link")));
+  static_cast<Launcher*>(user_data)->host.toast("Copied the server link");
+}
+
+GtkWidget* CopyLinkButton(Launcher* launcher, const PastServer& server,
+                          const std::string& link) {
+  GtkWidget* button = gtk_button_new_from_icon_name("nightcap-copy-symbolic");
+  gtk_widget_add_css_class(button, "flat");
+  gtk_widget_set_valign(button, GTK_ALIGN_CENTER);
+  gtk_widget_set_tooltip_text(button, "Copy server link");
+  SetAccessibleLabel(button, "Copy the link to " + ServerName(server));
+  g_object_set_data_full(G_OBJECT(button), "link", g_strdup(link.c_str()), g_free);
+  g_signal_connect(button, "clicked", G_CALLBACK(OnCopyLink), launcher);
+  return button;
+}
+
 void OnCardReleased(GtkGestureClick* click, int presses, double x, double y, gpointer rejoin) {
   // A double click is one join.
   if (presses > 1) return;
@@ -1327,6 +1346,9 @@ void FillServers(Launcher* launcher) {
       launcher->server_views.push_back({listed, art, row, nullptr, false,
                                         launcher->icons[server.place_id] != nullptr,
                                         ServerName(server)});
+      if (const std::string link = nightcap::session::InviteLink(server); !link.empty()) {
+        adw_action_row_add_suffix(ADW_ACTION_ROW(row), CopyLinkButton(launcher, server, link));
+      }
       GtkWidget* rejoin = RejoinButton(launcher, server, false);
       adw_action_row_add_suffix(ADW_ACTION_ROW(row), rejoin);
       adw_action_row_set_activatable_widget(ADW_ACTION_ROW(row), rejoin);
@@ -1741,6 +1763,10 @@ LauncherPages BuildLauncherPages(LauncherHost host) {
   pages.rejoin_last_server = [launcher, last_server] {
     const std::vector<PastServer> last = last_server();
     if (!last.empty()) Rejoin(launcher, last.front());
+  };
+  pages.last_server_link = [launcher] {
+    return NewestInviteLink(
+        nightcap::session::ReadServerHistory(launcher->host.servers_file));
   };
   pages.set_updating = [launcher, fill_play](bool updating) {
     launcher->updating = updating;

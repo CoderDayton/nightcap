@@ -60,6 +60,9 @@ bool UpdateServerHistory(const std::filesystem::path& file,
 std::string RejoinLink(const PastServer& server);
 bool CanRejoin(const PastServer& server);
 
+// A web link others can join `server` with, or empty when there is none.
+std::string InviteLink(const PastServer& server);
+
 // Roblox's "! Joining game '<job>' place <id> at <address>" line.
 struct GameJoinLine {
   std::string job_id;

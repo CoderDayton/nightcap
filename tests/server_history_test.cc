@@ -1,4 +1,5 @@
 #include "runtime/server_history.h"
+#include "runtime/launcher.h"
 #include "runtime/server_history_recorder.h"
 
 #include <gtest/gtest.h>
@@ -180,6 +181,36 @@ TEST(ServerListTest, RejoinLinksRepeatWhatTheJoinUsed) {
       << "nothing to repeat: the place";
   EXPECT_FALSE(CanRejoin(teleport));
   EXPECT_TRUE(CanRejoin(Server(42, kJob)));
+}
+
+TEST(ServerListTest, InviteLinksNeverCarryAnAccessCode) {
+  EXPECT_EQ(InviteLink(Server(42, kJob)),
+            std::string("https://coderdayton.github.io/nightcap/join.html"
+                        "#placeId=42&gameInstanceId=") +
+                kJob);
+  EXPECT_EQ(InviteLink(Server(42, "")), "");
+
+  PastServer hidden = Server(42, kJob, 1, false);
+  hidden.join_type = "private";
+  hidden.access_code = "9a1f";
+  hidden.link_code = "0123";
+  EXPECT_EQ(InviteLink(hidden),
+            "https://www.roblox.com/games/42?privateServerLinkCode=0123");
+  hidden.link_code.clear();
+  EXPECT_EQ(InviteLink(hidden), "");
+  hidden.join_type = "reserved";
+  EXPECT_EQ(InviteLink(hidden), "");
+}
+
+TEST(ServerListTest, TheLauncherJoinsTheServerAnInviteLinkNames) {
+  PastServer with_link_code = Server(42, kJob, 1, false);
+  with_link_code.link_code = "0123";
+  for (const PastServer& server : {Server(42, kJob), with_link_code}) {
+    std::string error;
+    EXPECT_EQ(nightcap::launcher::JoinLinkFromInput(InviteLink(server), &error),
+              RejoinLink(server))
+        << error;
+  }
 }
 
 TEST(ServerJoinLineTest, ReadsTheServerAndPlaceFromRobloxsJoinLine) {

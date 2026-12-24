@@ -284,6 +284,9 @@ grep -Fq 'GPGKey=' "${TEMP_DIR}/public/nightcap-nightly.flatpakref" ||
   Fail 'the nightly Flatpak ref is not pinned to the signing key'
 grep -Fq 'flatpak install --user' "${TEMP_DIR}/public/index.html" ||
   Fail 'Pages landing page has no direct installation command'
+join_page="$(grep -oE 'https://[^"]+/join\.html' "${ROOT}/include/runtime/discord_rpc.h")"
+[[ -s "${TEMP_DIR}/public/${join_page#https://coderdayton.github.io/nightcap/}" ]] ||
+  Fail 'the page server links open is not published'
 [[ -f "${TEMP_DIR}/public/Nightcap-x86_64.flatpak" &&
    -f "${TEMP_DIR}/public/.nojekyll" ]] ||
   Fail 'Pages output is missing the bundle or the .nojekyll marker'

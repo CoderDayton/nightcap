@@ -259,6 +259,14 @@ std::vector<PastServer> RecentServers(const std::vector<PastServer>& servers,
   return recent;
 }
 
+std::string NewestInviteLink(const std::vector<PastServer>& servers) {
+  const auto newest = std::max_element(servers.begin(), servers.end(),
+                                       [](const PastServer& a, const PastServer& b) {
+                                         return a.last_played < b.last_played;
+                                       });
+  return newest == servers.end() ? std::string() : nightcap::session::InviteLink(*newest);
+}
+
 std::string ServerName(const PastServer& server) {
   return server.place_name.empty()
              ? "Place " + std::to_string(server.place_id)
