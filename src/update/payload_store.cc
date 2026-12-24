@@ -683,12 +683,64 @@ bool RemoveRecovery(const std::filesystem::path& recovery, std::string* error,
   return false;
 }
 
-// Called only while StoreLock is held. This recovers a failed publication;
-// it does not make two manifest renames atomic against a process crash.
+// Finishes a publication that was cut short, once the installed payload proves
+// intact. Anything else stays pending. Called only while StoreLock is held.
+bool RecoverPublication(const std::filesystem::path& root,
+                        const ManifestWriteFault& fault, std::string* error) {
+  if (NoPendingRecovery(root, error)) return true;
+  const ManifestIdentity current = ReadManifest(root / "current.json", true);
+  PayloadStoreResult installed;
+  if (!current || current.payload_id.empty() ||
+      !PopulateInspectedResult(root, current, &installed) ||
+      !VerifyPreparedPayload(installed.payload_directory)) {
+    return false;
+  }
+  for (const char* name : {kPreviousRecovery, kAbsentRecovery}) {
+    const std::filesystem::path recovery = root / name;
+    std::error_code filesystem_error;
+    const auto status =
+        std::filesystem::symlink_status(recovery, filesystem_error);
+    if (status.type() == std::filesystem::file_type::not_found) continue;
+    if (!std::filesystem::is_regular_file(status)) return false;
+    const std::filesystem::path previous_path = root / "previous_good.json";
+    const ManifestIdentity previous = ReadManifest(previous_path, true);
+    // Without contents the read itself failed, which proves nothing.
+    if (!previous && previous.contents.empty()) return false;
+    // Both manifests naming one payload means current.json was never replaced,
+    // so the snapshot still holds the only reference to the older payload.
+    const bool names_current = previous.payload_id == current.payload_id;
+    if (names_current || !previous || previous.payload_id.empty()) {
+      const ManifestIdentity snapshot = ReadManifest(recovery);
+      if (!snapshot && snapshot.contents.empty()) return false;
+      std::string restore_error;
+      if (snapshot && !snapshot.payload_id.empty()) {
+        WriteAtomic(root, previous_path, snapshot.contents, &restore_error,
+                    fault);
+      } else if (names_current) {
+        // There was no older version to go back to.
+        std::filesystem::remove(previous_path, filesystem_error);
+        if (filesystem_error) {
+          restore_error = "cannot restore absence of previous_good: " +
+                          filesystem_error.message();
+        }
+      }
+      if (!restore_error.empty()) {
+        *error += "; " + restore_error;
+        return false;
+      }
+    }
+    if (!RemoveRecovery(recovery, error)) return false;
+  }
+  error->clear();
+  return true;
+}
+
+// Called only while StoreLock is held. A crash between the two manifest
+// renames leaves the snapshot for RecoverPublication.
 bool PublishActivation(const std::filesystem::path& root,
                        std::string_view payload_id, std::string_view contents,
                        const ManifestWriteFault& fault, std::string* error) {
-  if (!NoPendingRecovery(root, error)) return false;
+  if (!RecoverPublication(root, fault, error)) return false;
   const auto current = ReadManifest(root / "current.json", true);
   if (!current) {
     *error = current.error;
@@ -1047,6 +1099,8 @@ PayloadGarbageResult PayloadStore::CollectGarbage(
   PayloadGarbageResult result;
   StoreLock lock(root_, &result.error);
   if (!lock) return result;
+  // Every start gets here, and recovery hashes the whole installed payload, so
+  // that is left to the next publication.
   if (!NoPendingRecovery(root_, &result.error)) return result;
   std::set<std::string> retained(keep.begin(), keep.end());
   for (const char* manifest : {"current.json", "previous_good.json"}) {

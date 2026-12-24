@@ -145,11 +145,11 @@ The APK is checked before any native code is loaded. It is downloaded on first
 launch and is not bundled with Nightcap. The last working copy is kept in case
 an update fails.
 
-A leftover `.previous_good-recovery.json` in the payload store marks pending
-recovery after a publication or restoration failure and blocks further payload
-publication and garbage collection. Check `current.json` and `previous_good.json`
-against the saved recovery state and fix the underlying problem before manually
-removing the marker.
+An interrupted update leaves `.previous_good-recovery.json` or
+`.previous_good-recovery.absent` in the payload store. The next update cleans it
+up if the installed Roblox is intact, and old versions are kept until then. If it
+is not intact, updates stay blocked: check `current.json` and
+`previous_good.json` against the saved recovery state, then remove the marker.
 
 <details>
 <summary>Screenshots</summary>

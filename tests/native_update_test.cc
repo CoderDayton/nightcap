@@ -2120,6 +2120,31 @@ class PayloadStorePromotionTest : public ::testing::TestWithParam<bool> {
                       : store.Promote(candidate_id);
   }
 
+  // A second complete payload, so the installed version can pass inspection.
+  std::string StageOlderPayload() {
+    const auto older = temporary.root() / "older";
+    std::filesystem::copy(temporary.root() / "prepared", older,
+                          std::filesystem::copy_options::recursive);
+    auto metadata =
+        nlohmann::json::parse(ReadFile(older / "roblox_payload.json"));
+    metadata["version_name"] = "2.726.1100";
+    metadata["version_code"] = 2600;
+    Write(older / "roblox_payload.json", metadata.dump(2) + "\n");
+    PayloadStore store(root, compatibility, runtime);
+    const auto staged = store.Stage(older);
+    EXPECT_TRUE(staged) << staged.error;
+    return staged.payload_id;
+  }
+
+  std::string InstalledManifest(const std::string& payload_id) {
+    const auto metadata = nlohmann::json::parse(
+        ReadFile(root / "payloads" / payload_id / "roblox_payload.json"));
+    auto manifest = nlohmann::json::parse(ActivationManifestFixture(payload_id));
+    for (const char* field : {"version_name", "version_code", "elf_build_id"})
+      manifest[field] = metadata[field];
+    return manifest.dump(2) + "\n";
+  }
+
   void ResetManifests(bool previous_present = true) {
     Write(root / "current.json", current_bytes);
     std::filesystem::remove(root / "previous_good.json");
@@ -2361,6 +2386,140 @@ TEST_P(PayloadStorePromotionTest,
       std::filesystem::remove(recovery);
     }
   }
+}
+
+TEST_P(PayloadStorePromotionTest,
+       InterruptedPublicationIsFinishedWhenCurrentIsValid) {
+  const std::string old_id = StageOlderPayload();
+  ASSERT_FALSE(old_id.empty());
+  const std::string old_bytes = InstalledManifest(old_id);
+  const std::string new_bytes = InstalledManifest(candidate_id);
+  enum Stop { kSnapshotWritten, kPreviousReplaced, kCurrentReplaced };
+  for (const Stop stop :
+       {kSnapshotWritten, kPreviousReplaced, kCurrentReplaced}) {
+    for (const bool present : {true, false}) {
+      for (const bool reinstall : {true, false}) {
+        SCOPED_TRACE(static_cast<int>(stop));
+        SCOPED_TRACE(present);
+        SCOPED_TRACE(reinstall);
+        const std::string& installed = reinstall ? new_bytes : old_bytes;
+        ResetManifests(present);
+        Write(root / "payloads" / previous_id / "libroblox.so", "older");
+        const auto recovery =
+            root / (present ? ".previous_good-recovery.json"
+                            : ".previous_good-recovery.absent");
+        Write(recovery, present ? previous_bytes : "absent\n");
+        Write(root / "current.json",
+              stop == kCurrentReplaced ? new_bytes : installed);
+        if (stop != kSnapshotWritten) {
+          Write(root / "previous_good.json",
+                stop == kCurrentReplaced ? old_bytes : installed);
+        }
+
+        PayloadStore store(root, compatibility);
+        EXPECT_FALSE(store.CollectGarbage({}));
+        EXPECT_TRUE(std::filesystem::exists(recovery));
+        EXPECT_TRUE(std::filesystem::exists(root / "payloads" / previous_id));
+
+        const auto result = Promote();
+        EXPECT_TRUE(result) << result.error;
+        EXPECT_FALSE(std::filesystem::exists(recovery));
+        EXPECT_EQ(
+            nlohmann::json::parse(ReadFile(root / "current.json"))["payload_id"],
+            candidate_id);
+        // Reinstalling the current version leaves the rollback target alone,
+        // so it shows what recovery put back.
+        if (!reinstall || stop == kCurrentReplaced)
+          EXPECT_EQ(ReadFile(root / "previous_good.json"), old_bytes);
+        else if (present)
+          EXPECT_EQ(ReadFile(root / "previous_good.json"), previous_bytes);
+        else
+          EXPECT_FALSE(std::filesystem::exists(root / "previous_good.json"));
+        const auto garbage = store.CollectGarbage({old_id});
+        EXPECT_TRUE(garbage) << garbage.error;
+        EXPECT_EQ(std::filesystem::exists(root / "payloads" / previous_id),
+                  reinstall && present && stop != kCurrentReplaced);
+        std::filesystem::remove(recovery);
+      }
+    }
+  }
+}
+
+TEST_P(PayloadStorePromotionTest, FailedRecoveryKeepsTheSnapshot) {
+  const std::string old_id = StageOlderPayload();
+  ASSERT_FALSE(old_id.empty());
+  const std::string old_bytes = InstalledManifest(old_id);
+  const auto recovery = root / ".previous_good-recovery.json";
+  for (const auto phase : phases) {
+    SCOPED_TRACE(static_cast<int>(phase));
+    Write(root / "current.json", old_bytes);
+    Write(root / "previous_good.json", old_bytes);
+    Write(recovery, previous_bytes);
+    EXPECT_FALSE(Promote([&](const auto& path, auto at) {
+      return path.filename() == "previous_good.json" && at == phase;
+    }));
+    EXPECT_EQ(ReadFile(recovery), previous_bytes);
+    EXPECT_EQ(ReadFile(root / "current.json"), old_bytes);
+    EXPECT_EQ(ReadFile(root / "previous_good.json"), old_bytes);
+  }
+}
+
+TEST_P(PayloadStorePromotionTest, UnreadableManifestsKeepTheOlderVersion) {
+  const std::string installed = InstalledManifest(candidate_id);
+  const auto recovery = root / ".previous_good-recovery.json";
+  const auto older = root / "payloads" / previous_id;
+  Write(older / "libroblox.so", "older");
+  Write(root / "current.json", installed);
+
+  // Over the manifest size limit, so the snapshot cannot be read.
+  const std::string oversized(1024U * 1024U + 1U, ' ');
+  Write(root / "previous_good.json", installed);
+  Write(recovery, oversized);
+  EXPECT_FALSE(Promote());
+  EXPECT_TRUE(std::filesystem::exists(recovery));
+
+  Write(root / "previous_good.json", "damaged");
+  Write(recovery, previous_bytes);
+  const auto result = Promote();
+  EXPECT_TRUE(result) << result.error;
+  EXPECT_EQ(ReadFile(root / "previous_good.json"), previous_bytes);
+  EXPECT_FALSE(std::filesystem::exists(recovery));
+  PayloadStore store(root, compatibility);
+  EXPECT_TRUE(store.CollectGarbage({}));
+  EXPECT_TRUE(std::filesystem::exists(older));
+}
+
+TEST_P(PayloadStorePromotionTest,
+       InterruptedPublicationStillBlocksWhenItCannotBeTrusted) {
+  const std::string old_id = StageOlderPayload();
+  ASSERT_FALSE(old_id.empty());
+  const std::string old_bytes = InstalledManifest(old_id);
+  Write(root / "current.json", old_bytes);
+  Write(root / "previous_good.json", old_bytes);
+  const auto recovery = root / ".previous_good-recovery.json";
+  const auto expect_blocked = [&] {
+    const auto result = Promote();
+    EXPECT_FALSE(result);
+    EXPECT_NE(result.error.find("recovery is pending"), std::string::npos);
+    PayloadStore store(root, compatibility);
+    EXPECT_FALSE(store.CollectGarbage({}));
+    EXPECT_EQ(ReadFile(root / "current.json"), old_bytes);
+  };
+
+  Write(temporary.root() / "elsewhere.json", previous_bytes);
+  std::filesystem::create_symlink(temporary.root() / "elsewhere.json",
+                                  recovery);
+  expect_blocked();
+  EXPECT_TRUE(std::filesystem::is_symlink(recovery));
+  std::filesystem::remove(recovery);
+
+  Write(recovery, previous_bytes);
+  const auto library = root / "payloads" / old_id / "libroblox.so";
+  std::filesystem::permissions(library, std::filesystem::perms::owner_write,
+                               std::filesystem::perm_options::add);
+  Write(library, "damaged-librar");
+  expect_blocked();
+  EXPECT_EQ(ReadFile(recovery), previous_bytes);
 }
 
 TEST_P(PayloadStorePromotionTest,

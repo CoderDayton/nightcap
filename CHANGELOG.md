@@ -27,6 +27,7 @@ Release notes on GitHub are taken from the matching section here.
 - Closing the game no longer waits for every queued plugin request.
 - A power cut while Roblox updates no longer leaves damaged game files.
 - Leftovers of an interrupted Roblox download are removed on the next start.
+- An interrupted Roblox update no longer blocks later updates while the installed version is intact.
 
 ## [0.7.2] - 2026-12-22
 
