@@ -5,6 +5,8 @@ Release notes on GitHub are taken from the matching section here.
 
 ## [Unreleased]
 
+## [0.7.3] - 2026-12-24
+
 ### Performance
 
 - Roblox starts sooner: its flags are now downloaded only when Roblox has changed them.
@@ -1010,7 +1012,8 @@ First Nightcap release, forked from komaruworld/mocktail.
 - The FMOD output-device bridge is optional, so the updater no longer fails without it.
 - The AppImage build no longer fails on stale checksums for the slimmed Arch packages.
 
-[Unreleased]: https://github.com/CoderDayton/nightcap/compare/v0.7.2...HEAD
+[Unreleased]: https://github.com/CoderDayton/nightcap/compare/v0.7.3...HEAD
+[0.7.3]: https://github.com/CoderDayton/nightcap/releases/tag/v0.7.3
 [0.7.2]: https://github.com/CoderDayton/nightcap/releases/tag/v0.7.2
 [0.7.1]: https://github.com/CoderDayton/nightcap/releases/tag/v0.7.1
 [0.7.0]: https://github.com/CoderDayton/nightcap/releases/tag/v0.7.0
