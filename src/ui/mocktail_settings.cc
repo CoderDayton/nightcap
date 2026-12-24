@@ -2993,6 +2993,12 @@ void HideLauncher(SettingsWindow* window) {
          StopGame(window);
          window->tray->MenuChanged();
        }},
+      {"Close launcher", nullptr,
+       [window] {
+         gtk_window_close(GTK_WINDOW(window->widget));
+         // Text not applied yet: the question is in the window.
+         if (!window->closed) RaiseLauncher(window);
+       }},
   };
   options.open = [window](const std::string& token) { RaiseLauncher(window, token); };
   options.tray_gone = [window] {

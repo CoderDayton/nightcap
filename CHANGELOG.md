@@ -18,6 +18,7 @@ Release notes on GitHub are taken from the matching section here.
 - About has a button that opens the log folder.
 - Servers has a button that copies a link to a server, for friends to join it with. The tray menu can copy
   the last server's.
+- The tray menu can close the launcher.
 - Server links and Discord's Join button open Nightcap's own page.
 - Join a game opens private server share links (`roblox.com/share?code=…&type=Server`).
 - The launcher and error windows no longer crash on systems where GTK's OpenGL fails
