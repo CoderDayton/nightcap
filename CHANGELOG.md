@@ -7,6 +7,7 @@ Release notes on GitHub are taken from the matching section here.
 
 ### Fixed
 
+- The game no longer freezes for about 1.7 seconds, 45 seconds after launch, in some sessions.
 - The FPS and ping overlay stays on screen when your connection drops. A ping it can't measure reads
   `-- ms`, and the real one comes back with the connection.
 

@@ -4,10 +4,13 @@
 #include <SDL3/SDL_video.h>
 #include <SDL3/SDL_vulkan.h>
 #include <dlfcn.h>
+#include <pthread.h>
+#include <sys/syscall.h>
 #include <unistd.h>
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -34,6 +37,7 @@
 #include "window/host_surface_commit_gate.h"
 #include "window/input_pump_pacer.h"
 #include "window/main_thread_command_gate.h"
+#include "window/nightcap_stall_report.h"
 #include "window/right_drag_motion_trace.h"
 #include "window/roblox_fullscreen_menu_request_gate.h"
 #include "window/video_driver_policy.h"
@@ -1639,6 +1643,29 @@ std::atomic<std::uint64_t> g_next_present_sample_ns{0};
 std::atomic<std::uint64_t> g_nightcap_last_present_ns{0};
 std::atomic<std::uint64_t> g_nightcap_worst_frame_ns{0};
 NightcapDrawingGate g_nightcap_drawing_gate;
+std::atomic<int> g_nightcap_render_tid{0};
+
+void WatchForStalls() {
+  pthread_setname_np(pthread_self(), "nightcap-stall");
+  NightcapStallTrigger trigger;
+  while (!g_app_exiting.load(std::memory_order_acquire)) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    const std::uint64_t last_ns =
+        g_nightcap_last_present_ns.load(std::memory_order_relaxed);
+    const std::uint64_t now_ns = SDL_GetTicksNS();
+    if (!trigger.ShouldReport(
+            last_ns, g_nightcap_drawing_gate.IsDrawing(last_ns), now_ns)) {
+      continue;
+    }
+    const std::string threads = DescribeNightcapThreads(
+        g_nightcap_render_tid.load(std::memory_order_relaxed));
+    fprintf(stderr,
+            "  [stall] no frame for %.0f ms, threads read in %.1f ms\n%s",
+            static_cast<double>(now_ns - last_ns) / 1e6,
+            static_cast<double>(SDL_GetTicksNS() - now_ns) / 1e6,
+            threads.c_str());
+  }
+}
 
 // worst_ms is the longest gap between two presents since the last sample, so
 // an ordinary log shows hitches that the average hides.
@@ -1646,6 +1673,9 @@ void MaybeLogPresentSample(int frame, std::uint64_t now_ns) {
   const std::uint64_t last_ns =
       g_nightcap_last_present_ns.exchange(now_ns, std::memory_order_relaxed);
   g_nightcap_drawing_gate.RecordPresent(now_ns);
+  static thread_local const int render_tid =
+      static_cast<int>(syscall(SYS_gettid));
+  g_nightcap_render_tid.store(render_tid, std::memory_order_relaxed);
   if (last_ns != 0 && now_ns > last_ns &&
       now_ns - last_ns >
           g_nightcap_worst_frame_ns.load(std::memory_order_relaxed)) {
@@ -1660,6 +1690,7 @@ void MaybeLogPresentSample(int frame, std::uint64_t now_ns) {
     return;
   }
   if (frame == 1) {
+    (void)runtime::StartDetachedThread(WatchForStalls);
     g_next_present_sample_ns.store(now_ns + kNightcapPresentSampleIntervalNs,
                                    std::memory_order_relaxed);
   }

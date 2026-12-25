@@ -1108,6 +1108,16 @@ target_link_libraries(input_pump_pacer_test PRIVATE
 )
 mocktail_apply_compile_options(input_pump_pacer_test)
 
+add_executable(nightcap_stall_report_test
+  nightcap_stall_report_test.cc
+)
+target_link_libraries(nightcap_stall_report_test PRIVATE
+  mocktail_window
+  GTest::gtest_main
+  Threads::Threads
+)
+mocktail_apply_compile_options(nightcap_stall_report_test)
+
 add_executable(input_pump_pacing_runtime_test
   input_pump_pacing_runtime_test.cc
 )
@@ -1909,6 +1919,7 @@ gtest_discover_tests(jnivm_native_text_box_info_test)
 gtest_discover_tests(jnivm_webrtc_audio_manager_test)
 gtest_discover_tests(vulkan_present_observer_test)
 gtest_discover_tests(input_pump_pacer_test)
+gtest_discover_tests(nightcap_stall_report_test)
 gtest_discover_tests(input_pump_pacing_runtime_test
   PROPERTIES ENVIRONMENT "SDL_VIDEODRIVER=dummy")
 gtest_discover_tests(vulkan_surface_recovery_gate_test)
