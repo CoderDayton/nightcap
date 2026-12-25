@@ -96,9 +96,28 @@ bool FollowsCall(int memory, uint64_t address) {
     if (code[at] == 0xff && ((code[at + 1] >> 3) & 7) == 2) return true;
   }
   return false;
+#elif defined(__aarch64__)
+  uint32_t code = 0;
+  if (address % 4 != 0 ||
+      pread(memory, &code, sizeof(code),
+            static_cast<off_t>(address - sizeof(code))) != sizeof(code)) {
+    return false;
+  }
+  // BL, then BLR and its pointer-authenticated forms.
+  return (code & 0xfc000000) == 0x94000000 ||
+         (code & 0xfefff000) == 0xd63f0000;
 #else
   (void)memory;
   return address % 4 == 0;
+#endif
+}
+
+uint64_t CodeAddress(uint64_t word) {
+#if defined(__aarch64__)
+  // Pointer authentication signs saved return addresses in the top bits.
+  return word & 0x0000ffffffffffff;
+#else
+  return word;
 #endif
 }
 
@@ -197,9 +216,10 @@ void DescribeThread(int memory, const std::vector<Module>& modules,
                         : 0);
   std::size_t frames = 0;
   for (const uint64_t word : words) {
-    const Module* const module = FindModule(modules, word);
-    if (module == nullptr || !FollowsCall(memory, word)) continue;
-    stack += " < " + AddressName(*module, word);
+    const uint64_t address = CodeAddress(word);
+    const Module* const module = FindModule(modules, address);
+    if (module == nullptr || !FollowsCall(memory, address)) continue;
+    stack += " < " + AddressName(*module, address);
     if (++frames == kMaxFrames) break;
   }
   thread->stack = std::move(stack);
