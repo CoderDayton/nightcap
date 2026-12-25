@@ -200,6 +200,8 @@ You don't need to set these.
 - `FIntFlyoutTestVariantRollout12` = `2`: desktop side menu.
 - `FFlagDebugDisableDRS` = `true`: draws the 3D scene at full window size.
   Dynamic resolution otherwise stretches it and blurs it.
+- `DFIntCLI65755e` = `0`: no pauses while Roblox collects device info. They
+  freeze the game for about 1.7 s.
 
 **Must match, or Nightcap won't start:**
 

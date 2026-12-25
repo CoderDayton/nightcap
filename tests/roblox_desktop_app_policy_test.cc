@@ -284,6 +284,22 @@ TEST(RobloxDesktopAppPolicyTest, DisablesDynamicResolutionUnlessOverridden) {
   EXPECT_EQ(nlohmann::json::parse(merged)["FFlagDebugDisableDRS"], "False");
 }
 
+TEST(RobloxDesktopAppPolicyTest, DropsDeviceReportPausesUnlessOverridden) {
+  const std::string policy =
+      nlohmann::json({{"PlatformGroup", "Desktop"}}).dump();
+  std::string merged;
+  std::string error;
+  ASSERT_TRUE(MergeDesktopAppPolicyClientSettingsOverride(policy, "{}", &merged,
+                                                          &error))
+      << error;
+  EXPECT_EQ(nlohmann::json::parse(merged)["DFIntCLI65755e"], "0");
+
+  ASSERT_TRUE(MergeDesktopAppPolicyClientSettingsOverride(
+      policy, R"({"DFIntCLI65755e":"100"})", &merged, &error))
+      << error;
+  EXPECT_EQ(nlohmann::json::parse(merged)["DFIntCLI65755e"], "100");
+}
+
 TEST(RobloxDesktopAppPolicyTest, PacesThumbnailBatchesUnlessOverridden) {
   const std::string policy =
       nlohmann::json({{"PlatformGroup", "Desktop"}}).dump();

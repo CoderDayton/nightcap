@@ -325,6 +325,10 @@ bool MergeDesktopAppPolicyClientSettingsOverride(std::string_view policy_json,
   // desktop side panel; an explicit user override is preserved.
   overrides.emplace(kFlyoutVariantFlag, kDesktopFlyoutVariant);
   overrides.emplace("FFlagDebugDisableDRS", "True");
+  // Roblox's device report (FIntReportDeviceInfoRollout picks the sessions)
+  // sleeps this many ms, 100 by default, after each property it reads. The
+  // render thread waits for it, which froze the game for about 1.7 s.
+  overrides.emplace("DFIntCLI65755e", "0");
   // thumbnails.roblox.com/v1/batch allows 5 requests a second per address. A
   // 429 fails every queued thumbnail and none are retried, leaving icons blank
   // after fast navigation. One batch at a time, 4 a second, stays under it.
