@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "runtime/environment.h"
+#include "runtime/runtime_config.h"
 
 namespace mocktail {
 namespace runtime {
@@ -74,6 +75,15 @@ bool RestartRunningInstance(const std::filesystem::path& lock_file,
 
 bool ReplaceProcess(const std::filesystem::path& program,
                     const LaunchCommand& command, std::string* error);
+
+// Marks an HTTPS_PROXY that Nightcap added, so the next start can drop it.
+inline constexpr char kNightcapProxyAddedVariable[] = "NIGHTCAP_PROXY_ADDED";
+
+// Some local proxies kill and relaunch a game whose starting environment lacks
+// their address. Adds a plain HTTP proxy on this computer to `environment`;
+// true when Nightcap has to start again with it.
+bool AddLocalProxy(const std::optional<NetworkProxyConfig>& proxy,
+                   std::vector<std::string>* environment);
 
 }  // namespace runtime
 }  // namespace mocktail

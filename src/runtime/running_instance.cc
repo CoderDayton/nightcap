@@ -8,6 +8,7 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <cerrno>
 #include <cstdio>
 #include <cstring>
@@ -318,6 +319,34 @@ bool RestartRunningInstance(const std::filesystem::path& lock_file,
   if (!StopInstance(lock_file, instance, timeout, error)) return false;
   SingleInstanceLock::Acquire(lock_file).WriteState(kNightcapInstanceRestarting);
   return StartDetached(program, error, restart);
+}
+
+bool AddLocalProxy(const std::optional<NetworkProxyConfig>& proxy,
+                   std::vector<std::string>* environment) {
+  if (!proxy || proxy->scheme != "http" || !proxy->username.empty() ||
+      (proxy->host != "127.0.0.1" && proxy->host != "localhost")) {
+    return false;
+  }
+  // The whole address is compared, with the host as a number.
+  const std::string url = "http://127.0.0.1:" + std::to_string(proxy->port);
+  for (const char* name :
+       {"HTTPS_PROXY=", "https_proxy=", "ALL_PROXY=", "all_proxy="}) {
+    if (std::find(environment->begin(), environment->end(), name + url) !=
+        environment->end()) {
+      return false;
+    }
+  }
+  const std::string marker = std::string(kNightcapProxyAddedVariable) + "=";
+  environment->erase(
+      std::remove_if(environment->begin(), environment->end(),
+                     [&](const std::string& variable) {
+                       return variable.rfind("HTTPS_PROXY=", 0) == 0 ||
+                              variable.rfind(marker, 0) == 0;
+                     }),
+      environment->end());
+  environment->push_back("HTTPS_PROXY=" + url);
+  environment->push_back(marker + "1");
+  return true;
 }
 
 bool ReplaceProcess(const std::filesystem::path& program,
