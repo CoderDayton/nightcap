@@ -10,6 +10,8 @@ Release notes on GitHub are taken from the matching section here.
 - The game no longer freezes for about 1.7 seconds, 45 seconds after launch, in some sessions.
 - The FPS and ping overlay stays on screen when your connection drops. A ping it can't measure reads
   `-- ms`, and the real one comes back with the connection.
+- With a proxy on your own PC, the game now starts with the proxy already set, which stops a false
+  "Roblox closed unexpectedly" message at launch.
 
 ## [0.7.3] - 2026-12-24
 

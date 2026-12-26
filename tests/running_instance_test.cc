@@ -245,6 +245,44 @@ TEST_F(RunningInstanceTest, ReadsHowAProcessWasStarted) {
   EXPECT_FALSE(ReadLaunchCommand(-1).has_value());
 }
 
+TEST(LocalProxyTest, AddsTheProxyOnce) {
+  const NetworkProxyConfig proxy{"http", "127.0.0.1", 58443, "", ""};
+  Strings environment = {"HOME=/home/a", "HTTPS_PROXY=http://127.0.0.1:1"};
+  EXPECT_TRUE(AddLocalProxy(proxy, &environment));
+  const Strings added = {"HOME=/home/a", "HTTPS_PROXY=http://127.0.0.1:58443",
+                         "NIGHTCAP_PROXY_ADDED=1"};
+  EXPECT_EQ(environment, added);
+  EXPECT_FALSE(AddLocalProxy(proxy, &environment));
+  EXPECT_EQ(environment, added);
+}
+
+TEST(LocalProxyTest, WritesLocalhostAsANumber) {
+  Strings environment;
+  EXPECT_TRUE(AddLocalProxy(
+      NetworkProxyConfig{"http", "localhost", 58443, "", ""}, &environment));
+  EXPECT_EQ(environment, (Strings{"HTTPS_PROXY=http://127.0.0.1:58443",
+                                  "NIGHTCAP_PROXY_ADDED=1"}));
+}
+
+TEST(LocalProxyTest, KeepsAProxyTheLaunchAlreadyHas) {
+  Strings environment = {"https_proxy=http://127.0.0.1:58443"};
+  EXPECT_FALSE(AddLocalProxy(
+      NetworkProxyConfig{"http", "127.0.0.1", 58443, "", ""}, &environment));
+  EXPECT_EQ(environment.size(), 1U);
+}
+
+TEST(LocalProxyTest, LeavesOtherProxiesAlone) {
+  Strings environment;
+  EXPECT_FALSE(AddLocalProxy(std::nullopt, &environment));
+  EXPECT_FALSE(AddLocalProxy(
+      NetworkProxyConfig{"http", "proxy.example", 3128, "", ""}, &environment));
+  EXPECT_FALSE(AddLocalProxy(
+      NetworkProxyConfig{"socks5", "127.0.0.1", 1080, "", ""}, &environment));
+  EXPECT_FALSE(AddLocalProxy(
+      NetworkProxyConfig{"http", "127.0.0.1", 8080, "me", "pw"}, &environment));
+  EXPECT_TRUE(environment.empty());
+}
+
 TEST_F(RunningInstanceTest, StartDetachedPassesArgumentsAndEnvironment) {
   const std::filesystem::path marker = directory_ / "marker";
   const std::filesystem::path program = directory_ / "program.sh";
