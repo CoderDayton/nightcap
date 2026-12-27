@@ -13,6 +13,7 @@
 
 namespace nightcap::ui {
 
+// Without a label, a divider.
 struct TrayItem {
   std::string label;
   std::function<bool()> enabled;

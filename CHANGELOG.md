@@ -5,6 +5,10 @@ Release notes on GitHub are taken from the matching section here.
 
 ## [Unreleased]
 
+### Launcher
+
+- The tray menu can show the server location, and its items are regrouped and renamed.
+
 ### Fixed
 
 - The game no longer freezes for about 1.7 seconds, 45 seconds after launch, in some sessions.
