@@ -65,6 +65,22 @@ More: [custom textures](textures/README.md) ·
 [performance](docs/PERFORMANCE.md) · [FFlags](docs/FFLAGS.md) · [plugins](docs/plugins/README.md) ·
 [FAQ](FAQ.md) · [changelog](CHANGELOG.md)
 
+## Quick install
+
+```bash
+curl -fsSL https://coderdayton.github.io/nightcap/install.sh | bash
+```
+
+The script offers what fits your system, best first: the AUR on Arch-based
+systems (the release build, or built from the newest source), the package on
+Fedora 44/45 and Ubuntu 26.04+, the Flatpak, and the AppImage. Downloads are
+installed only when they match the release's signed `SHA256SUMS`. On aarch64,
+which has no packages, it builds the release's tag from source into `~/.local`
+instead, after offering to install the build packages. Run it again to
+update. Options go after `bash -s --`, for example
+`... | bash -s -- --method flatpak`; `--uninstall` removes Nightcap, and
+`--purge` also deletes its settings and downloaded Roblox.
+
 ## Install with AppImage
 
 Grab the AppImage from the
@@ -331,9 +347,9 @@ To run the same checks as CI before each commit and push, install
 lefthook install
 ```
 
-## Experimental VR
+## VR
 
-Experimental OpenXR VR support on Linux `x86_64` using WiVRn or SteamVR/ALVR.
+OpenXR VR support on Linux `x86_64` using WiVRn or SteamVR/ALVR.
 
 VR finds the Roblox addresses it needs at start-up, so it follows Roblox
 updates without a new Nightcap. If they can't be found, `--vr` stops with the

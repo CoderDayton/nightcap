@@ -5,6 +5,11 @@ Release notes on GitHub are taken from the matching section here.
 
 ## [Unreleased]
 
+### Install
+
+- One command installs or updates Nightcap the way that fits your Linux:
+  `curl -fsSL https://coderdayton.github.io/nightcap/install.sh | bash`.
+
 ### Launcher
 
 - The tray menu can show the server location, and its items are regrouped and renamed.

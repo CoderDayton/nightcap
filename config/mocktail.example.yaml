@@ -92,7 +92,7 @@ assets:
   texture_overrides: true
 
 # vr:
-  # String (default: off): experimental VR through OpenXR on supported Roblox
+  # String (default: off): VR through OpenXR on supported Roblox
   # builds. off always starts on the desktop. on always starts in VR, like
   # --vr. auto starts in VR when SteamVR is already running with a connected
   # headset (ALVR included), and on the desktop otherwise. auto never starts

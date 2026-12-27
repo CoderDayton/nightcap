@@ -1,6 +1,6 @@
 # VR
 
-Experimental OpenXR VR is opt-in: launch with `--vr`, or set `vr.mode` in
+OpenXR VR is opt-in: launch with `--vr`, or set `vr.mode` in
 `config.yaml`:
 
 - `off` (default) always starts on the desktop.
@@ -15,7 +15,7 @@ to **Play**, which starts the game with `--vr`.
 
 `--vr` and `--no-vr` override `vr.mode` for one launch. The older
 `vr.enabled: true`/`false` still works as `on`/`off`. Everything here only
-applies while VR is active. The [README](../README.md#experimental-vr) covers
+applies while VR is active. The [README](../README.md#vr) covers
 building and running.
 
 ## Menus and typing
