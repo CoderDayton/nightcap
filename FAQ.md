@@ -208,5 +208,5 @@ mocktail --vr
 Or turn on **Play VR button** on the VR tab of the settings window and press
 **Play VR**. The Flatpak works only with the Flathub WiVRn.
 
-The [README](README.md#experimental-vr) and [docs/VR.md](docs/VR.md) have the
+The [README](README.md#vr) and [docs/VR.md](docs/VR.md) have the
 details, including how to try it without a headset.
