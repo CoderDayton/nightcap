@@ -193,9 +193,14 @@ GVariant* TrayIcon::MenuItemProperties(int id) const {
                           g_variant_new_string("submenu"));
   } else if (id > 0 && static_cast<std::size_t>(id) <= options_.menu.size()) {
     const TrayItem& item = options_.menu[static_cast<std::size_t>(id) - 1];
-    g_variant_builder_add(&properties, "{sv}", "label", g_variant_new_string(item.label.c_str()));
-    g_variant_builder_add(&properties, "{sv}", "enabled",
-                          g_variant_new_boolean(!item.enabled || item.enabled()));
+    if (item.label.empty()) {
+      g_variant_builder_add(&properties, "{sv}", "type", g_variant_new_string("separator"));
+    } else {
+      g_variant_builder_add(&properties, "{sv}", "label",
+                            g_variant_new_string(item.label.c_str()));
+      g_variant_builder_add(&properties, "{sv}", "enabled",
+                            g_variant_new_boolean(!item.enabled || item.enabled()));
+    }
   }
   return g_variant_builder_end(&properties);
 }

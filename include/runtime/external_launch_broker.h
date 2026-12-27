@@ -35,6 +35,12 @@ struct ExternalLaunchSink {
 Status ResolveExternalLaunchSocketPath(bool owner,
                                        std::filesystem::path* socket_path);
 
+// The endpoint of the game holding `instance_lock`, for the launcher: its own
+// executable has a different key.
+Status NightcapLaunchSocketPathForLock(
+    const std::filesystem::path& instance_lock,
+    std::filesystem::path* socket_path);
+
 // The wire format contains normalized requests, never raw browser tickets.
 class ExternalLaunchBroker final {
  public:

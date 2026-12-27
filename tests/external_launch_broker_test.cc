@@ -147,6 +147,25 @@ TEST_F(ExternalLaunchBrokerTest, IgnoresProcessLocalXdgRuntimeDirectory) {
             std::string::npos);
 }
 
+TEST_F(ExternalLaunchBrokerTest, FindsTheEndpointFromTheGamesLock) {
+  std::filesystem::path own;
+  ASSERT_TRUE(ResolveExternalLaunchSocketPath(true, &own).ok());
+  const std::string key = CurrentExecutableInstanceKey();
+  for (const std::string& lock :
+       {"/run/user/1000/mocktail." + key + ".instance.lock",
+        "/tmp/mocktail-1000." + key + ".instance.lock"}) {
+    std::filesystem::path found;
+    const Status status = NightcapLaunchSocketPathForLock(lock, &found);
+    ASSERT_TRUE(status.ok()) << status.message();
+    EXPECT_EQ(found, own) << lock;
+  }
+  for (const char* lock : {"", "/tmp/.instance.lock", "/tmp/a..instance.lock",
+                           "/tmp/mocktail.key.instance.lock.open"}) {
+    std::filesystem::path found;
+    EXPECT_FALSE(NightcapLaunchSocketPathForLock(lock, &found).ok()) << lock;
+  }
+}
+
 TEST_F(ExternalLaunchBrokerTest, ForwardsNormalizedRequestAndWaitsForOwnerAck) {
   Start();
   const Status status = ExternalLaunchBroker::ForwardToOwner(

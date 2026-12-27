@@ -295,16 +295,10 @@ Status SendForwardPacket(
   return Platform("external-launch owner returned an unknown ACK");
 }
 
-}  // namespace
-
-Status ResolveExternalLaunchSocketPath(bool owner,
-                                       std::filesystem::path* socket_path) {
-  if (socket_path == nullptr) {
-    return Invalid("external-launch socket output is null");
-  }
+Status ResolveSocketPathForKey(std::string_view instance_key, bool owner,
+                               std::filesystem::path* socket_path) {
   socket_path->clear();
   const uid_t user_id = getuid();
-  const std::string instance_key = CurrentExecutableInstanceKey();
   // Keep this endpoint coupled to SingleInstanceLock's process-independent
   // current-user path. XDG_RUNTIME_DIR may legitimately differ between a
   // browser sandbox and an already-running Mocktail process; consulting it
@@ -313,7 +307,7 @@ Status ResolveExternalLaunchSocketPath(bool owner,
       std::filesystem::path("/run/user") / std::to_string(user_id);
   if (IsPrivateOwnedDirectory(runtime_directory)) {
     *socket_path = runtime_directory /
-                   ("mocktail." + instance_key +
+                   ("mocktail." + std::string(instance_key) +
                     ".external-launch-v1.sock");
     return ValidateSocketPath(*socket_path);
   }
@@ -323,8 +317,41 @@ Status ResolveExternalLaunchSocketPath(bool owner,
   Status status = EnsureFallbackDirectory(fallback, owner);
   if (!status.ok()) return status;
   *socket_path =
-      fallback / (instance_key + ".external-launch-v1.sock");
+      fallback / (std::string(instance_key) + ".external-launch-v1.sock");
   return ValidateSocketPath(*socket_path);
+}
+
+}  // namespace
+
+Status ResolveExternalLaunchSocketPath(bool owner,
+                                       std::filesystem::path* socket_path) {
+  if (socket_path == nullptr) {
+    return Invalid("external-launch socket output is null");
+  }
+  return ResolveSocketPathForKey(CurrentExecutableInstanceKey(), owner,
+                                 socket_path);
+}
+
+Status NightcapLaunchSocketPathForLock(
+    const std::filesystem::path& instance_lock,
+    std::filesystem::path* socket_path) {
+  if (socket_path == nullptr) {
+    return Invalid("external-launch socket output is null");
+  }
+  // The key is the part before the suffix: "mocktail.<key>.instance.lock".
+  constexpr std::string_view kSuffix = ".instance.lock";
+  const std::string name = instance_lock.filename().string();
+  const std::size_t end = name.rfind(kSuffix);
+  const std::size_t dot = end == std::string::npos || end == 0
+                              ? std::string::npos
+                              : name.rfind('.', end - 1);
+  if (dot == std::string::npos || dot + 1 == end ||
+      end + kSuffix.size() != name.size()) {
+    return Invalid("instance lock name has no instance key");
+  }
+  return ResolveSocketPathForKey(
+      std::string_view(name).substr(dot + 1, end - dot - 1), false,
+      socket_path);
 }
 
 class ExternalLaunchBroker::Impl final {

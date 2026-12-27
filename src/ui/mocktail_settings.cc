@@ -29,6 +29,7 @@
 #include "mocktail/platform/sdl_window_icon_data.h"
 #include "mocktail/vr/runtime_manifests.h"
 #include "runtime/custom_font.h"
+#include "runtime/external_launch_broker.h"
 #include "runtime/launcher.h"
 #include "runtime/place_cache.h"
 #include "runtime/server_history.h"
@@ -2940,6 +2941,18 @@ void StopGame(SettingsWindow* window) {
   window->stopping = pid > 0 && kill(pid, SIGTERM) == 0;
 }
 
+void ShowServerLocation(const SettingsWindow& window) {
+  mocktail::runtime::ExternalLaunchBrokerOptions game;
+  mocktail::Status status = mocktail::runtime::NightcapLaunchSocketPathForLock(
+      window.instance_lock, &game.socket_path);
+  if (status.ok()) {
+    status = mocktail::runtime::ExternalLaunchBroker::ShowLocationInOwner(game);
+  }
+  if (!status.ok()) {
+    std::cerr << "  [launcher] cannot show the server location: " << status.message() << '\n';
+  }
+}
+
 // One name for each install, so a launcher only raises its own.
 std::string TrayBusName(const std::filesystem::path& instance_lock) {
   std::string name = instance_lock.filename().string();
@@ -2973,14 +2986,14 @@ void HideLauncher(SettingsWindow* window) {
   g_bytes_unref(bytes);
   GdkTexture* picture = options.picture;
   options.menu = {
-      {"Open launcher", nullptr, [window] { RaiseLauncher(window); }},
-      // While the game runs, the last server is the one it may be in.
-      {"Rejoin last server",
+      {"Open Launcher", nullptr, [window] { RaiseLauncher(window); }},
+      {},
+      {"Show Server Location",
        [window] {
-         return !window->game.running() && !window->game.starting() && window->has_last_server();
+         return window->game.running() && window->document.Value("overlay.location") == "true";
        },
-       [window] { window->rejoin_last_server(); }},
-      {"Copy last server link", [window] { return !window->last_server_link().empty(); },
+       [window] { ShowServerLocation(*window); }},
+      {"Copy Server Link", [window] { return !window->last_server_link().empty(); },
        [window] {
          gdk_clipboard_set_text(gtk_widget_get_clipboard(window->widget),
                                 window->last_server_link().c_str());
@@ -2988,12 +3001,19 @@ void HideLauncher(SettingsWindow* window) {
            window->tray_copy_timer = g_timeout_add(300, OnTrayCopySettled, window);
          }
        }},
-      {"Stop game", [window] { return window->game.running() && !window->stopping; },
+      // While the game runs, the last server is the one it may be in.
+      {"Rejoin Last Server",
+       [window] {
+         return !window->game.running() && !window->game.starting() && window->has_last_server();
+       },
+       [window] { window->rejoin_last_server(); }},
+      {},
+      {"Close Game", [window] { return window->game.running() && !window->stopping; },
        [window] {
          StopGame(window);
          window->tray->MenuChanged();
        }},
-      {"Close launcher", nullptr,
+      {"Close Launcher", nullptr,
        [window] {
          gtk_window_close(GTK_WINDOW(window->widget));
          // Text not applied yet: the question is in the window.
