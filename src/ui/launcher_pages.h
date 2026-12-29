@@ -11,6 +11,8 @@
 #include <string_view>
 #include <vector>
 
+#include "ui/game_shortcut.h"
+
 namespace nightcap::ui {
 
 // Shared by the launcher and settings pages, so content stays put between them.
@@ -22,6 +24,7 @@ struct LauncherHost {
   std::filesystem::path servers_file;
   // Names and icons fetched for the places in the history.
   std::filesystem::path place_cache;
+  GameShortcutPlaces shortcuts;
   std::string roblox_version;
   // What Play downloads while Roblox is missing.
   std::uint64_t roblox_download_bytes = 0;
