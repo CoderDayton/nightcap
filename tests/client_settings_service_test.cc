@@ -3,13 +3,17 @@
 #include <gtest/gtest.h>
 #include <unistd.h>
 
+#include <atomic>
+#include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <future>
 #include <iterator>
 #include <map>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <vector>
 
 namespace mocktail {
@@ -36,6 +40,23 @@ class FakeHttpClient final : public HttpClient {
   }
 
   HttpRequest last_request;
+};
+
+// Answers only once cancelled, like a download that never ends.
+class StuckHttpClient final : public HttpClient {
+ public:
+  HttpResponse Get(const HttpRequest& request) override {
+    // Bounded, so a missing cancel fails the test instead of hanging it.
+    const auto give_up =
+        std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    while (std::chrono::steady_clock::now() < give_up) {
+      if (request.cancel != nullptr && request.cancel->load()) {
+        return {false, 0, "", "cancelled"};
+      }
+      std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    return {false, 0, "", "never cancelled"};
+  }
 };
 
 class FakeEnvironment final : public runtime::Environment {
@@ -80,6 +101,37 @@ std::string ReadFile(const std::filesystem::path& path) {
   std::ifstream input(path, std::ios::binary);
   return std::string((std::istreambuf_iterator<char>(input)),
                      std::istreambuf_iterator<char>());
+}
+
+TEST(ClientSettingsServiceTest, DropsAStuckDownloadAndUsesTheSavedCopy) {
+  TemporaryDirectory temporary;
+  StuckHttpClient http;
+  std::atomic<bool> cancel{false};
+  const std::string saved = "{\"applicationSettings\":{\"A\":\"B\"}}";
+  ClientSettingsOptions options;
+  options.fetch = true;
+  options.cache_file = temporary.path() / "settings.json";
+  options.cancel = &cancel;
+  WriteFile(options.cache_file, saved);
+
+  std::future<ClientSettingsResult> fetch = std::async(
+      std::launch::async,
+      [&] { return ClientSettingsService(http).Resolve(options); });
+  EXPECT_TRUE(CancelLateClientSettings(fetch, cancel,
+                                       std::chrono::milliseconds(10)));
+  const ClientSettingsResult result = fetch.get();
+  EXPECT_EQ(result.source, ClientSettingsSource::kCache);
+  EXPECT_EQ(result.json, saved);
+  EXPECT_EQ(result.error, "cancelled");
+}
+
+TEST(ClientSettingsServiceTest, LeavesAFinishedDownloadAlone) {
+  std::promise<ClientSettingsResult> done;
+  done.set_value({});
+  std::atomic<bool> cancel{false};
+  EXPECT_FALSE(CancelLateClientSettings(done.get_future(), cancel,
+                                        std::chrono::milliseconds(10)));
+  EXPECT_FALSE(cancel.load());
 }
 
 TEST(ClientSettingsServiceTest, ExplicitJsonHasHighestPrecedence) {

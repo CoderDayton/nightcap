@@ -219,6 +219,14 @@ ClientSettingsOptions ClientSettingsOptionsFromEnvironment(
   return options;
 }
 
+bool CancelLateClientSettings(const std::future<ClientSettingsResult>& fetch,
+                              std::atomic<bool>& cancel,
+                              std::chrono::milliseconds limit) {
+  if (fetch.wait_for(limit) != std::future_status::timeout) return false;
+  cancel.store(true);
+  return true;
+}
+
 FflagsMergeResult LoadAndMergeFflagsFile(const std::filesystem::path& path,
                                          std::string_view base_json) {
   FflagsMergeResult result;
@@ -340,6 +348,7 @@ ClientSettingsResult ClientSettingsService::Resolve(
     request.url =
         options.url.empty() ? DefaultUrl(options.application) : options.url;
     request.timeout_ms = 20000;
+    request.cancel = options.cancel;
     request.maximum_body_bytes = 16 * 1024 * 1024;
     request.headers.push_back("Accept: application/json");
     const ServerRecord record = ReadRecord(options.cache_file, request.url);
