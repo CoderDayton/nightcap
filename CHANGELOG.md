@@ -5,6 +5,11 @@ Release notes on GitHub are taken from the matching section here.
 
 ## [Unreleased]
 
+### Startup
+
+- A stuck download of Roblox's settings is dropped after 25 seconds, and the game starts with the last saved
+  copy.
+
 ### Install
 
 - One command installs or updates Nightcap the way that fits your Linux:

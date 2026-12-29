@@ -1,9 +1,12 @@
 #ifndef MOCKTAIL_SERVICES_CLIENT_SETTINGS_SERVICE_H_
 #define MOCKTAIL_SERVICES_CLIENT_SETTINGS_SERVICE_H_
 
+#include <atomic>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <future>
 #include <string>
 #include <string_view>
 
@@ -36,6 +39,8 @@ struct ClientSettingsOptions {
   bool sober_mode = true;
   bool fetch = false;
   bool auto_update = true;
+  // Abandons the download once set. Must outlive the Resolve() call.
+  const std::atomic<bool>* cancel = nullptr;
 };
 
 ClientSettingsOptions ClientSettingsOptionsFromEnvironment(
@@ -49,6 +54,15 @@ struct ClientSettingsResult {
   bool cache_updated = false;
   std::string error;
 };
+
+// How long a start waits for the settings download before dropping it.
+inline constexpr std::chrono::seconds kNightcapSettingsWait{25};
+
+// Waits for a Resolve() running on another thread. Past `limit` it sets
+// `cancel`, the flag that call watches, and returns true.
+bool CancelLateClientSettings(const std::future<ClientSettingsResult>& fetch,
+                              std::atomic<bool>& cancel,
+                              std::chrono::milliseconds limit);
 
 struct FflagsMergeResult {
   std::string json;
