@@ -30,6 +30,7 @@
 #include "runtime/server_history.h"
 #include "runtime/server_status.h"
 #include "ui/alert_dialog.h"
+#include "ui/game_shortcut.h"
 #include "ui/launcher_model.h"
 #include "ui/settings_model.h"
 #include "mocktail/vr/runtime_manifests.h"
@@ -337,25 +338,6 @@ GtkWidget* RejoinButton(Launcher* launcher, const PastServer& server,
       [](gpointer data) { delete static_cast<PastServer*>(data); });
   SetAccessibleLabel(button, "Rejoin " + ServerName(server));
   g_signal_connect(button, "clicked", G_CALLBACK(OnRejoin), launcher);
-  return button;
-}
-
-void OnCopyLink(GtkButton* button, gpointer user_data) {
-  gdk_clipboard_set_text(
-      gtk_widget_get_clipboard(GTK_WIDGET(button)),
-      static_cast<const char*>(g_object_get_data(G_OBJECT(button), "link")));
-  static_cast<Launcher*>(user_data)->host.toast("Copied the server link");
-}
-
-GtkWidget* CopyLinkButton(Launcher* launcher, const PastServer& server,
-                          const std::string& link) {
-  GtkWidget* button = gtk_button_new_from_icon_name("nightcap-copy-symbolic");
-  gtk_widget_add_css_class(button, "flat");
-  gtk_widget_set_valign(button, GTK_ALIGN_CENTER);
-  gtk_widget_set_tooltip_text(button, "Copy server link");
-  SetAccessibleLabel(button, "Copy the link to " + ServerName(server));
-  g_object_set_data_full(G_OBJECT(button), "link", g_strdup(link.c_str()), g_free);
-  g_signal_connect(button, "clicked", G_CALLBACK(OnCopyLink), launcher);
   return button;
 }
 
@@ -1305,6 +1287,136 @@ void OnClearClicked(GtkButton* button, gpointer user_data) {
   adw_dialog_present(question, GTK_WIDGET(button));
 }
 
+// A Servers row's menu, owned by its button.
+struct RowMenu {
+  Launcher* launcher = nullptr;
+  PastServer server;
+  // Empty when others can't join this server.
+  std::string link;
+  GtkWidget* button = nullptr;
+  // Null where that shortcut can't be offered.
+  GtkWidget* desktop = nullptr;
+  GtkWidget* applications = nullptr;
+};
+
+void OnRowMenuShown(GtkWidget*, gpointer user_data) {
+  const auto* menu = static_cast<const RowMenu*>(user_data);
+  const GameShortcutPlaces& places = menu->launcher->host.shortcuts;
+  const auto label = [menu](GtkWidget* item, const std::filesystem::path& folder,
+                            const std::string& where) {
+    if (item == nullptr) return;
+    const bool had = HasGameShortcut(folder, menu->server.place_id);
+    gtk_button_set_label(GTK_BUTTON(item),
+                         ((had ? "Remove from " : "Add to ") + where).c_str());
+    gtk_widget_set_halign(gtk_button_get_child(GTK_BUTTON(item)), GTK_ALIGN_START);
+  };
+  label(menu->desktop, places.desktop, "desktop");
+  label(menu->applications, places.applications, "app menu");
+}
+
+void OnCopyLink(GtkButton*, gpointer user_data) {
+  const auto* menu = static_cast<const RowMenu*>(user_data);
+  gtk_menu_button_popdown(GTK_MENU_BUTTON(menu->button));
+  gdk_clipboard_set_text(gtk_widget_get_clipboard(menu->button), menu->link.c_str());
+  menu->launcher->host.toast("Copied the server link");
+}
+
+void ToggleShortcut(const RowMenu* menu, const std::filesystem::path& folder,
+                    const std::string& where) {
+  gtk_menu_button_popdown(GTK_MENU_BUTTON(menu->button));
+  Launcher* launcher = menu->launcher;
+  const std::int64_t place = menu->server.place_id;
+  const PastServer server = Shown(launcher, menu->server);
+  const std::string name = ServerName(server);
+  const bool had = HasGameShortcut(folder, place);
+  const auto cached = launcher->places.find(place);
+  const mocktail::Status done =
+      had ? RemoveGameShortcut(launcher->host.shortcuts, folder, place)
+          : AddGameShortcut(launcher->host.shortcuts, folder, place, name,
+                            cached == launcher->places.end() ? std::filesystem::path()
+                                                             : cached->second.icon);
+  if (!done.ok()) {
+    launcher->host.toast(std::string(done.message()));
+    return;
+  }
+  launcher->host.toast((had ? "Removed " + name + " from the "
+                            : "Added " + name + " to the ") +
+                       where);
+}
+
+void OnDesktopShortcut(GtkButton*, gpointer user_data) {
+  const auto* menu = static_cast<const RowMenu*>(user_data);
+  ToggleShortcut(menu, menu->launcher->host.shortcuts.desktop, "desktop");
+}
+
+void OnAppMenuShortcut(GtkButton*, gpointer user_data) {
+  const auto* menu = static_cast<const RowMenu*>(user_data);
+  ToggleShortcut(menu, menu->launcher->host.shortcuts.applications, "app menu");
+}
+
+void OnRemoveServer(GtkButton*, gpointer user_data) {
+  const auto* menu = static_cast<const RowMenu*>(user_data);
+  gtk_menu_button_popdown(GTK_MENU_BUTTON(menu->button));
+  Launcher* launcher = menu->launcher;
+  const PastServer server = menu->server;
+  std::string error;
+  if (!nightcap::session::UpdateServerHistory(
+          launcher->host.servers_file,
+          [&server](nightcap::session::ServerList& list) {
+            list.erase(std::remove_if(list.begin(), list.end(),
+                                      [&server](const PastServer& past) {
+                                        return past.place_id == server.place_id &&
+                                               past.job_id == server.job_id;
+                                      }),
+                       list.end());
+          },
+          &error)) {
+    launcher->host.toast(error.empty() ? "Could not remove the server" : error);
+    return;
+  }
+  // Destroys `menu` with its row.
+  FillServers(launcher);
+  launcher->host.toast("Removed the server from the list");
+}
+
+GtkWidget* RowMenuButton(Launcher* launcher, const PastServer& server) {
+  auto* menu = new RowMenu{launcher, server, nightcap::session::InviteLink(server)};
+  menu->button = gtk_menu_button_new();
+  gtk_menu_button_set_icon_name(GTK_MENU_BUTTON(menu->button), "nightcap-more-symbolic");
+  gtk_widget_add_css_class(menu->button, "flat");
+  gtk_widget_set_valign(menu->button, GTK_ALIGN_CENTER);
+  gtk_widget_set_tooltip_text(menu->button, "More");
+  SetAccessibleLabel(menu->button,
+                     "More options for " + ServerName(Shown(launcher, server)));
+  g_object_set_data_full(G_OBJECT(menu->button), "menu", menu,
+                         [](gpointer data) { delete static_cast<RowMenu*>(data); });
+
+  GtkWidget* items = gtk_box_new(GTK_ORIENTATION_VERTICAL, 2);
+  const auto item = [items, menu](const char* text, void (*clicked)(GtkButton*, gpointer),
+                                  const char* css = nullptr) {
+    GtkWidget* button = gtk_button_new_with_label(text);
+    gtk_widget_add_css_class(button, "flat");
+    if (css != nullptr) gtk_widget_add_css_class(button, css);
+    gtk_widget_set_halign(gtk_button_get_child(GTK_BUTTON(button)), GTK_ALIGN_START);
+    g_signal_connect(button, "clicked", G_CALLBACK(clicked), menu);
+    gtk_box_append(GTK_BOX(items), button);
+    return button;
+  };
+  const GameShortcutPlaces& places = launcher->host.shortcuts;
+  if (!menu->link.empty()) item("Copy server link", OnCopyLink);
+  if (!places.command.empty()) {
+    if (!places.desktop.empty()) menu->desktop = item("Add to desktop", OnDesktopShortcut);
+    menu->applications = item("Add to app menu", OnAppMenuShortcut);
+  }
+  item("Remove from this list", OnRemoveServer, "error");
+
+  GtkWidget* popover = gtk_popover_new();
+  gtk_popover_set_child(GTK_POPOVER(popover), items);
+  g_signal_connect(popover, "show", G_CALLBACK(OnRowMenuShown), menu);
+  gtk_menu_button_set_popover(GTK_MENU_BUTTON(menu->button), popover);
+  return menu->button;
+}
+
 void FillServers(Launcher* launcher) {
   RemoveChildren(launcher->servers);
   launcher->server_views.clear();
@@ -1342,9 +1454,7 @@ void FillServers(Launcher* launcher) {
       launcher->server_views.push_back({listed, art, row, nullptr, false,
                                         launcher->icons[server.place_id] != nullptr,
                                         ServerName(server)});
-      if (const std::string link = nightcap::session::InviteLink(server); !link.empty()) {
-        adw_action_row_add_suffix(ADW_ACTION_ROW(row), CopyLinkButton(launcher, server, link));
-      }
+      adw_action_row_add_suffix(ADW_ACTION_ROW(row), RowMenuButton(launcher, listed));
       GtkWidget* rejoin = RejoinButton(launcher, server, false);
       adw_action_row_add_suffix(ADW_ACTION_ROW(row), rejoin);
       adw_action_row_set_activatable_widget(ADW_ACTION_ROW(row), rejoin);
@@ -1695,6 +1805,9 @@ LauncherPages BuildLauncherPages(LauncherHost host) {
   pages.home = BuildHome(launcher);
   pages.servers = BuildServers(launcher);
   pages.bar = BuildBar(launcher);
+  if (const std::size_t moved = RefreshGameShortcuts(launcher->host.shortcuts); moved != 0) {
+    std::cout << "  [launcher] repointed " << moved << " game shortcuts\n";
+  }
   pages.version_slot = launcher->version_slot;
   // The shelf keeps its three a line: two would leave one card alone.
   pages.tile_rows = {launcher->quick};

@@ -498,6 +498,7 @@ configure_file("${CMAKE_BINARY_DIR}/generated/plugin_starter.cc.in"
 add_library(mocktail_settings_model STATIC
   src/ui/cursor_slots.cc
   src/ui/fflag_presets.cc
+  src/ui/game_shortcut.cc
   src/ui/launcher_model.cc
   src/ui/link_handler.cc
   src/ui/plugins_page_model.cc

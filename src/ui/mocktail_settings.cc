@@ -342,6 +342,7 @@ struct SettingsWindow {
   GtkMediaStream* sound_player = nullptr;
   // What Play and Rejoin start; empty when `mocktail` did not open the window.
   std::filesystem::path play_program;
+  nightcap::ui::GameShortcutPlaces shortcuts;
   nightcap::ui::GameWatch game;
   // Set while a game started here is open. This process then outlives its
   // window, for gamescope, Steam and shells, which take its end for the game's.
@@ -3201,6 +3202,7 @@ void AddLauncherPages(SettingsWindow* window, GtkWidget* stack) {
   nightcap::ui::LauncherHost host;
   host.servers_file = window->servers_file;
   host.place_cache = window->place_cache;
+  host.shortcuts = window->shortcuts;
   host.roblox_version = window->roblox_version;
   host.roblox_download_bytes = window->roblox_download_bytes;
   host.value = [window](std::string_view key) {
@@ -3691,6 +3693,10 @@ int main(int argc, char* argv[]) {
       nightcap::ui::ReadAutoInstallTried(window.automatic_roblox_marker);
   window.place_cache = nightcap::places::PlaceCacheDir(paths.cache_root());
   window.play_program = absolute_path(nightcap::launcher::kPlayProgramVariable);
+  const char* desktop = g_get_user_special_dir(G_USER_DIRECTORY_DESKTOP);
+  window.shortcuts = nightcap::ui::GameShortcutPlacesFor(
+      mocktail::runtime::ProcessEnvironment(), paths, window.play_program,
+      desktop == nullptr ? "" : desktop);
   window.rendering = rendering;
   {
     std::error_code error;
