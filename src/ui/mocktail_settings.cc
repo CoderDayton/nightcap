@@ -47,6 +47,7 @@
 #include "ui/alert_dialog.h"
 #include "accessible_rows.h"
 #include "fflag_editor.h"
+#include "key_recorder.h"
 #include "launcher_pages.h"
 #include "ui/launcher_model.h"
 #include "plugins_page.h"
@@ -249,6 +250,8 @@ struct Row {
   // The button that puts the row back to its default. Shown only while the
   // row is changed.
   GtkWidget* reset = nullptr;
+  // Only a kKey row has one.
+  GtkWidget* recorder = nullptr;
   // The button that opens a file picker. Only a kFile row has one.
   GtkWidget* pick = nullptr;
   // Whether `widget` is an expander row whose own switch is this toggle.
@@ -656,6 +659,10 @@ void RefreshRow(Row* row, bool keep_edit) {
       }
       break;
     }
+    case SettingKind::kKey:
+      nightcap::ui::ShowRecordedKey(
+          row->recorder, value.empty() ? setting.default_value : value);
+      break;
     case SettingKind::kDevice:
       RefreshDeviceRow(row, value);
       break;
@@ -2309,6 +2316,13 @@ void AddRow(SettingsWindow* window, GtkWidget* container,
         adw_entry_row_add_suffix(ADW_ENTRY_ROW(row.widget), row.pick);
         g_signal_connect(row.pick, "clicked", G_CALLBACK(OnPickFile), &row);
       }
+      break;
+    case SettingKind::kKey:
+      row.widget = adw_action_row_new();
+      row.recorder = nightcap::ui::NewKeyRecorder(
+          Text(setting.title),
+          [&row](const std::string& key) { Apply(&row, key); });
+      adw_action_row_add_suffix(ADW_ACTION_ROW(row.widget), row.recorder);
       break;
     case SettingKind::kEditor:
       row.widget = adw_action_row_new();

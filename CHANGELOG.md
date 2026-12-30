@@ -13,6 +13,7 @@ Release notes on GitHub are taken from the matching section here.
 - New keys and mouse overlay shows what you press, in three styles and three sets of keys. Nothing lights up
   while you type in the chat.
 - `overlay.update_interval_ms` sets how often the FPS and ping change, from 250 ms to 4 seconds.
+- Settings has an Overlays page, where you can also pick another edit key by pressing it.
 
 ### Startup
 

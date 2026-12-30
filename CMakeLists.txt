@@ -522,6 +522,7 @@ mocktail_apply_compile_options(mocktail_settings_model)
 
 add_executable(mocktail_settings
   src/ui/fflag_editor.cc
+  src/ui/key_recorder.cc
   src/ui/launcher_pages.cc
   src/ui/mocktail_settings.cc
   src/ui/plugins_page.cc

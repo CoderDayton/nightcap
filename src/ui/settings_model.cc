@@ -575,11 +575,71 @@ const std::vector<SettingsPage>& SettingsPages() {
                  "false",
                  {}},
             }},
+       }},
+      {"overlays",
+       "Overlays",
+       "nightcap-layers-symbolic",
+       "Display & input",
+       {
+           {"Edit in game",
+            {
+                Live({"overlay.edit_key",
+                      "Edit key",
+                      "Press it in game to move, resize and switch the "
+                      "overlays. They stay where you put them.",
+                      SettingKind::kKey,
+                      {},
+                      "f8",
+                      {}}),
+            }},
+           {"Ping and FPS",
+            {
+                Live({"overlay.fps",
+                      "Frame rate",
+                      "",
+                      SettingKind::kToggle,
+                      {},
+                      "false",
+                      {}}),
+                Live({"overlay.ping",
+                      "Ping",
+                      "",
+                      SettingKind::kToggle,
+                      {},
+                      "false",
+                      {}}),
+                Live({"overlay.position",
+                      "Position",
+                      "Choosing another one puts it back if you dragged it.",
+                      SettingKind::kChoice,
+                      {
+                          {"top_center", "Top center"},
+                          {"top_right", "Top right"},
+                          {"bottom_left", "Bottom left"},
+                          {"bottom_center", "Bottom center"},
+                          {"bottom_right", "Bottom right"},
+                      },
+                      "bottom_left",
+                      {}}),
+                Live({"overlay.update_interval_ms",
+                      "Update every",
+                      "How often the frame rate and ping change.",
+                      SettingKind::kChoice,
+                      {
+                          {"250", "0.25 s"},
+                          {"500", "0.5 s"},
+                          {"1000", "1 s"},
+                          {"2000", "2 s"},
+                          {"4000", "4 s"},
+                      },
+                      "500",
+                      {}}),
+            }},
            {"Server location",
             {
                 Live({"overlay.location",
                       "Show after joining",
-                      "A popup at the top center.",
+                      "A popup with the server's city and country.",
                       SettingKind::kToggle,
                       {},
                       "false",
@@ -602,34 +662,48 @@ const std::vector<SettingsPage>& SettingsPages() {
                       runtime::kMaximumOverlayLocationOffset,
                       1}),
             }},
-           {"Performance overlay",
+           {"Keys and mouse",
             {
-                Live({"overlay.fps",
-                      "Frame rate",
-                      "",
+                Live({"overlay.keys",
+                      "Show keys and mouse",
+                      "Nothing lights up while you type in the chat.",
                       SettingKind::kToggle,
                       {},
                       "false",
                       {}}),
-                Live({"overlay.ping",
-                      "Ping",
-                      "",
-                      SettingKind::kToggle,
-                      {},
-                      "false",
-                      {}}),
-                Live({"overlay.position",
-                      "Position",
+                Live({"overlay.keys_style",
+                      "Style",
                       "",
                       SettingKind::kChoice,
                       {
-                          {"top_center", "Top center"},
-                          {"top_right", "Top right"},
-                          {"bottom_left", "Bottom left"},
-                          {"bottom_center", "Bottom center"},
-                          {"bottom_right", "Bottom right"},
+                          {"keycaps", "Keycaps"},
+                          {"outline", "Outline"},
+                          {"pill", "Pill"},
                       },
-                      "bottom_left",
+                      "keycaps",
+                      {}}),
+                Live({"overlay.keys_preset",
+                      "Keys",
+                      "Movement is WASD and Space. Action adds Q, E, Shift and "
+                      "Ctrl. Full adds 1 to 4, Tab, R and F.",
+                      SettingKind::kChoice,
+                      {
+                          {"movement", "Movement"},
+                          {"action", "Action"},
+                          {"full", "Full"},
+                      },
+                      "action",
+                      {}}),
+                Live({"overlay.keys_mouse",
+                      "Mouse",
+                      "Movement is a dot that goes the way you move the mouse.",
+                      SettingKind::kChoice,
+                      {
+                          {"off", "Off"},
+                          {"clicks", "Clicks"},
+                          {"movement", "Clicks and movement"},
+                      },
+                      "movement",
                       {}}),
             }},
        }},
@@ -1802,8 +1876,11 @@ bool SettingsDocument::IsActive(std::string_view key) const {
       return false;
     }
   }
-  if (key == "overlay.position" && !IsSwitchedOn("overlay.fps") &&
-      !IsSwitchedOn("overlay.ping")) {
+  if ((key == "overlay.position" || key == "overlay.update_interval_ms") &&
+      !IsSwitchedOn("overlay.fps") && !IsSwitchedOn("overlay.ping")) {
+    return false;
+  }
+  if (key.substr(0, 13) == "overlay.keys_" && !IsSwitchedOn("overlay.keys")) {
     return false;
   }
   if (key == "graphics.present_mode" &&
@@ -1860,6 +1937,7 @@ bool SettingsDocument::IsChanged(const Setting& setting) const {
     case SettingKind::kText:
     case SettingKind::kPassword:
     case SettingKind::kFile:
+    case SettingKind::kKey:
       return value != fallback;
     case SettingKind::kEditor:
     case SettingKind::kFolder:

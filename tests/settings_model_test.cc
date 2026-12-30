@@ -121,7 +121,7 @@ TEST_F(SettingsModelTest, PagesListEverySettingOnce) {
     }
   }
   EXPECT_EQ(titles, (std::vector<std::string_view>{
-                        "Game", "Graphics", "Input", "VR", "Appearance",
+                        "Game", "Overlays", "Graphics", "Input", "VR", "Appearance",
                         "Sounds",
                         "Files",
                         "Performance", "Audio",
@@ -187,6 +187,8 @@ TEST_F(SettingsModelTest, EveryConfigKeyHasARow) {
            "overlay.location", "overlay.location_flag",
            "overlay.location_offset", "overlay.fps",
            "overlay.ping", "overlay.position",
+           "overlay.update_interval_ms", "overlay.edit_key", "overlay.keys",
+           "overlay.keys_style", "overlay.keys_preset", "overlay.keys_mouse",
            "network.use_system_proxy", "network.proxy_scheme",
            "network.proxy_username", "network.proxy_password",
            "network.ca_bundle",
@@ -1279,11 +1281,12 @@ TEST_F(SettingsModelTest, LocationAndPerformanceOverlayAreSeparateGroups) {
   EXPECT_EQ(location->settings[0].key, "overlay.location");
   EXPECT_EQ(location->settings[1].key, "overlay.location_flag");
   EXPECT_EQ(location->settings[2].key, "overlay.location_offset");
-  EXPECT_EQ(performance->title, "Performance overlay");
-  ASSERT_EQ(performance->settings.size(), 3U);
+  EXPECT_EQ(performance->title, "Ping and FPS");
+  ASSERT_EQ(performance->settings.size(), 4U);
   EXPECT_EQ(performance->settings[0].key, "overlay.fps");
   EXPECT_EQ(performance->settings[1].key, "overlay.ping");
   EXPECT_EQ(performance->settings[2].key, "overlay.position");
+  EXPECT_EQ(performance->settings[3].key, "overlay.update_interval_ms");
 }
 
 TEST_F(SettingsModelTest, ReopeningNeedsALauncherThatGoesAway) {
@@ -1329,6 +1332,9 @@ TEST_F(SettingsModelTest, MarksTheSettingsThatApplyWithoutARestart) {
                       "overlay.location", "overlay.location_flag",
                       "overlay.location_offset",
                       "overlay.fps", "overlay.ping", "overlay.position",
+                      "overlay.update_interval_ms", "overlay.edit_key",
+                      "overlay.keys", "overlay.keys_style",
+                      "overlay.keys_preset", "overlay.keys_mouse",
                       "window.title", "input.raw_mouse",
                       "input.controller_deadzone",
                       "performance.memory_limit_mb", "audio.output_device",
@@ -1399,6 +1405,12 @@ TEST_F(SettingsModelTest, OverlayPositionNeedsAStatShown) {
   ASSERT_TRUE(document.Set("overlay.fps", "true", &error)) << error;
   EXPECT_TRUE(document.IsActive("overlay.position"));
 
+  EXPECT_TRUE(document.IsActive("overlay.update_interval_ms"));
+  EXPECT_FALSE(document.IsActive("overlay.keys_style"));
+  ASSERT_TRUE(document.Set("overlay.keys", "true", &error)) << error;
+  EXPECT_TRUE(document.IsActive("overlay.keys_style"));
+  EXPECT_FALSE(document.Set("overlay.edit_key", "escape", &error));
+  ASSERT_TRUE(document.Set("overlay.edit_key", "mouse_4", &error)) << error;
   ASSERT_TRUE(document.Set("overlay.position", "bottom_right", &error))
       << error;
   runtime::RuntimeConfigLoadResult loaded = LoadFile();
