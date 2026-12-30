@@ -1146,6 +1146,26 @@ const std::vector<SettingsPage>& SettingsPages() {
                  "false",
                  {}},
             }},
+           {"Launch options",
+            {
+                {"launch.wrapper",
+                 "Launch wrapper",
+                 "Programs the game starts through, such as gamemoderun or "
+                 "gamescope. %command% marks where Nightcap goes; without it, "
+                 "Nightcap goes last. Applies the next time the game starts.",
+                 SettingKind::kText,
+                 {},
+                 "",
+                 {}},
+                {"launch.environment",
+                 "Environment variables",
+                 "Variables the game starts with, one NAME=value a line. "
+                 "Applies the next time the game starts.",
+                 SettingKind::kVariables,
+                 {},
+                 "",
+                 {}},
+            }},
            {"Memory",
             {
                 {"performance.memory_limit_mb",
@@ -1860,6 +1880,7 @@ bool SettingsDocument::IsChanged(const Setting& setting) const {
     case SettingKind::kText:
     case SettingKind::kPassword:
     case SettingKind::kFile:
+    case SettingKind::kVariables:
       return value != fallback;
     case SettingKind::kEditor:
     case SettingKind::kFolder:

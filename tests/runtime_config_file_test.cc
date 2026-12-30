@@ -133,6 +133,22 @@ TEST(RuntimeConfigBootstrapTest, CreatesCompletePrivateFirstRunFile) {
   EXPECT_FALSE(loaded.config.input_capabilities().touch_enabled);
   EXPECT_TRUE(loaded.config.desktop_playability());
   EXPECT_EQ(loaded.config.device_profile().name, "pc-windows-11");
+  EXPECT_TRUE(loaded.config.launch_wrapper().empty());
+
+  // Removing the last launch option leaves the section without keys.
+  for (const char* section : {"launch:\n", "launch: {}\n",
+                              "launch:\n  # wrapper: gamescope -f --\n"}) {
+    std::ofstream(file, std::ios::trunc) << section;
+    const RuntimeConfigLoadResult empty =
+        LoadRuntimeConfig(MapEnvironment(), file);
+    EXPECT_TRUE(empty) << section << empty.error;
+  }
+  std::ofstream(file, std::ios::trunc)
+      << "launch:\n  wrapper: gamemoderun\n  environment: \"A=1\\nB=2\"\n";
+  const RuntimeConfigLoadResult set = LoadRuntimeConfig(MapEnvironment(), file);
+  ASSERT_TRUE(set) << set.error;
+  EXPECT_EQ(set.config.launch_wrapper(), "gamemoderun");
+  EXPECT_EQ(set.config.launch_environment(), "A=1\nB=2");
 }
 
 TEST(RuntimeConfigFileTest,

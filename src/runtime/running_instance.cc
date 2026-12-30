@@ -16,6 +16,7 @@
 #include <sstream>
 #include <thread>
 
+#include "runtime/launch_options.h"
 #include "runtime/launcher.h"
 #include "runtime/single_instance_lock.h"
 
@@ -315,7 +316,13 @@ bool RestartRunningInstance(const std::filesystem::path& lock_file,
     return false;
   }
   LaunchCommand restart = command.value_or(LaunchCommand{});
-  nightcap::launcher::AddSkipLauncher(&restart.environment, environ);
+  if (restart.environment.empty()) {
+    for (char** entry = environ; *entry != nullptr; ++entry) {
+      restart.environment.emplace_back(*entry);
+    }
+  }
+  nightcap::launch::RestoreEnvironment(&restart.environment);
+  nightcap::launcher::AddSkipLauncher(&restart.environment, nullptr);
   if (!StopInstance(lock_file, instance, timeout, error)) return false;
   SingleInstanceLock::Acquire(lock_file).WriteState(kNightcapInstanceRestarting);
   return StartDetached(program, error, restart);

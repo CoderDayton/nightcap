@@ -4,6 +4,7 @@
 #include <cctype>
 
 #include "runtime/discord_rpc.h"
+#include "runtime/launch_options.h"
 #include "runtime/roblox_launch_uri.h"
 #include "runtime/roblox_share_link.h"
 #include "runtime/running_instance.h"
@@ -216,8 +217,12 @@ PlayCommand BuildPlayCommand(const std::string& program,
       std::string(mocktail::runtime::kInstanceLockVariable) + "=",
       std::string(kFromLauncherVariable) + "=",
       "XDG_ACTIVATION_TOKEN=", "DESKTOP_STARTUP_ID="};
+  std::vector<std::string> before;
   for (char* const* entry = inherited; entry != nullptr && *entry != nullptr; ++entry) {
-    const std::string_view variable(*entry);
+    before.emplace_back(*entry);
+  }
+  nightcap::launch::RestoreEnvironment(&before);
+  for (const std::string& variable : before) {
     if (rendering.applied && (StartsWith(variable, "GSK_RENDERER=") ||
                               StartsWith(variable, "GDK_DISABLE="))) {
       continue;

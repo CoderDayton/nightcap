@@ -72,6 +72,12 @@ launcher:
   # Integer 50-100 (default: 100): the launcher window's opacity in percent.
   window_opacity: 100
 
+launch:
+  # Command line the game starts through; %command% marks Nightcap, else last.
+  # wrapper: gamescope -f --
+  # One NAME=value a line; a line starting with # is switched off.
+  # environment: "MESA_SHADER_CACHE_MAX_SIZE=4G"
+
 auth:
   use_libsecret: false
 

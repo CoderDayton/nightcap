@@ -17,6 +17,8 @@ Release notes on GitHub are taken from the matching section here.
 
 ### Launcher
 
+- Settings → Performance → Launch options starts the game through gamescope, gamemoderun, prime-run or
+  obs-gamecapture, and passes your own environment variables to it.
 - The tray menu can show the server location, and its items are regrouped and renamed.
 - Each server on the Servers page has a menu: add the game to your desktop or app menu, copy the server link,
   or remove it from the list.

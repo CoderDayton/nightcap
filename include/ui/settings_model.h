@@ -31,6 +31,8 @@ enum class SettingKind {
   kFile,
   // A drop-down of the setting's choices and the audio devices found.
   kDevice,
+  // NAME=value lines, shown one row each with a switch.
+  kVariables,
   // A row that opens the editor for fflags.json.
   kEditor,
   // A row that opens a folder: config_folder, asset_folder or

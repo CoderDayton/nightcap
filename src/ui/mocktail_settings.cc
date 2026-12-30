@@ -47,6 +47,7 @@
 #include "ui/alert_dialog.h"
 #include "accessible_rows.h"
 #include "fflag_editor.h"
+#include "launch_options_rows.h"
 #include "launcher_pages.h"
 #include "ui/launcher_model.h"
 #include "plugins_page.h"
@@ -266,6 +267,8 @@ struct Row {
   GtkWidget* sound_play = nullptr;
   GtkWidget* sound_clear = nullptr;
   bool sound_shown = false;
+  // Redraws what the launch option rows show.
+  std::function<void()> refresh;
 };
 
 struct SettingsWindow {
@@ -673,12 +676,14 @@ void RefreshRow(Row* row, bool keep_edit) {
       adw_switch_row_set_active(ADW_SWITCH_ROW(row->widget),
                                 nightcap::ui::OpensRobloxLinks());
       break;
+    case SettingKind::kVariables:
     case SettingKind::kEditor:
     case SettingKind::kFolder:
     case SettingKind::kCache:
     case SettingKind::kNightcapRelease:
       break;
   }
+  if (row->refresh) row->refresh();
 }
 
 // Shows the reset button of each row that differs from its default. Rows a
@@ -2224,6 +2229,22 @@ void OnClearCacheClicked(GtkButton*, gpointer user_data) {
   adw_dialog_present(question, window->widget);
 }
 
+nightcap::ui::LaunchOptionsHost LaunchHost(Row* row) {
+  SettingsWindow* window = row->window;
+  const auto value = [window](const char* key) {
+    return window->document.Value(key);
+  };
+  const auto save = [row](const std::string& text) { Apply(row, text); };
+  nightcap::ui::LaunchOptionsHost host;
+  host.wrapper = [row] {
+    return std::string(gtk_editable_get_text(GTK_EDITABLE(row->widget)));
+  };
+  host.variables = [value] { return value("launch.environment"); };
+  host.save_wrapper = save;
+  host.save_variables = save;
+  return host;
+}
+
 void AddRow(SettingsWindow* window, GtkWidget* container,
             const Setting& setting, bool expander_switch = false) {
   Row& row = window->rows.emplace_back();
@@ -2309,6 +2330,10 @@ void AddRow(SettingsWindow* window, GtkWidget* container,
         adw_entry_row_add_suffix(ADW_ENTRY_ROW(row.widget), row.pick);
         g_signal_connect(row.pick, "clicked", G_CALLBACK(OnPickFile), &row);
       }
+      break;
+    case SettingKind::kVariables:
+      row.widget =
+          nightcap::ui::NewVariablesRow(LaunchHost(&row), &row.refresh);
       break;
     case SettingKind::kEditor:
       row.widget = adw_action_row_new();
@@ -2485,7 +2510,8 @@ void AddRow(SettingsWindow* window, GtkWidget* container,
       setting.kind != SettingKind::kFont &&
       setting.kind != SettingKind::kCursor &&
       setting.kind != SettingKind::kSound &&
-      setting.kind != SettingKind::kLinkHandler) {
+      setting.kind != SettingKind::kLinkHandler &&
+      setting.kind != SettingKind::kVariables) {
     row.reset = NewResetButton(&row);
     adw_action_row_add_suffix(ADW_ACTION_ROW(row.widget), row.reset);
     // Before the row's own control, so the control stays at the edge.
@@ -2502,6 +2528,11 @@ void AddRow(SettingsWindow* window, GtkWidget* container,
   AddToContainer(container, row.widget);
   if (row.custom != nullptr) {
     AddToContainer(container, row.custom);
+  }
+  if (setting.key == "launch.wrapper") {
+    row.refresh = nightcap::ui::AddWrapperRows(
+        ADW_PREFERENCES_GROUP(container), GTK_EDITABLE(row.widget),
+        LaunchHost(&row));
   }
 }
 

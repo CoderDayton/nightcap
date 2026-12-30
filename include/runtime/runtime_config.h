@@ -233,6 +233,8 @@ class RuntimeConfig {
   }
   const PerformancePolicy& performance() const { return performance_; }
   bool mangohud() const { return mangohud_; }
+  const std::string& launch_wrapper() const { return launch_wrapper_; }
+  const std::string& launch_environment() const { return launch_environment_; }
   const std::string& audio_output_device() const {
     return audio_output_device_;
   }
@@ -294,6 +296,8 @@ class RuntimeConfig {
   std::string present_mode_ = "auto";
   PerformancePolicy performance_;
   bool mangohud_ = false;
+  std::string launch_wrapper_;
+  std::string launch_environment_;
   std::string audio_output_device_ = "default";
   bool audio_output_device_valid_ = true;
   std::string audio_input_device_ = "default";

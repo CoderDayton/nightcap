@@ -57,6 +57,9 @@ std::string TextSample(std::string_view key) {
     return "123456789012345678";
   }
   if (key == "network.proxy") return "127.0.0.1:8080";
+  if (key == "launch.environment") {
+    return "RADV_PERFTEST=gpl\n#MESA_SHADER_CACHE_MAX_SIZE=4G\nA=\"b c\" \\d";
+  }
   return "Custom: {place_name} #1";
 }
 
@@ -175,6 +178,7 @@ TEST_F(SettingsModelTest, EveryConfigKeyHasARow) {
            "performance.multithreaded_rendering",
            "performance.physics_worker_mode", "performance.memory_limit_mb",
            "performance.gamemode", "performance.mangohud",
+           "launch.wrapper", "launch.environment",
            "audio.output_device", "audio.input_device",
            "window.width", "window.height", "window.title", "window.high_dpi",
            "window.close_on_leave",
@@ -385,7 +389,8 @@ TEST_F(SettingsModelTest, EveryValueTheWindowOffersSavesAndLoads) {
           continue;
         }
         if (setting.kind == SettingKind::kText ||
-            setting.kind == SettingKind::kFile) {
+            setting.kind == SettingKind::kFile ||
+            setting.kind == SettingKind::kVariables) {
           const std::string value = TextSample(setting.key);
           ASSERT_TRUE(document.SetText(setting.key, value, &error))
               << setting.key << " = " << value << ": " << error;
@@ -1522,6 +1527,7 @@ std::optional<std::string> ChangedSample(const Setting& setting) {
     }
     case SettingKind::kText:
     case SettingKind::kFile:
+    case SettingKind::kVariables:
       return TextSample(setting.key);
     case SettingKind::kEditor:
     case SettingKind::kFolder:
