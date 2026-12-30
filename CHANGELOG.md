@@ -14,6 +14,7 @@ Release notes on GitHub are taken from the matching section here.
   while you type in the chat.
 - `overlay.update_interval_ms` sets how often the FPS and ping change, from 250 ms to 4 seconds.
 - Settings has an Overlays page, where you can also pick another edit key by pressing it.
+- An open Settings window shows what you change in game right away.
 
 ### Startup
 

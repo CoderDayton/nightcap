@@ -836,6 +836,26 @@ TEST_F(SettingsModelTest, NumberValueRoundsToTheStep) {
   EXPECT_EQ(NumberValue(1.25, 0.05), "1.25");
 }
 
+TEST_F(SettingsModelTest, ReloadShowsWhatTheGameSaved) {
+  Write("overlay:\n  fps: true\n");
+  SettingsDocument document(file_);
+  std::string error;
+  ASSERT_TRUE(document.Load(&error)) << error;
+  EXPECT_FALSE(document.Reload());
+  ASSERT_TRUE(document.Set("overlay.ping", "true", &error)) << error;
+  EXPECT_FALSE(document.Reload());
+  EXPECT_TRUE(document.CanUndo());
+
+  Write("overlay:\n  fps: true\n  keys: true\n");
+  EXPECT_TRUE(document.Reload());
+  EXPECT_EQ(document.Value("overlay.keys"), "true");
+  EXPECT_FALSE(document.CanUndo());
+
+  Write("overlay: [\n");
+  EXPECT_FALSE(document.Reload());
+  EXPECT_EQ(document.Value("overlay.keys"), "true");
+}
+
 TEST_F(SettingsModelTest, AHandEditMadeMeanwhileIsKeptAndShown) {
   Write("graphics:\n  backend: opengl\n");
   SettingsDocument document(file_);

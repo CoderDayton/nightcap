@@ -277,6 +277,8 @@ struct SettingsWindow {
       : document(std::move(config_file)), fflags(std::move(fflags_file)) {}
 
   SettingsDocument document;
+  // Tells when the game or an editor saves the file.
+  GFileMonitor* document_monitor = nullptr;
   FFlagsDocument fflags;
   GtkWidget* widget = nullptr;
   std::deque<Row> rows;
@@ -988,6 +990,35 @@ void OnUndo(GtkButton*, gpointer user_data) {
   }
   gtk_widget_set_visible(window->undo, FALSE);
   RefreshRows(window);
+}
+
+void OnConfigFileEvent(GFileMonitor*, GFile*, GFile*, GFileMonitorEvent event,
+                       gpointer user_data) {
+  auto* window = static_cast<SettingsWindow*>(user_data);
+  // CHANGED also comes halfway through a write; CHANGES_DONE_HINT follows it.
+  if (event == G_FILE_MONITOR_EVENT_CHANGED || !window->document.Reload()) {
+    return;
+  }
+  // A spin row being stepped keeps its number, on top of the new file.
+  SaveStepped(window);
+  gtk_widget_set_visible(window->undo, window->document.CanUndo());
+  RefreshRows(window);
+}
+
+void FollowConfigFile(SettingsWindow* window) {
+  GFile* file = g_file_new_for_path(window->document.config_file().c_str());
+  GError* error = nullptr;
+  window->document_monitor =
+      g_file_monitor_file(file, G_FILE_MONITOR_NONE, nullptr, &error);
+  g_object_unref(file);
+  if (window->document_monitor == nullptr) {
+    std::cerr << "  [launcher] not following config.yaml: " << error->message
+              << '\n';
+    g_clear_error(&error);
+    return;
+  }
+  g_signal_connect(window->document_monitor, "changed",
+                   G_CALLBACK(OnConfigFileEvent), window);
 }
 
 // Holding + on a spin row steps it many times a second. The file is saved
@@ -3500,6 +3531,7 @@ void OnWindowDestroy(GtkWidget*, gpointer user_data) {
   auto* window = static_cast<SettingsWindow*>(user_data);
   window->closed = true;
   window->tray.reset();
+  g_clear_object(&window->document_monitor);
   StopNoticeTimer(window);
   if (window->game_timer != 0) {
     g_source_remove(window->game_timer);
@@ -3573,6 +3605,7 @@ void OnActivate(GtkApplication* application, gpointer user_data) {
     FindAudioDevices(window);
     content = BuildSplitView(window, ADW_APPLICATION_WINDOW(window_widget));
     RefreshRows(window);
+    FollowConfigFile(window);
   } else {
     content = adw_toolbar_view_new();
     adw_toolbar_view_add_top_bar(ADW_TOOLBAR_VIEW(content),

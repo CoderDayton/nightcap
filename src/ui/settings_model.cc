@@ -1776,6 +1776,18 @@ bool SettingsDocument::Load(std::string* error) {
   return true;
 }
 
+bool SettingsDocument::Reload() {
+  runtime::RuntimeConfigText read =
+      runtime::ReadRuntimeConfigText(config_file_);
+  if (!read || read.text == text_ ||
+      !runtime::GetRuntimeConfigValue(read.text, "graphics.backend")) {
+    return false;
+  }
+  Replace(std::move(read.text));
+  undo_.reset();
+  return true;
+}
+
 void SettingsDocument::Replace(std::string text) {
   text_ = std::move(text);
   values_.clear();
