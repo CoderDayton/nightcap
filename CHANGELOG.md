@@ -5,6 +5,15 @@ Release notes on GitHub are taken from the matching section here.
 
 ## [Unreleased]
 
+### Overlays
+
+- Press F8 in game to edit the overlays: drag them, resize them by scrolling or pulling a corner, set their
+  opacity, and switch each one on or off. They stay where you put them at any window size.
+- They snap to the screen and to each other. Hold Shift to snap to a grid.
+- New keys and mouse overlay shows what you press, in three styles and three sets of keys. Nothing lights up
+  while you type in the chat.
+- `overlay.update_interval_ms` sets how often the FPS and ping change, from 250 ms to 4 seconds.
+
 ### Startup
 
 - A stuck download of Roblox's settings is dropped after 25 seconds, and the game starts with the last saved

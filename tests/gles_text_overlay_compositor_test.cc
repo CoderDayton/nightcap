@@ -10,6 +10,8 @@
 #include <memory>
 #include <vector>
 
+#include "overlay/renderer_overlay.h"
+
 namespace mocktail::graphics {
 namespace {
 
@@ -372,6 +374,30 @@ TEST_F(GlesTextOverlayRenderingTest, SkipsABadLayerAndCachesEachLayer) {
   Clear();
   EXPECT_TRUE(layered.Draw(window));
   EXPECT_EQ(Pixel(121, 81), (std::array<std::uint8_t, 4>{0, 0, 255, 255}));
+  EXPECT_EQ(GL(GetError)(), GLenum{GL_NO_ERROR});
+}
+
+TEST_F(GlesTextOverlayRenderingTest, DrawsTheOverlayUnderTheText) {
+  g_frame.x = 5;
+  g_frame.y = 5;
+  const auto overlay = nightcap::test_support::TestOverlay();
+  nightcap::graphics::SetOverlaySource(overlay);
+  const auto before = Snapshot();
+  EXPECT_TRUE(compositor->Draw(window));
+  EXPECT_EQ(Snapshot(), before);
+  EXPECT_EQ(Pixel(13, 10), (std::array<std::uint8_t, 4>{0, 255, 0, 255}))
+      << "the text box, twice the size";
+  g_active = false;
+  Clear();
+  EXPECT_TRUE(compositor->Draw(window));
+  EXPECT_EQ(Snapshot(), before);
+  EXPECT_EQ(overlay->views, 2);
+  nightcap::test_support::ExpectTestOverlay(
+      [this](int x, int y) { return Pixel(x, y); });
+  nightcap::graphics::SetOverlaySource(nullptr);
+  Clear();
+  EXPECT_TRUE(compositor->Draw(window));
+  EXPECT_EQ(Pixel(40, 10), (std::array<std::uint8_t, 4>{0, 0, 255, 255}));
   EXPECT_EQ(GL(GetError)(), GLenum{GL_NO_ERROR});
 }
 

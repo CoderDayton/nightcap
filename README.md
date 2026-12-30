@@ -53,7 +53,8 @@ side by side.
   Appearance swaps Roblox's fonts for one of yours and sets the arrow, pointer
   and text cursors from any PNG. Settings > Sounds swaps the death, jump and
   other character sounds.
-- **Overlays.** FPS, ping, and the server's location when you join.
+- **Overlays.** FPS, ping, the keys you press, and the server's location when
+  you join. Press F8 in game to move, resize and switch them.
 - **Discord.** Shows the game you're playing.
 - **Plugins.** Small JavaScript add-ons, such as a Now Playing panel, each in
   its own sandbox with only the permissions you accept at install. Settings >

@@ -155,8 +155,10 @@ void WindowPointerCaptureOwner::ClearQuery() {
 }
 
 bool WindowPointerCaptureOwner::Pump(bool text_input_active) {
-  if (!focused_ || vr_active_) {
-    desktop_shows_roblox_cursor_.store(false, std::memory_order_relaxed);
+  if (!focused_ || vr_active_ || overlay_editing_) {
+    // Edit mode's arrow stands in for Roblox's cursor, so there is only one.
+    desktop_shows_roblox_cursor_.store(focused_ && !vr_active_,
+                                       std::memory_order_relaxed);
     return Apply(false, CursorShape::kArrow, nullptr, false, false);
   }
   MouseLockQueryCallback callback = nullptr;
@@ -344,6 +346,19 @@ void WindowPointerCaptureOwner::SetGameSessionActive(bool active) {
 
 void WindowPointerCaptureOwner::SetVrActive(bool active) {
   vr_active_ = active;
+}
+
+bool WindowPointerCaptureOwner::SetOverlayEditing(bool editing,
+                                                  bool text_input_active) {
+  overlay_editing_ = editing;
+  if (editing) {
+    // Its release does not arrive here.
+    right_button_held_ = false;
+    right_release_hold_ = false;
+    position_lock_pending_ = false;
+    position_lock_active_ = false;
+  }
+  return Pump(text_input_active);
 }
 
 bool WindowPointerCaptureOwner::OnShiftKeyPressed(bool text_input_active) {

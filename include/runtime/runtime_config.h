@@ -2,12 +2,14 @@
 #ifndef MOCKTAIL_RUNTIME_RUNTIME_CONFIG_H_
 #define MOCKTAIL_RUNTIME_RUNTIME_CONFIG_H_
 
+#include <cstddef>
 #include <filesystem>
 #include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
 
+#include "overlay/input/style.h"
 #include "runtime/device_profile.h"
 #include "runtime/environment.h"
 #include "runtime/frame_rate_policy.h"
@@ -97,8 +99,61 @@ struct OverlayConfig {
   bool fps = false;
   bool ping = false;
   OverlayPosition position = OverlayPosition::kBottomLeft;
+  int update_interval_ms = 500;
+  bool keys = false;
+  nightcap::overlay::KeyStyle keys_style =
+      nightcap::overlay::KeyStyle::kKeycaps;
+  nightcap::overlay::KeyPreset keys_preset =
+      nightcap::overlay::KeyPreset::kAction;
+  nightcap::overlay::MouseParts keys_mouse =
+      nightcap::overlay::MouseParts::kMovement;
+  int edit_key = 65;  // F8, as runtime/bindable_keys.h numbers it; 0 is none
   bool valid = true;
 };
+
+// The value a choice in config.yaml stands for.
+template <typename Value>
+struct ConfigName {
+  Value value;
+  std::string_view name;
+};
+
+inline constexpr ConfigName<int> kOverlayUpdateIntervals[] = {
+    {250, "250"}, {500, "500"}, {1000, "1000"}, {2000, "2000"}, {4000, "4000"}};
+inline constexpr ConfigName<nightcap::overlay::KeyStyle> kOverlayKeyStyles[] = {
+    {nightcap::overlay::KeyStyle::kKeycaps, "keycaps"},
+    {nightcap::overlay::KeyStyle::kOutline, "outline"},
+    {nightcap::overlay::KeyStyle::kPill, "pill"}};
+inline constexpr ConfigName<nightcap::overlay::KeyPreset> kOverlayKeyPresets[] =
+    {{nightcap::overlay::KeyPreset::kMovement, "movement"},
+     {nightcap::overlay::KeyPreset::kAction, "action"},
+     {nightcap::overlay::KeyPreset::kFull, "full"}};
+inline constexpr ConfigName<nightcap::overlay::MouseParts> kOverlayKeyMouse[] =
+    {{nightcap::overlay::MouseParts::kOff, "off"},
+     {nightcap::overlay::MouseParts::kClicks, "clicks"},
+     {nightcap::overlay::MouseParts::kMovement, "movement"}};
+
+template <typename Value, std::size_t kCount>
+std::optional<Value> ValueNamed(const ConfigName<Value> (&names)[kCount],
+                                std::string_view name) {
+  for (const ConfigName<Value>& candidate : names) {
+    if (candidate.name == name) return candidate.value;
+  }
+  return std::nullopt;
+}
+
+template <typename Value, std::size_t kCount>
+std::string_view NameFor(const ConfigName<Value> (&names)[kCount],
+                         Value value) {
+  for (const ConfigName<Value>& candidate : names) {
+    if (candidate.value == value) return candidate.name;
+  }
+  return {};
+}
+
+// "off" is 0.
+std::optional<int> ParseOverlayEditKey(std::string_view name);
+std::string_view OverlayEditKeyName(int key);
 
 std::optional<int> ParseOverlayLocationOffset(std::string_view value);
 

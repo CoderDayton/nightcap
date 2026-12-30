@@ -37,6 +37,7 @@
 #include "window/host_surface_commit_gate.h"
 #include "window/input_pump_pacer.h"
 #include "window/main_thread_command_gate.h"
+#include "window/nightcap_overlay_input.h"
 #include "window/nightcap_stall_report.h"
 #include "window/right_drag_motion_trace.h"
 #include "window/roblox_fullscreen_menu_request_gate.h"
@@ -220,6 +221,7 @@ static std::unique_ptr<SdlPointerCaptureBackend> g_pointer_capture_backend;
 // The owner is created and destroyed on the SDL thread, but the experience
 // composition reaches it from its own thread. The mutex guards the pointer
 // only; a caller off the SDL thread holds a strong reference for its call.
+static NightcapOverlayInput g_overlay_input;
 static std::mutex g_pointer_capture_owner_mutex;
 static std::shared_ptr<WindowPointerCaptureOwner> g_pointer_capture_owner;
 static std::unique_ptr<graphics::GlesTextOverlayCompositor> g_gles_text_overlay;
@@ -2576,6 +2578,17 @@ void MaybeReportVulkanPresentStall() {
                                       1000000ULL));
 }
 
+void NotifyPointerAt(float x, float y, std::uint32_t buttons) {
+  platform::MouseMotionEvent motion;
+  motion.x = x;
+  motion.y = y;
+  motion.buttons = buttons;
+  platform::PlatformEvent event;
+  event.timestamp_ns = SDL_GetTicksNS();
+  event.payload = motion;
+  g_platform_event_observer.Notify(event);
+}
+
 void NotifyPointerRecenter() {
   if (g_pointer_capture_owner == nullptr ||
       !g_pointer_capture_owner->TakePointerRecenter()) {
@@ -2587,15 +2600,37 @@ void NotifyPointerRecenter() {
       height <= 0) {
     return;
   }
-  platform::MouseMotionEvent motion;
-  motion.x = static_cast<float>(width) * 0.5f;
-  motion.y = static_cast<float>(height) * 0.5f;
-  motion.buttons =
-      static_cast<std::uint32_t>(SDL_GetMouseState(nullptr, nullptr));
-  platform::PlatformEvent event;
-  event.timestamp_ns = SDL_GetTicksNS();
-  event.payload = motion;
-  g_platform_event_observer.Notify(event);
+  NotifyPointerAt(
+      static_cast<float>(width) * 0.5f, static_cast<float>(height) * 0.5f,
+      static_cast<std::uint32_t>(SDL_GetMouseState(nullptr, nullptr)));
+}
+
+bool TextInputActive() {
+  return g_text_input_owner != nullptr && g_text_input_owner->active();
+}
+
+void FollowOverlayEditing() {
+  const std::optional<bool> editing = g_overlay_input.TakeToggle();
+  if (!editing.has_value()) return;
+  if (*editing) {
+    for (const platform::PlatformEvent& release :
+         g_overlay_input.ReleaseHeld()) {
+      g_platform_event_observer.Notify(release);
+    }
+  }
+  if (g_pointer_capture_owner != nullptr &&
+      !g_pointer_capture_owner->SetOverlayEditing(*editing,
+                                                  TextInputActive())) {
+    fprintf(stderr, "  [input] SDL pointer capture state update failed\n");
+  }
+  // The game did not see the pointer move meanwhile.
+  if (!*editing && (g_pointer_capture_owner == nullptr ||
+                    !g_pointer_capture_owner->captured())) {
+    float x = 0.0f;
+    float y = 0.0f;
+    SDL_GetMouseState(&x, &y);
+    NotifyPointerAt(x, y, 0);
+  }
 }
 
 // The render thread only records the time; listeners run here, off it.
@@ -2658,6 +2693,7 @@ bool PumpEvents() {
       g_platform_event_observer.Notify(event);
     }
   }
+  FollowOverlayEditing();
   NotifyPointerRecenter();
   platform::PlatformEvent pending_motion{};
   bool has_pending_motion = false;
@@ -2696,7 +2732,12 @@ bool PumpEvents() {
         !ShouldIgnoreCloseRequest()) {
       g_state.quit_requested = true;
     }
+    if (event.type == SDL_EVENT_KEYMAP_CHANGED ||
+        event.type == SDL_EVENT_WINDOW_FOCUS_GAINED) {
+      NightcapOverlayInput::NoteLetters();
+    }
     if (event.type == SDL_EVENT_WINDOW_FOCUS_LOST) {
+      NightcapOverlayInput::LetGo();
       if (g_pointer_capture_owner != nullptr &&
           !g_pointer_capture_owner->OnFocusLost()) {
         fprintf(stderr,
@@ -2726,6 +2767,12 @@ bool PumpEvents() {
             event.type == SDL_EVENT_WINDOW_ENTER_FULLSCREEN;
       }
       MarkWindowStateDirty(fullscreen_changed);
+    }
+
+    if (g_overlay_input.Take(g_state.sdl_window, event, TextInputActive())) {
+      flush_motion();
+      FollowOverlayEditing();
+      continue;
     }
 
     const bool fullscreen_shortcut = HandleFullscreenShortcut(event);
@@ -2807,6 +2854,7 @@ bool PumpEvents() {
             motion->delta_x = 0.0f;
             motion->delta_y = 0.0f;
           }
+          NightcapOverlayInput::ShowMotion(motion->delta_x, motion->delta_y);
         }
         if (!has_pending_motion) {
           pending_motion = platform_event;

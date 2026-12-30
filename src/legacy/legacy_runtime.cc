@@ -4573,9 +4573,21 @@ int mocktail::legacy::Run(const runtime::CommandLineOptions& options,
   }
   mocktail::runtime::ServerMonitor server_monitor;
   server_monitor.Start();
-  mocktail::runtime::ServerInfoOverlay server_info(
-      server_monitor, runtime_config.overlay(),
-      CurrentRuntimePaths().config_file(), dependencies.overlay_baseline());
+  mocktail::runtime::ServerInfoOverlay::Options overlay_options;
+  overlay_options.config = runtime_config.overlay();
+  overlay_options.config_file = CurrentRuntimePaths().config_file();
+  overlay_options.baseline = dependencies.overlay_baseline();
+  overlay_options.places_file =
+      CurrentRuntimePaths().state_root() / "overlay.json";
+  for (const nightcap::session::PastServer& server :
+       nightcap::session::ReadServerHistory(nightcap::session::ServerHistoryFile(
+           CurrentRuntimePaths().state_root()))) {
+    if (server.region.empty()) continue;
+    overlay_options.last_place = server.region;
+    break;
+  }
+  mocktail::runtime::ServerInfoOverlay server_info(server_monitor,
+                                                   std::move(overlay_options));
   if (!runtime_config.headless()) {
     server_info.Start();
   }
