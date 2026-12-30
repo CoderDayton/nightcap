@@ -45,6 +45,8 @@ enum class SettingKind {
   kSound,
   // On when the desktop's default apps send Roblox links to Nightcap.
   kLinkHandler,
+  // Set by pressing a key or mouse button from runtime/bindable_keys.h.
+  kKey,
 };
 
 struct SettingChoice {
@@ -166,6 +168,10 @@ class SettingsDocument {
 
   // Reads the file, creating the first-run file when there is none.
   bool Load(std::string* error);
+
+  // Reads the file again. False, changing nothing, when it holds what this
+  // document does or can't be read. True drops the change Undo would take back.
+  bool Reload();
 
   // The file's value for `key`, or empty when it is not set. The touch
   // switch, "device.touch", is never empty: unset, it is what the file's

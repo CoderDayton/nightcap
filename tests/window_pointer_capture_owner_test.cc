@@ -414,6 +414,31 @@ TEST(WindowPointerCaptureOwnerTest, VrNeverTrapsThePointer) {
   EXPECT_FALSE(backend.calls.back().relative_mode);
 }
 
+TEST(WindowPointerCaptureOwnerTest, OverlayEditModeFreesThePointerUntilItCloses) {
+  FakeBackend backend;
+  QueryState query{true, true};
+  WindowPointerCaptureOwner owner(&backend);
+  owner.SetGameSessionActive(true);
+  ASSERT_TRUE(owner.RegisterQuery(Query, &query));
+  ASSERT_TRUE(owner.Pump(false));
+  ASSERT_TRUE(owner.captured());
+
+  EXPECT_TRUE(owner.SetOverlayEditing(true, false));
+  EXPECT_FALSE(owner.captured());
+  EXPECT_EQ(owner.cursor(), CursorShape::kArrow);
+  // The arrow stands in for Roblox's cursor, which would be a second one.
+  EXPECT_TRUE(owner.DesktopShowsRobloxCursor());
+  EXPECT_TRUE(owner.Pump(false));
+  EXPECT_FALSE(owner.captured());
+  EXPECT_TRUE(owner.OnFocusLost());
+  EXPECT_FALSE(owner.DesktopShowsRobloxCursor());
+  EXPECT_TRUE(owner.OnFocusGained(false));
+  EXPECT_FALSE(owner.captured());
+
+  EXPECT_TRUE(owner.SetOverlayEditing(false, false));
+  EXPECT_TRUE(owner.captured());
+}
+
 TEST(WindowPointerCaptureOwnerTest, RightDragCapturesUntilButtonRelease) {
   FakeBackend backend;
   QueryState query{true, false};

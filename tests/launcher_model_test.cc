@@ -242,11 +242,11 @@ TEST(LauncherModelTest, OffersOnlySwitchesAndChoices) {
 TEST(LauncherModelTest, GivesEachSettingItsGroupForContext) {
   for (const QuickSettingCandidate& candidate : QuickSettingCandidates()) {
     if (candidate.setting->key == "overlay.fps") {
-      EXPECT_EQ(candidate.context, "Performance overlay");
+      EXPECT_EQ(candidate.context, "Ping and FPS");
     }
     EXPECT_FALSE(candidate.context.empty()) << candidate.setting->key;
   }
-  EXPECT_EQ(QuickSettingContext("overlay.fps"), "Performance overlay");
+  EXPECT_EQ(QuickSettingContext("overlay.fps"), "Ping and FPS");
   EXPECT_EQ(QuickSettingContext("nope"), "");
 }
 

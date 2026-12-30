@@ -3,6 +3,7 @@
 #include <dlfcn.h>
 #include <libplacebo/dispatch.h>
 #include <libplacebo/log.h>
+#include <libplacebo/shaders/custom.h>
 #include <libplacebo/shaders/sampling.h>
 #include <libplacebo/vulkan.h>
 
@@ -22,6 +23,7 @@
 #include <vector>
 
 #include "mocktail/graphics/text_overlay_frame.h"
+#include "overlay/source.h"
 #include "overlay_layer_slots.h"
 
 namespace mocktail {
@@ -36,6 +38,20 @@ using OverlayCopyFn = bool (*)(std::uint64_t revision, void* rgba,
 using OverlayMayPresentFn = bool (*)();
 using OverlayQueryLayersFn =
     std::uint32_t (*)(MocktailTextOverlayFrameInfo* frames, std::uint32_t capacity);
+using OverlayPresentFn = decltype(&nightcap_overlay_present);
+
+// `at` is the bitmap's pixel under the corner, and no pixel past `last` is read.
+struct OverlayVertex {
+  float position[2];
+  float at[2];
+  float last[2];
+  float opacity;
+};
+
+bool UnormFormat(pl_gpu gpu, pl_fmt* format) {
+  *format = pl_find_fmt(gpu, PL_FMT_UNORM, 4, 8, 8, PL_FMT_CAP_SAMPLEABLE);
+  return *format != nullptr;
+}
 
 template <typename Function>
 Function ResolveDeviceFunction(PFN_vkGetDeviceProcAddr get_device_proc_addr,
@@ -184,6 +200,13 @@ struct VulkanTextOverlayCompositor::Impl {
       std::uint32_t height = 0;
     };
     std::array<Layer, kNightcapTextOverlayMaxLayers> layers{};
+    struct OverlayTexture {
+      pl_tex texture = nullptr;
+      nightcap::graphics::LayerTexture held;
+    };
+    std::array<OverlayTexture, nightcap::graphics::kMaxOverlayLayers>
+        overlay_layers{};
+    std::vector<OverlayVertex> overlay_vertices;
     // Reused for every upload; cleared after each, but keeps its capacity.
     std::vector<std::uint8_t> source_pixels;
     bool enabled = true;
@@ -214,6 +237,7 @@ struct VulkanTextOverlayCompositor::Impl {
   OverlayQueryFn overlay_query = nullptr;
   OverlayCopyFn overlay_copy = nullptr;
   OverlayQueryLayersFn overlay_query_layers = nullptr;
+  OverlayPresentFn overlay_present = nullptr;
 
   static void LockQueue(void* context, std::uint32_t, std::uint32_t) {
     if (context != nullptr) {
@@ -274,6 +298,10 @@ struct VulkanTextOverlayCompositor::Impl {
     if (overlay_query_layers == nullptr) {
       overlay_query_layers = reinterpret_cast<OverlayQueryLayersFn>(
           dlsym(RTLD_DEFAULT, "nightcap_text_overlay_query_layers"));
+    }
+    if (overlay_present == nullptr) {
+      overlay_present = reinterpret_cast<OverlayPresentFn>(
+          dlsym(RTLD_DEFAULT, "nightcap_overlay_present"));
     }
     return overlay_query != nullptr && overlay_copy != nullptr;
   }
@@ -380,6 +408,11 @@ struct VulkanTextOverlayCompositor::Impl {
         pl_tex_destroy(device->vulkan->gpu, &layer.texture);
       }
     }
+    for (DeviceState::OverlayTexture& layer : device->overlay_layers) {
+      if (layer.texture != nullptr && device->vulkan != nullptr) {
+        pl_tex_destroy(device->vulkan->gpu, &layer.texture);
+      }
+    }
     if (device->dispatch != nullptr) {
       pl_dispatch_destroy(&device->dispatch);
     }
@@ -431,9 +464,8 @@ struct VulkanTextOverlayCompositor::Impl {
       if (layer->texture != nullptr) {
         pl_tex_destroy(device->vulkan->gpu, &layer->texture);
       }
-      const pl_fmt format = pl_find_fmt(device->vulkan->gpu, PL_FMT_UNORM, 4, 8,
-                                        8, PL_FMT_CAP_SAMPLEABLE);
-      if (format != nullptr) {
+      pl_fmt format = nullptr;
+      if (UnormFormat(device->vulkan->gpu, &format)) {
         pl_tex_params texture{};
         texture.w = static_cast<int>(frame.width);
         texture.h = static_cast<int>(frame.height);
@@ -456,6 +488,161 @@ struct VulkanTextOverlayCompositor::Impl {
     layer->width = frame.width;
     layer->height = frame.height;
     return true;
+  }
+
+  static bool UploadOverlay(DeviceState* device,
+                            DeviceState::OverlayTexture* layer,
+                            const nightcap::graphics::OverlayBitmap& bitmap) {
+    using nightcap::graphics::LayerAction;
+    const pl_gpu gpu = device->vulkan->gpu;
+    const LayerAction action = nightcap::graphics::PlanLayer(
+        layer->held, bitmap, VK_FORMAT_R8G8B8A8_UNORM);
+    if (action == LayerAction::kKeep) {
+      return true;
+    }
+    if (action == LayerAction::kRecreate) {
+      const auto max_side =
+          static_cast<std::uint32_t>(gpu->limits.max_tex_2d_dim);
+      if (bitmap.width > max_side || bitmap.height > max_side) {
+        return false;
+      }
+      if (layer->texture != nullptr) {
+        pl_tex_destroy(gpu, &layer->texture);
+      }
+      layer->held = {};
+      const nightcap::graphics::LayerExtent grown =
+          nightcap::graphics::GrownExtent(bitmap.width, bitmap.height);
+      pl_tex_params texture{};
+      texture.w = static_cast<int>(std::min(grown.width, max_side));
+      texture.h = static_cast<int>(std::min(grown.height, max_side));
+      texture.sampleable = true;
+      texture.host_writable = true;
+      if (!UnormFormat(gpu, &texture.format)) {
+        return false;
+      }
+      layer->texture = pl_tex_create(gpu, &texture);
+      if (layer->texture == nullptr) {
+        return false;
+      }
+      layer->held = {0, static_cast<std::uint32_t>(texture.w),
+                     static_cast<std::uint32_t>(texture.h),
+                     VK_FORMAT_R8G8B8A8_UNORM};
+    }
+    pl_tex_transfer_params transfer{};
+    transfer.tex = layer->texture;
+    transfer.rc = {0, 0, 0, static_cast<int>(bitmap.width),
+                   static_cast<int>(bitmap.height), 1};
+    transfer.row_pitch = std::size_t{bitmap.width} * 4;
+    transfer.ptr = const_cast<std::uint8_t*>(bitmap.rgba.data());
+    transfer.no_import = true;
+    if (!pl_tex_upload(gpu, &transfer)) {
+      layer->held.id = 0;
+      return false;
+    }
+    layer->held.id = bitmap.id;
+    return true;
+  }
+
+  // Every piece of a layer goes in one pass.
+  static bool DispatchOverlay(DeviceState* device, const WorkItem& item,
+                              const nightcap::graphics::OverlayFrame& frame) {
+    const pl_gpu gpu = device->vulkan->gpu;
+    std::array<pl_vertex_attrib, 4> attributes{};
+    attributes[0].name = "nightcap_position";
+    attributes[0].fmt = pl_find_vertex_fmt(gpu, PL_FMT_FLOAT, 2);
+    attributes[0].offset = offsetof(OverlayVertex, position);
+    attributes[1].name = "nightcap_at";
+    attributes[1].fmt = attributes[0].fmt;
+    attributes[1].offset = offsetof(OverlayVertex, at);
+    attributes[2].name = "nightcap_last";
+    attributes[2].fmt = attributes[0].fmt;
+    attributes[2].offset = offsetof(OverlayVertex, last);
+    attributes[3].name = "nightcap_opacity";
+    attributes[3].fmt = pl_find_vertex_fmt(gpu, PL_FMT_FLOAT, 1);
+    attributes[3].offset = offsetof(OverlayVertex, opacity);
+    if (attributes[0].fmt == nullptr || attributes[3].fmt == nullptr) {
+      return false;
+    }
+    bool all = true;
+    std::vector<OverlayVertex>& vertices = device->overlay_vertices;
+    for (std::size_t index = 0; index < frame.count; ++index) {
+      const nightcap::graphics::OverlayLayer& layer = frame.layers[index];
+      const auto clip = nightcap::graphics::ClipLayer(
+          layer, item.swapchain->extent.width, item.swapchain->extent.height);
+      if (!clip) {
+        continue;
+      }
+      vertices.clear();
+      for (std::size_t piece = 0; piece < nightcap::graphics::DrawCount(layer);
+           ++piece) {
+        const auto draw = nightcap::graphics::DrawAt(layer, *clip, piece);
+        if (!draw) {
+          continue;
+        }
+        const auto left = static_cast<float>(draw->clip.left);
+        const auto top = static_cast<float>(draw->clip.top);
+        const float right = left + static_cast<float>(draw->clip.width);
+        const float bottom = top + static_cast<float>(draw->clip.height);
+        const auto corner = [&](float x, float y) {
+          vertices.push_back({{x, y},
+                              {x - static_cast<float>(draw->origin_x),
+                               y - static_cast<float>(draw->origin_y)},
+                              {static_cast<float>(draw->last_x),
+                               static_cast<float>(draw->last_y)},
+                              draw->opacity});
+        };
+        corner(left, top);
+        corner(right, top);
+        corner(left, bottom);
+        corner(left, bottom);
+        corner(right, top);
+        corner(right, bottom);
+      }
+      if (vertices.empty()) {
+        continue;
+      }
+      DeviceState::OverlayTexture& texture = device->overlay_layers[index];
+      if (!UploadOverlay(device, &texture, *layer.bitmap)) {
+        all = false;
+        continue;
+      }
+      pl_shader_desc image{};
+      image.desc.name = "nightcap_image";
+      image.desc.type = PL_DESC_SAMPLED_TEX;
+      image.binding.object = texture.texture;
+      pl_custom_shader code{};
+      code.description = "nightcap overlay";
+      code.body =
+          "color = texelFetch(nightcap_image,\n"
+          "                   ivec2(min(nightcap_at, nightcap_last)), 0);\n"
+          "color.a *= nightcap_opacity;\n";
+      code.input = PL_SHADER_SIG_NONE;
+      code.output = PL_SHADER_SIG_COLOR;
+      code.descriptors = &image;
+      code.num_descriptors = 1;
+      pl_shader shader = pl_dispatch_begin(device->dispatch);
+      if (shader == nullptr || !pl_shader_custom(shader, &code)) {
+        if (shader != nullptr) {
+          pl_dispatch_abort(device->dispatch, &shader);
+        }
+        all = false;
+        continue;
+      }
+      pl_dispatch_vertex_params dispatch{};
+      dispatch.shader = &shader;
+      dispatch.target = item.image->target;
+      dispatch.blend_params = &pl_alpha_overlay;
+      dispatch.vertex_attribs = attributes.data();
+      dispatch.num_vertex_attribs = static_cast<int>(attributes.size());
+      dispatch.vertex_stride = sizeof(OverlayVertex);
+      dispatch.vertex_position_idx = 0;
+      dispatch.vertex_coords = PL_COORDS_ABSOLUTE;
+      dispatch.vertex_type = PL_PRIM_TRIANGLE_LIST;
+      dispatch.vertex_count = static_cast<int>(vertices.size());
+      dispatch.vertex_data = vertices.data();
+      all = pl_dispatch_vertex(device->dispatch, &dispatch) && all;
+    }
+    return all;
   }
 
   static bool MapLayer(const MocktailTextOverlayFrameInfo& frame,
@@ -519,9 +706,10 @@ struct VulkanTextOverlayCompositor::Impl {
                       const VkPresentInfoKHR& present_info,
                       const MocktailTextOverlayFrameInfo* frames,
                       const OverlaySlots& slots, std::uint32_t count,
-                      std::vector<WorkItem>* work_items) {
+                      bool has_overlay, std::vector<WorkItem>* work_items) {
     if (device == nullptr || queue == nullptr || work_items == nullptr ||
-        queue->family != device->graphics_queue_family || count == 0 ||
+        queue->family != device->graphics_queue_family ||
+        (count == 0 && !has_overlay) ||
         present_info.swapchainCount == 0 ||
         present_info.pSwapchains == nullptr ||
         present_info.pImageIndices == nullptr) {
@@ -558,7 +746,7 @@ struct VulkanTextOverlayCompositor::Impl {
           ++item.draw_count;
         }
       }
-      if (item.draw_count > 0) {
+      if (item.draw_count > 0 || has_overlay) {
         work_items->push_back(item);
       }
     }
@@ -1059,7 +1247,18 @@ VkResult VulkanTextOverlayCompositor::QueuePresent(
       ++ready;
     }
   }
-  if (ready == 0) {
+  std::shared_ptr<const nightcap::graphics::OverlayFrame> overlay;
+  if (impl_->overlay_present != nullptr && present_info->swapchainCount != 0 &&
+      present_info->pSwapchains != nullptr) {
+    const Impl::SwapchainState* shown =
+        impl_->FindSwapchain(device, present_info->pSwapchains[0]);
+    if (shown == nullptr ||
+        !impl_->overlay_present(shown->extent.width, shown->extent.height,
+                                &overlay)) {
+      overlay.reset();
+    }
+  }
+  if (ready == 0 && overlay == nullptr) {
     return impl_->CallFallback(shared_queue_mutex, queue, present_info,
                                fallback);
   }
@@ -1081,7 +1280,8 @@ VkResult VulkanTextOverlayCompositor::QueuePresent(
   std::vector<Impl::WorkItem> work_items;
   work_items.reserve(present_info->swapchainCount);
   if (!impl_->BuildWorkItems(device, &queue_state, *present_info,
-                             frames.data(), slots, ready, &work_items)) {
+                             frames.data(), slots, ready, overlay != nullptr,
+                             &work_items)) {
     return impl_->CallFallback(shared_queue_mutex, queue, present_info,
                                fallback);
   }
@@ -1130,7 +1330,9 @@ VkResult VulkanTextOverlayCompositor::QueuePresent(
     pl_vulkan_release_ex(device->vulkan->gpu, &release);
     item.image->held_by_host = false;
 
-    const bool dispatched = impl_->DispatchWork(device, item);
+    bool dispatched = overlay == nullptr ||
+                      Impl::DispatchOverlay(device, item, *overlay);
+    dispatched = impl_->DispatchWork(device, item) && dispatched;
     if (!dispatched && !device->dispatch_failure_logged) {
       device->dispatch_failure_logged = true;
       std::fprintf(stderr,

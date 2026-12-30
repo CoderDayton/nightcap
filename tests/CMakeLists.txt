@@ -268,12 +268,40 @@ target_link_libraries(live_config_test PRIVATE
 mocktail_apply_compile_options(live_config_test)
 gtest_discover_tests(live_config_test)
 
+add_executable(nightcap_overlay_test
+  overlay/border_test.cc
+  overlay/editor_test.cc
+  overlay/grid_test.cc
+  overlay/saved_test.cc
+  overlay/snap_test.cc
+  overlay/spot_test.cc
+  overlay/stack_test.cc
+  overlay/input/feed_test.cc
+  overlay/input/keys_overlay_test.cc
+)
+target_link_libraries(nightcap_overlay_test PRIVATE
+  Nightcap::Overlay
+  GTest::gtest_main
+)
+# The tests use designated initializers.
+set_target_properties(nightcap_overlay_test PROPERTIES CXX_STANDARD 20)
+mocktail_apply_compile_options(nightcap_overlay_test)
+gtest_discover_tests(nightcap_overlay_test)
+
 add_executable(server_info_test server_info_test.cc)
 target_link_libraries(server_info_test PRIVATE
   Mocktail::Runtime
   GTest::gtest_main
 )
 mocktail_apply_compile_options(server_info_test)
+
+add_executable(server_info_overlay_test server_info_overlay_test.cc)
+target_link_libraries(server_info_overlay_test PRIVATE
+  Mocktail::InputRuntime
+  GTest::gtest_main
+)
+mocktail_apply_compile_options(server_info_overlay_test)
+gtest_discover_tests(server_info_overlay_test)
 
 add_executable(server_monitor_test server_monitor_test.cc)
 target_link_libraries(server_monitor_test PRIVATE
@@ -1173,7 +1201,11 @@ add_executable(vulkan_text_overlay_compositor_test
   vulkan_text_overlay_compositor_test.cc
   ${PROJECT_SOURCE_DIR}/src/graphics/vulkan_text_overlay_compositor.cc
 )
+# The compositor finds the overlay through dlsym.
+set_target_properties(vulkan_text_overlay_compositor_test PROPERTIES
+  ENABLE_EXPORTS ON)
 target_link_libraries(vulkan_text_overlay_compositor_test PRIVATE
+  Nightcap::Overlay
   Mocktail::SdlVulkanWsi
   PkgConfig::LIBPLACEBO
   GTest::gtest_main
@@ -1462,6 +1494,15 @@ target_link_libraries(window_text_input_owner_test PRIVATE
   Threads::Threads
 )
 mocktail_apply_compile_options(window_text_input_owner_test)
+
+add_executable(nightcap_overlay_input_test nightcap_overlay_input_test.cc)
+target_link_libraries(nightcap_overlay_input_test PRIVATE
+  mocktail_window
+  Nightcap::Overlay
+  GTest::gtest_main
+)
+mocktail_apply_compile_options(nightcap_overlay_input_test)
+gtest_discover_tests(nightcap_overlay_input_test)
 
 add_executable(window_pointer_capture_owner_test
   window_pointer_capture_owner_test.cc

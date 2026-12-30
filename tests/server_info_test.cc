@@ -236,7 +236,6 @@ TEST(ServerInfoTest, CentersThePopupAndATopCenterHudAsOneRow) {
       OverlaySize{120, 44}, 1.0F);
   EXPECT_EQ(layout.popup, (OverlayRect{336, 12, 200, 44}));
   EXPECT_EQ(layout.hud, (OverlayRect{544, 12, 120, 44}));
-  EXPECT_EQ(layout.bounds, (OverlayRect{336, 12, 328, 44}));
 
   const OverlayLayout hud_only = LayOutOverlay(
       OverlayPosition::kTopCenter, 1000, 600, OverlaySize{},
@@ -354,6 +353,16 @@ TEST(ServerInfoTest, ReloadAppliesOnlyTheOverlaySettingsTheFileChanged) {
   ASSERT_TRUE(flagged.has_value());
   EXPECT_TRUE(flagged->location_flag);
 
+  file.Write("  fps: true\n  position: top_center\n  location_offset: 30\n"
+             "  location_flag: true\n  keys: true\n  keys_style: pill\n"
+             "  edit_key: mouse_4\n  update_interval_ms: 250\n");
+  const std::optional<OverlayConfig> keyed = reloader.Reload(*flagged, &error);
+  ASSERT_TRUE(keyed.has_value()) << error;
+  EXPECT_TRUE(keyed->keys);
+  EXPECT_EQ(keyed->keys_style, nightcap::overlay::KeyStyle::kPill);
+  EXPECT_EQ(OverlayEditKeyName(keyed->edit_key), "mouse_4");
+  EXPECT_EQ(keyed->update_interval_ms, 250);
+
   // An overlay key only a newer build knows does not stop reloading.
   file.Write("  fps: false\n  position: top_center\n  location_offset: 30\n"
              "  future_widget: true\n");
@@ -361,20 +370,6 @@ TEST(ServerInfoTest, ReloadAppliesOnlyTheOverlaySettingsTheFileChanged) {
       reloader.Reload(*lowered, &error);
   ASSERT_TRUE(newer.has_value()) << error;
   EXPECT_FALSE(newer->fps);
-}
-
-TEST(ServerInfoTest, DropsThePopupWhenTheCombinedImageIsTooLarge) {
-  const OverlayLayout layout = LayOutOverlay(
-      OverlayPosition::kBottomRight, 7680, 4320, OverlaySize{400, 88},
-      OverlaySize{240, 88}, 2.0F);
-  EXPECT_EQ(layout.popup, OverlayRect{});
-  EXPECT_EQ(layout.hud, (OverlayRect{7392, 4184, 240, 88}));
-  EXPECT_EQ(layout.bounds, layout.hud);
-
-  const OverlayLayout uhd = LayOutOverlay(
-      OverlayPosition::kBottomRight, 3840, 2160, OverlaySize{400, 88},
-      OverlaySize{240, 88}, 2.0F);
-  EXPECT_FALSE(uhd.popup == OverlayRect{});
 }
 
 TEST(ServerInfoTest, LowersThePopupRowByTheLocationOffset) {
@@ -399,13 +394,12 @@ TEST(ServerInfoTest, PutsATopRightHudBelowTheTopBarButtons) {
   EXPECT_EQ(layout.hud, (OverlayRect{856, 64, 120, 44}));
 }
 
-TEST(ServerInfoTest, BoundsCoverThePopupAndAHudInACorner) {
+TEST(ServerInfoTest, PlacesThePopupAndAHudInACorner) {
   const OverlayLayout layout = LayOutOverlay(
       OverlayPosition::kBottomRight, 1000, 600, OverlaySize{200, 44},
       OverlaySize{120, 44}, 2.0F);
   EXPECT_EQ(layout.popup, (OverlayRect{400, 24, 200, 44}));
   EXPECT_EQ(layout.hud, (OverlayRect{832, 508, 120, 44}));
-  EXPECT_EQ(layout.bounds, (OverlayRect{400, 24, 552, 528}));
 }
 
 TEST(ServerInfoTest, LaysOutOnlyWhatIsShown) {
@@ -414,13 +408,11 @@ TEST(ServerInfoTest, LaysOutOnlyWhatIsShown) {
       OverlaySize{120, 44}, 1.0F);
   EXPECT_EQ(hud_only.popup, (OverlayRect{}));
   EXPECT_EQ(hud_only.hud, (OverlayRect{24, 532, 120, 44}));
-  EXPECT_EQ(hud_only.bounds, hud_only.hud);
 
   const OverlayLayout popup_only = LayOutOverlay(
       OverlayPosition::kBottomLeft, 1000, 600, OverlaySize{200, 44},
       OverlaySize{}, 1.0F);
   EXPECT_EQ(popup_only.hud, (OverlayRect{}));
-  EXPECT_EQ(popup_only.bounds, popup_only.popup);
 }
 
 TEST(ServerInfoTest, FadesOverTheFadeTime) {

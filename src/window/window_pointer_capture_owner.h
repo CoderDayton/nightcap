@@ -90,6 +90,8 @@ class WindowPointerCaptureOwner final {
   // In VR the controllers aim and the desktop window only mirrors the left
   // eye, so neither Roblox's mouse lock nor RMB drag may trap the pointer.
   void SetVrActive(bool active);
+  // The overlays' edit mode needs a free, visible pointer. SDL thread only.
+  bool SetOverlayEditing(bool editing, bool text_input_active);
   // Shift can enable Roblox's persistent mouse lock while a transient RMB
   // camera drag is active. Refresh the native state after dispatching that
   // key so the subsequent RMB release preserves the intentional lock.
@@ -167,6 +169,7 @@ class WindowPointerCaptureOwner final {
   std::size_t in_flight_ = 0;
   bool clearing_ = false;
   bool focused_ = true;
+  bool overlay_editing_ = false;
   bool right_button_held_ = false;
   bool right_drag_panning_ = false;
   bool right_drag_capturing_ = false;

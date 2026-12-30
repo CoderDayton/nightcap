@@ -251,6 +251,12 @@ bool ValidateAndMap(const ValueMap& yaml, ValueMap* environment,
       "overlay.fps",
       "overlay.ping",
       "overlay.position",
+      "overlay.update_interval_ms",
+      "overlay.edit_key",
+      "overlay.keys",
+      "overlay.keys_style",
+      "overlay.keys_preset",
+      "overlay.keys_mouse",
       "compatibility.desktop_playability",
       "network.use_system_proxy",
       "network.proxy_host",
@@ -531,7 +537,8 @@ bool ValidateAndMap(const ValueMap& yaml, ValueMap* environment,
        {std::pair{"overlay.location", "MOCKTAIL_OVERLAY_LOCATION"},
         std::pair{"overlay.location_flag", "NIGHTCAP_OVERLAY_LOCATION_FLAG"},
         std::pair{"overlay.fps", "MOCKTAIL_OVERLAY_FPS"},
-        std::pair{"overlay.ping", "MOCKTAIL_OVERLAY_PING"}}) {
+        std::pair{"overlay.ping", "MOCKTAIL_OVERLAY_PING"},
+        std::pair{"overlay.keys", "NIGHTCAP_OVERLAY_KEYS"}}) {
     if (const auto shown = value(key); shown.has_value()) {
       bool parsed = false;
       if (!ParseBoolean(*shown, &parsed)) {
@@ -557,6 +564,38 @@ bool ValidateAndMap(const ValueMap& yaml, ValueMap* environment,
       return false;
     }
     (*environment)["MOCKTAIL_OVERLAY_LOCATION_OFFSET"] = *offset;
+  }
+  const auto overlay_choice = [&](const char* key, const char* variable,
+                                  auto parse, const char* accepted) {
+    const auto chosen = value(key);
+    if (!chosen.has_value()) return true;
+    if (!parse(*chosen).has_value()) {
+      *error = std::string(key) + " must be " + accepted;
+      return false;
+    }
+    (*environment)[variable] = *chosen;
+    return true;
+  };
+  const auto named = [](const auto& names) {
+    return [&names](std::string_view name) { return ValueNamed(names, name); };
+  };
+  if (!overlay_choice("overlay.update_interval_ms",
+                      "NIGHTCAP_OVERLAY_UPDATE_INTERVAL_MS",
+                      named(kOverlayUpdateIntervals),
+                      "250, 500, 1000, 2000, or 4000") ||
+      !overlay_choice("overlay.keys_style", "NIGHTCAP_OVERLAY_KEYS_STYLE",
+                      named(kOverlayKeyStyles), "keycaps, outline, or pill") ||
+      !overlay_choice("overlay.keys_preset", "NIGHTCAP_OVERLAY_KEYS_PRESET",
+                      named(kOverlayKeyPresets),
+                      "movement, action, or full") ||
+      !overlay_choice("overlay.keys_mouse", "NIGHTCAP_OVERLAY_KEYS_MOUSE",
+                      named(kOverlayKeyMouse),
+                      "off, clicks, or movement") ||
+      !overlay_choice("overlay.edit_key", "NIGHTCAP_OVERLAY_EDIT_KEY",
+                      &ParseOverlayEditKey,
+                      "off, or a key or mouse button such as f8, left_alt, or "
+                      "mouse_4")) {
+    return false;
   }
   if (const auto backend = value("graphics.backend"); backend.has_value()) {
     if (RuntimeConfig::ParseGraphicsBackend(*backend) ==
@@ -1375,6 +1414,26 @@ bool ExportRuntimeConfigEnvironment(const RuntimeConfig& config,
                           std::string(OverlayPositionName(
                               config.overlay().position)),
                           error) &&
+      SetEnvironmentValue(
+          "NIGHTCAP_OVERLAY_UPDATE_INTERVAL_MS",
+          std::to_string(config.overlay().update_interval_ms), error) &&
+      SetEnvironmentValue(
+          "NIGHTCAP_OVERLAY_EDIT_KEY",
+          std::string(OverlayEditKeyName(config.overlay().edit_key)), error) &&
+      SetEnvironmentValue("NIGHTCAP_OVERLAY_KEYS",
+                          config.overlay().keys ? "on" : "off", error) &&
+      SetEnvironmentValue(
+          "NIGHTCAP_OVERLAY_KEYS_STYLE",
+          std::string(NameFor(kOverlayKeyStyles, config.overlay().keys_style)),
+          error) &&
+      SetEnvironmentValue("NIGHTCAP_OVERLAY_KEYS_PRESET",
+                          std::string(NameFor(kOverlayKeyPresets,
+                                              config.overlay().keys_preset)),
+                          error) &&
+      SetEnvironmentValue(
+          "NIGHTCAP_OVERLAY_KEYS_MOUSE",
+          std::string(NameFor(kOverlayKeyMouse, config.overlay().keys_mouse)),
+          error) &&
       SetEnvironmentValue("MOCKTAIL_WIN_WIDTH",
                           std::to_string(config.window().width), error) &&
       SetEnvironmentValue("MOCKTAIL_WIN_HEIGHT",

@@ -13,6 +13,7 @@ get_filename_component(MOCKTAIL_INPUT_ROOT "${CMAKE_CURRENT_LIST_DIR}/.."
 )
 
 add_library(mocktail_input_runtime STATIC
+  ${MOCKTAIL_INPUT_ROOT}/src/overlay/text_drawer.cc
   ${MOCKTAIL_INPUT_ROOT}/src/runtime/hud_font.cc
   ${MOCKTAIL_INPUT_ROOT}/src/runtime/hud_panel_layers.cc
   ${MOCKTAIL_INPUT_ROOT}/src/runtime/roblox_gamepad_input.cc
@@ -42,6 +43,7 @@ target_link_libraries(mocktail_input_runtime PUBLIC
   Mocktail::Runtime
   Mocktail::VR
   mocktail_window
+  nightcap_overlay
   PkgConfig::UTF8PROC
   PRIVATE
     PkgConfig::FONTCONFIG

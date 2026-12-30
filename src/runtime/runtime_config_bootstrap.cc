@@ -212,6 +212,23 @@ overlay:
   # String (default: bottom_left): where the frame rate and ping go:
   # top_center, top_right, bottom_left, bottom_center, or bottom_right.
   position: bottom_left
+  # Integer (default: 500): how often the frame rate and ping change, in
+  # milliseconds: 250, 500, 1000, 2000, or 4000.
+  update_interval_ms: 500
+  # String (default: f8): the key or mouse button that lets you move, resize,
+  # and switch the overlays in game, such as f8, left_alt, or mouse_4. off for
+  # none.
+  edit_key: f8
+  # Boolean (default: false): show the keys and mouse buttons you press.
+  keys: false
+  # String (default: keycaps): how they look: keycaps, outline, or pill.
+  keys_style: keycaps
+  # String (default: action): movement is WASD and Space, action adds Q, E,
+  # Shift, and Ctrl, and full adds 1 to 4, Tab, R, and F.
+  keys_preset: action
+  # String (default: movement): what the mouse shows beside them: off, clicks,
+  # or movement for clicks and movement.
+  keys_mouse: movement
 
 integrations:
   discord_rpc:

@@ -47,6 +47,7 @@
 #include "ui/alert_dialog.h"
 #include "accessible_rows.h"
 #include "fflag_editor.h"
+#include "key_recorder.h"
 #include "launcher_pages.h"
 #include "ui/launcher_model.h"
 #include "plugins_page.h"
@@ -249,6 +250,8 @@ struct Row {
   // The button that puts the row back to its default. Shown only while the
   // row is changed.
   GtkWidget* reset = nullptr;
+  // Only a kKey row has one.
+  GtkWidget* recorder = nullptr;
   // The button that opens a file picker. Only a kFile row has one.
   GtkWidget* pick = nullptr;
   // Whether `widget` is an expander row whose own switch is this toggle.
@@ -274,6 +277,8 @@ struct SettingsWindow {
       : document(std::move(config_file)), fflags(std::move(fflags_file)) {}
 
   SettingsDocument document;
+  // Tells when the game or an editor saves the file.
+  GFileMonitor* document_monitor = nullptr;
   FFlagsDocument fflags;
   GtkWidget* widget = nullptr;
   std::deque<Row> rows;
@@ -656,6 +661,10 @@ void RefreshRow(Row* row, bool keep_edit) {
       }
       break;
     }
+    case SettingKind::kKey:
+      nightcap::ui::ShowRecordedKey(
+          row->recorder, value.empty() ? setting.default_value : value);
+      break;
     case SettingKind::kDevice:
       RefreshDeviceRow(row, value);
       break;
@@ -981,6 +990,35 @@ void OnUndo(GtkButton*, gpointer user_data) {
   }
   gtk_widget_set_visible(window->undo, FALSE);
   RefreshRows(window);
+}
+
+void OnConfigFileEvent(GFileMonitor*, GFile*, GFile*, GFileMonitorEvent event,
+                       gpointer user_data) {
+  auto* window = static_cast<SettingsWindow*>(user_data);
+  // CHANGED also comes halfway through a write; CHANGES_DONE_HINT follows it.
+  if (event == G_FILE_MONITOR_EVENT_CHANGED || !window->document.Reload()) {
+    return;
+  }
+  // A spin row being stepped keeps its number, on top of the new file.
+  SaveStepped(window);
+  gtk_widget_set_visible(window->undo, window->document.CanUndo());
+  RefreshRows(window);
+}
+
+void FollowConfigFile(SettingsWindow* window) {
+  GFile* file = g_file_new_for_path(window->document.config_file().c_str());
+  GError* error = nullptr;
+  window->document_monitor =
+      g_file_monitor_file(file, G_FILE_MONITOR_NONE, nullptr, &error);
+  g_object_unref(file);
+  if (window->document_monitor == nullptr) {
+    std::cerr << "  [launcher] not following config.yaml: " << error->message
+              << '\n';
+    g_clear_error(&error);
+    return;
+  }
+  g_signal_connect(window->document_monitor, "changed",
+                   G_CALLBACK(OnConfigFileEvent), window);
 }
 
 // Holding + on a spin row steps it many times a second. The file is saved
@@ -2310,6 +2348,13 @@ void AddRow(SettingsWindow* window, GtkWidget* container,
         g_signal_connect(row.pick, "clicked", G_CALLBACK(OnPickFile), &row);
       }
       break;
+    case SettingKind::kKey:
+      row.widget = adw_action_row_new();
+      row.recorder = nightcap::ui::NewKeyRecorder(
+          Text(setting.title),
+          [&row](const std::string& key) { Apply(&row, key); });
+      adw_action_row_add_suffix(ADW_ACTION_ROW(row.widget), row.recorder);
+      break;
     case SettingKind::kEditor:
       row.widget = adw_action_row_new();
       adw_action_row_add_suffix(
@@ -3486,6 +3531,7 @@ void OnWindowDestroy(GtkWidget*, gpointer user_data) {
   auto* window = static_cast<SettingsWindow*>(user_data);
   window->closed = true;
   window->tray.reset();
+  g_clear_object(&window->document_monitor);
   StopNoticeTimer(window);
   if (window->game_timer != 0) {
     g_source_remove(window->game_timer);
@@ -3559,6 +3605,7 @@ void OnActivate(GtkApplication* application, gpointer user_data) {
     FindAudioDevices(window);
     content = BuildSplitView(window, ADW_APPLICATION_WINDOW(window_widget));
     RefreshRows(window);
+    FollowConfigFile(window);
   } else {
     content = adw_toolbar_view_new();
     adw_toolbar_view_add_top_bar(ADW_TOOLBAR_VIEW(content),

@@ -341,6 +341,7 @@ add_library(mocktail_runtime STATIC
   src/runtime/roblox_http_failure_body_hook.cc
   src/platform/log_redaction.cc
   src/runtime/roblox_mouse_behavior_query.cc
+  src/runtime/bindable_keys.cc
   src/runtime/runtime_config.cc
   src/runtime/runtime_config_bootstrap.cc
   src/runtime/runtime_config_editor.cc
@@ -521,6 +522,7 @@ mocktail_apply_compile_options(mocktail_settings_model)
 
 add_executable(mocktail_settings
   src/ui/fflag_editor.cc
+  src/ui/key_recorder.cc
   src/ui/launcher_pages.cc
   src/ui/mocktail_settings.cc
   src/ui/plugins_page.cc
@@ -647,8 +649,41 @@ foreach(stub_target IN ITEMS
   mocktail_apply_compile_options(${stub_target})
 endforeach()
 
+add_library(nightcap_overlay STATIC
+  src/overlay/border.cc
+  src/overlay/canvas.cc
+  src/overlay/editor.cc
+  src/overlay/grid.cc
+  src/overlay/layer_plan.cc
+  src/overlay/panels.cc
+  src/overlay/saved.cc
+  src/overlay/slot.cc
+  src/overlay/snap.cc
+  src/overlay/source.cc
+  src/overlay/spot.cc
+  src/overlay/stack.cc
+  src/overlay/switches.cc
+  src/overlay/input/feed.cc
+  src/overlay/input/keys.cc
+  src/overlay/input/keys_overlay.cc
+  src/overlay/input/motion.cc
+  src/overlay/input/picture.cc
+)
+target_include_directories(nightcap_overlay PUBLIC include)
+target_compile_features(nightcap_overlay PUBLIC cxx_std_17)
+target_link_libraries(nightcap_overlay
+  PUBLIC
+    Mocktail::Runtime
+  PRIVATE
+    nlohmann_json::nlohmann_json
+    Threads::Threads
+)
+mocktail_apply_compile_options(nightcap_overlay)
+add_library(Nightcap::Overlay ALIAS nightcap_overlay)
+
 add_library(mocktail_window STATIC
   src/window/guest_lua_app_surface_recovery.cc
+  src/window/nightcap_overlay_input.cc
   src/window/nightcap_stall_report.cc
   src/window/roblox_fullscreen_menu_request_gate.cc
   src/window/video_driver_policy.cc
@@ -672,6 +707,7 @@ target_link_libraries(mocktail_window PUBLIC
   SDL3::SDL3
   ${CMAKE_DL_LIBS}
   PRIVATE Mocktail::Runtime Mocktail::GlesTextOverlay Mocktail::GraphicsFoundation
+    Nightcap::Overlay
 )
 
 add_library(mocktail_roblox_output_device_runtime STATIC
