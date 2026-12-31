@@ -428,6 +428,9 @@ CanaryResult RunReadinessCanary(const CanaryOptions& options) {
   add("MOCKTAIL_ASSET_ROOT", options.payload_directory / "assets");
   add("MOCKTAIL_ASSET_PATH", options.payload_directory / "assets/content");
   add("MOCKTAIL_COMPATIBILITY_MANIFEST", options.compatibility_manifest);
+  if (options.hidden) {
+    environment.push_back("NIGHTCAP_HIDDEN_WINDOW=1");
+  }
   if (options.probation_candidate()) {
     add("MOCKTAIL_HOST_ABI_PROFILE_FILE", options.host_abi_profile);
     environment.push_back("MOCKTAIL_HOST_ABI_CANARY=1");

@@ -40,6 +40,8 @@ struct CanaryOptions {
   std::filesystem::path state_root;
   CanaryGraphicsBackend graphics_backend = CanaryGraphicsBackend::kDirectVulkan;
   int timeout_seconds = 150;
+  // Draws to a window that is never shown.
+  bool hidden = false;
   CanarySpawn spawn;
 
   bool probation_candidate() const { return !host_abi_profile.empty(); }

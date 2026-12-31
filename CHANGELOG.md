@@ -23,6 +23,7 @@ Release notes on GitHub are taken from the matching section here.
 
 ### Install
 
+- Testing a new Roblox version no longer opens a game window on your screen.
 - One command installs or updates Nightcap the way that fits your Linux:
   `curl -fsSL https://coderdayton.github.io/nightcap/install.sh | bash`.
 
