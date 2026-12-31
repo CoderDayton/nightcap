@@ -393,7 +393,10 @@ if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND
     COMPILE_OPTIONS -Wno-array-bounds
   )
 endif()
-target_link_libraries(mocktail_runtime PUBLIC Threads::Threads)
+target_link_libraries(mocktail_runtime PUBLIC
+  Threads::Threads
+  Mocktail::FailureDialog
+)
 target_link_libraries(mocktail_runtime PRIVATE
   Vulkan::Headers
   OpenSSL::Crypto
@@ -410,6 +413,7 @@ add_library(mocktail_failure_dialog_runtime STATIC
   src/runtime/failure_dialog.cc
   src/runtime/failure_reason.cc
   src/runtime/helper_program.cc
+  src/runtime/instance_lock_holder.cc
   src/runtime/settings_launcher.cc
 )
 add_library(Mocktail::FailureDialog ALIAS mocktail_failure_dialog_runtime)

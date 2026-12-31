@@ -48,6 +48,7 @@
 #include "compat/bionic_abi_exports.h"
 #include "compat/bionic_prctl_runtime.h"
 #include "compat/bionic_pthread_create_runtime.h"
+#include "compat/bionic_local_proxy.h"
 #include "compat/bionic_socket_runtime.h"
 #include "compat/build_profile.h"
 #include "compat/elf_build_id.h"
@@ -5183,6 +5184,8 @@ int mocktail::legacy::Run(const runtime::CommandLineOptions& options,
   RegisterBionicPathWrappers();
   linker::RegisterSymbol("prctl",
                          reinterpret_cast<void*>(mocktail_bionic_prctl));
+  linker::RegisterSymbol("connect",
+                         reinterpret_cast<void*>(nightcap_bionic_connect));
   linker::RegisterSymbol(
       "setsockopt", reinterpret_cast<void*>(mocktail_bionic_setsockopt));
   linker::RegisterSymbol("sendmsg",

@@ -25,6 +25,7 @@
 #include <vector>
 
 #include "compat/crash_reporter.h"
+#include "compat/bionic_local_proxy.h"
 #include "compat/elf_build_id.h"
 #include "compat/file_digest_record.h"
 #include "compat/host_abi_profile.h"
@@ -1275,6 +1276,9 @@ int main(int argc, char* argv[]) {
     std::cerr << "[FATAL] " << command_line_error << '\n';
     return EXIT_FAILURE;
   }
+  mocktail::compat::SetNightcapLocalProxy(
+      mocktail::runtime::LocalProxyPort(runtime_config.config.network_proxy())
+          .value_or(0));
   if (config_bootstrap.created()) {
     std::cout << "  [runtime] created first-run configuration: "
               << paths.config_file() << '\n';
@@ -1339,6 +1343,9 @@ int main(int argc, char* argv[]) {
   failure_dialog = mocktail::runtime::FailureDialogMonitor::Start(
       environment, "Nightcap could not start Roblox.");
   failure_dialog.SetLogFolder(paths.logs_root() / "sessions");
+  if (instance_lock.has_value()) {
+    failure_dialog.SetInstanceLock(instance_lock->path());
+  }
   if (session_log) {
     failure_dialog.SetSessionLog(session_log.path());
   }

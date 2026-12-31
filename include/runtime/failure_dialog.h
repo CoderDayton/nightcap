@@ -50,6 +50,8 @@ class FailureDialogMonitor final {
   // Adds a button to the failure dialog that opens this folder.
   void SetLogFolder(const std::filesystem::path& folder);
   void SetSessionLog(const std::filesystem::path& log);
+  // No dialog when another game takes this lock right after this one dies.
+  void SetInstanceLock(const std::filesystem::path& lock_file);
   void MarkSuccessful();
 
  private:

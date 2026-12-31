@@ -364,6 +364,13 @@ target_link_libraries(bionic_datagram_observer_test PRIVATE
 )
 mocktail_apply_compile_options(bionic_datagram_observer_test)
 
+add_executable(bionic_local_proxy_test bionic_local_proxy_test.cc)
+target_link_libraries(bionic_local_proxy_test PRIVATE
+  Mocktail::Compat
+  GTest::gtest_main
+)
+mocktail_apply_compile_options(bionic_local_proxy_test)
+
 add_executable(android_log_observer_test android_log_observer_test.cc)
 target_link_libraries(android_log_observer_test PRIVATE
   stub_log
@@ -2014,6 +2021,7 @@ gtest_discover_tests(https_json_test)
 gtest_discover_tests(roblox_share_link_test)
 gtest_discover_tests(server_status_test)
 gtest_discover_tests(bionic_datagram_observer_test)
+gtest_discover_tests(bionic_local_proxy_test)
 gtest_discover_tests(android_log_observer_test)
 gtest_discover_tests(roblox_output_device_bridge_test)
 gtest_discover_tests(window_text_input_owner_test)

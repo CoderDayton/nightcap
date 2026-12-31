@@ -184,6 +184,10 @@ Older builds also need `"DFFlagHttpUseEmbeddedCaCerts": false` in
 **Advanced → FFlag overrides**. Without it Roblox ignores the bundle and shows
 a Connection Error.
 
+Some proxy tools need to read the game's memory. When the fixed or system proxy
+is on `127.0.0.1` without a login, Nightcap lets the program listening on that
+port, and only that program, read it.
+
 ## Can I run multiple Roblox instances?
 
 No. Nightcap won't add multi-instance launching. It would mean working around

@@ -170,6 +170,24 @@ TEST_F(RunningInstanceTest, FindsTheProcessHoldingTheLock) {
   EXPECT_EQ(instance.pid, holder_);
 }
 
+TEST_F(RunningInstanceTest, SeesAReplacementTakeTheLock) {
+  std::thread starter([this] {
+    std::this_thread::sleep_for(milliseconds(100));
+    StartHolder(false);
+  });
+  EXPECT_TRUE(WaitForReplacement(lock_, getpid(), milliseconds(5000)));
+  starter.join();
+}
+
+TEST_F(RunningInstanceTest, TheDeadGameStillHoldingTheLockIsNoReplacement) {
+  StartHolder(false);
+  EXPECT_FALSE(WaitForReplacement(lock_, holder_, milliseconds(100)));
+}
+
+TEST_F(RunningInstanceTest, NothingReplacesAGameThatOnlyDied) {
+  EXPECT_FALSE(WaitForReplacement(lock_, getpid(), milliseconds(100)));
+}
+
 TEST_F(RunningInstanceTest, StopWaitsUntilTheHolderExits) {
   StartHolder(false);
   std::string error;
