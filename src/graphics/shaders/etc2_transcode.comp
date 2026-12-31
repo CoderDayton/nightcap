@@ -1,5 +1,6 @@
 #version 450
 #extension GL_GOOGLE_include_directive : require
+#extension GL_EXT_control_flow_attributes : require
 
 // Decodes each ETC2/EAC block in registers and writes it as BC7 (colour),
 // BC4 (R11) or BC5 (RG11). Blocks are written tightly, row by row, one layer
@@ -42,6 +43,8 @@ const uint kAnchor2[64] = uint[64](
     15u, 2u, 8u, 2u, 2u, 8u, 8u, 15u, 2u, 8u, 2u, 2u, 8u, 8u, 2u, 2u,
     15u, 15u, 6u, 8u, 2u, 8u, 15u, 15u, 2u, 8u, 2u, 2u, 2u, 15u, 15u, 6u,
     6u, 2u, 6u, 8u, 15u, 15u, 2u, 2u, 15u, 15u, 15u, 15u, 15u, 2u, 2u, 15u);
+
+#include "etc2_pair.glsl"
 
 const uint kInvalid = 0xFFFFFFFFu;
 // Whether this pipeline encodes RGBA8 texels, one word each, as BC7, or
@@ -955,6 +958,17 @@ void main() {
     dst[out_word + 2u] = bits.z;
     dst[out_word + 3u] = bits.w;
     return;
+  }
+
+  if (job.format == kRgb8 || job.format == kRgba8) {
+    uvec4 fitted;
+    if (FitSolid(word, job.format == kRgba8, fitted)) {
+      dst[out_word] = fitted.x;
+      dst[out_word + 1u] = fitted.y;
+      dst[out_word + 2u] = fitted.z;
+      dst[out_word + 3u] = fitted.w;
+      return;
+    }
   }
 
   if (job.format <= kRgba8) {

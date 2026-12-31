@@ -63,13 +63,13 @@ bool DecodeBc7(const std::uint8_t* block, std::uint8_t* texels) {
   while (mode < 8 && ((block[0] >> mode) & 1U) == 0) {
     ++mode;
   }
-  if (mode != 1 && mode != 4 && mode != 5 && mode != 6) {
+  if (mode != 1 && mode != 3 && mode != 4 && mode != 5 && mode != 6) {
     return false;
   }
   BitReader bits(block);
   bits.Read(mode + 1);
-  const std::uint32_t subsets = mode == 1 ? 2 : 1;
-  const std::uint32_t partition = mode == 1 ? bits.Read(6) : 0;
+  const std::uint32_t subsets = mode == 1 || mode == 3 ? 2 : 1;
+  const std::uint32_t partition = subsets == 2 ? bits.Read(6) : 0;
   const std::uint32_t rotation = mode == 4 || mode == 5 ? bits.Read(2) : 0;
   const std::uint32_t index_select = mode == 4 ? bits.Read(1) : 0;
   const std::uint32_t color_bits =
@@ -96,6 +96,13 @@ bool DecodeBc7(const std::uint8_t* block, std::uint8_t* texels) {
         }
       }
     }
+  } else if (mode == 3) {
+    for (std::uint32_t i = 0; i < 4; ++i) {
+      const std::uint32_t p = bits.Read(1);
+      for (std::uint32_t c = 0; c < 3; ++c) {
+        e[i][c] = (e[i][c] << 1) | p;
+      }
+    }
   } else if (mode == 6) {
     for (std::uint32_t i = 0; i < 2; ++i) {
       const std::uint32_t p = bits.Read(1);
@@ -114,10 +121,10 @@ bool DecodeBc7(const std::uint8_t* block, std::uint8_t* texels) {
 
   const std::uint32_t index_bits = mode == 1 ? 3 : mode == 6 ? 4 : 2;
   const std::uint32_t mask = kPartition2[partition];
-  const std::uint32_t anchor = mode == 1 ? kAnchor2[partition] : 0;
+  const std::uint32_t anchor = subsets == 2 ? kAnchor2[partition] : 0;
   std::uint32_t primary[16];
   for (std::uint32_t i = 0; i < 16; ++i) {
-    const bool is_anchor = i == 0 || (mode == 1 && i == anchor);
+    const bool is_anchor = i == 0 || (subsets == 2 && i == anchor);
     primary[i] = bits.Read(index_bits - (is_anchor ? 1 : 0));
   }
   std::uint32_t secondary[16] = {};
@@ -144,7 +151,7 @@ bool DecodeBc7(const std::uint8_t* block, std::uint8_t* texels) {
         std::swap(out[3], out[rotation - 1]);
       }
     } else {
-      const std::uint32_t subset = mode == 1 ? (mask >> i) & 1U : 0;
+      const std::uint32_t subset = subsets == 2 ? (mask >> i) & 1U : 0;
       const std::uint32_t weight = Weight(index_bits, primary[i]);
       for (std::uint32_t c = 0; c < 4; ++c) {
         out[c] = Interpolate(e[subset * 2][c], e[subset * 2 + 1][c], weight);
