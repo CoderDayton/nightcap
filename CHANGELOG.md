@@ -5,6 +5,11 @@ Release notes on GitHub are taken from the matching section here.
 
 ## [Unreleased]
 
+### Performance
+
+- Textures load about 45% faster on NVIDIA and other graphics cards without ETC2, and solid textures look
+  closer to the originals.
+
 ### Roblox
 
 - Runs Roblox 2.751.1608 on x86_64 and ARM64, and new installs start on it.
