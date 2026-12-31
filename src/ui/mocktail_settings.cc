@@ -124,7 +124,7 @@ image { -gtk-icon-weight: 700; }
 }
 .main-sidebar > row:selected image {
   background-color: var(--accent-bg-color);
-  box-shadow: 0 0 12px var(--accent-bg-color);
+  box-shadow: 0 0 6px color-mix(in srgb, var(--accent-bg-color) 45%, transparent);
 }
 /* Every card: one fill, one edge, one radius. */
 list.boxed-list, .card, .shelf-empty {
@@ -2720,6 +2720,7 @@ GtkWidget* BuildSidebarTitle() {
   gtk_widget_set_hexpand(card, TRUE);
   gtk_widget_set_tooltip_text(card, "About Nightcap and its updates");
   SetAccessibleLabel(card, "About Nightcap");
+  gtk_widget_set_cursor_from_name(card, "pointer");
   gtk_widget_set_focus_on_click(card, FALSE);
   return card;
 }
@@ -2776,6 +2777,7 @@ GtkWidget* BuildSidebar(SettingsWindow* window) {
     gtk_box_append(GTK_BOX(box), label);
     gtk_list_box_append(GTK_LIST_BOX(list), box);
     SetAccessibleLabel(gtk_widget_get_parent(box), Text(page.title));
+    gtk_widget_set_cursor_from_name(gtk_widget_get_parent(box), "pointer");
   }
   SetAccessibleLabel(list, "Settings pages");
   g_signal_connect(list, "row-selected", G_CALLBACK(OnPageSelected), window);
