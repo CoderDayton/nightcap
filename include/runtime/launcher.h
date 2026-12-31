@@ -40,8 +40,14 @@ struct LauncherGate {
   bool skip_requested = false;
   bool open_game_directly = false;
   bool play = false;
+  // The launcher itself started this game.
+  bool from_launcher = false;
+  // "After pressing Play" is "Minimize to tray".
+  bool minimizes_after_play = false;
 };
 bool ShouldShowLauncher(const LauncherGate& gate);
+// A game started around the launcher gets one hidden in the tray beside it.
+bool ShouldStartInTray(const LauncherGate& gate);
 
 // Sets NIGHTCAP_SKIP_LAUNCHER=1 in a restart's environment. An empty list
 // means the restart inherits `inherited`, so that is copied in first.

@@ -321,6 +321,8 @@ struct SettingsWindow {
   AdwNavigationSplitView* split = nullptr;
   AdwNavigationPage* content_page = nullptr;
   GtkStack* stack = nullptr;
+  // Started with `--tray`, beside a game the launcher did not start.
+  bool start_in_tray = false;
   GtkWidget* fflags_page = nullptr;
   GtkListBoxRow* fflags_row = nullptr;
   // The page asked for while the FFlags page had unsaved changes.
@@ -3692,6 +3694,20 @@ void OnActivate(GtkApplication* application, gpointer user_data) {
 
   adw_application_window_set_content(ADW_APPLICATION_WINDOW(window_widget),
                                      content);
+  if (window->start_in_tray) {
+    if (loaded) {
+      HideLauncher(window);
+    }
+    // Without a tray there is nothing to leave running.
+    if (window->tray == nullptr) {
+      gtk_window_destroy(GTK_WINDOW(window_widget));
+      return;
+    }
+    window->launched = true;
+    window->game.Launched(std::chrono::steady_clock::now());
+    FollowGame(window);
+    return;
+  }
   gtk_window_present(GTK_WINDOW(window_widget));
   if (loaded && nightcap::ui::ShouldAskAboutLinks(window->links_marker)) {
     AskAboutLinks(window);
@@ -3844,6 +3860,10 @@ int main(int argc, char* argv[]) {
       mocktail::runtime::CurrentSessionBuildInformation().version;
   // `mocktail` passes these; GApplication must not see them.
   int options = 1;
+  if (argc >= 2 && std::string_view(argv[1]) == "--tray") {
+    window.start_in_tray = true;
+    ++options;
+  }
   if (argc >= 2 && std::string_view(argv[1]) == kGameCrashedOption) {
     window.reopened_after_crash = true;
     ++options;
@@ -3858,7 +3878,8 @@ int main(int argc, char* argv[]) {
     window.game_options.assign(argv + options + 1, argv + argc);
   }
 
-  if (!window.start_on_settings && !window.instance_lock.empty()) {
+  if (!window.start_on_settings && !window.start_in_tray &&
+      !window.instance_lock.empty()) {
     const std::string token = EnvText("XDG_ACTIVATION_TOKEN");
     if (nightcap::ui::RaiseFromTray(
             TrayBusName(window.instance_lock),
@@ -3872,6 +3893,12 @@ int main(int argc, char* argv[]) {
   if (!window.instance_lock.empty()) {
     open_launcher.emplace(mocktail::runtime::SingleInstanceLock::Acquire(
         window.instance_lock.string() + kOpenLauncherSuffix));
+  }
+  // An open launcher already follows the game.
+  if (window.start_in_tray && open_launcher &&
+      open_launcher->status() ==
+          mocktail::runtime::SingleInstanceLock::Status::kAlreadyRunning) {
+    return EXIT_SUCCESS;
   }
 
   // The application ID matches the desktop entry so the window gets

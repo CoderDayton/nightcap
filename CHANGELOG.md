@@ -31,6 +31,7 @@ Release notes on GitHub are taken from the matching section here.
 - Each server on the Servers page has a menu: add the game to your desktop or app menu, copy the server link,
   or remove it from the list.
 - The tray menu can show the server location, and its items are regrouped and renamed.
+- With Minimize to tray, the tray icon also shows when you join from a browser or start the game directly.
 
 ### Input
 

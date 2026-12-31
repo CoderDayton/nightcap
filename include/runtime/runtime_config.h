@@ -244,6 +244,8 @@ class RuntimeConfig {
   // Skips the launcher and starts the game.
   bool open_game_directly() const { return open_game_directly_; }
   bool close_on_leave() const { return close_on_leave_; }
+  // The launcher's "After pressing Play" is "Minimize to tray".
+  bool minimizes_after_play() const { return minimizes_after_play_; }
   bool use_libsecret() const { return use_libsecret_; }
   const std::filesystem::path& roblox_library_path() const {
     return roblox_library_path_;
@@ -341,6 +343,7 @@ class RuntimeConfig {
   int server_history_ = nightcap::session::kServerHistoryDefault;
   bool open_game_directly_ = false;
   bool close_on_leave_ = false;
+  bool minimizes_after_play_ = false;
   bool use_libsecret_ = false;
   std::filesystem::path roblox_library_path_ = "rbx_bin/libroblox.so";
   GraphicsBackend graphics_backend_ = GraphicsBackend::kVulkan;
