@@ -5,12 +5,14 @@
 #include <unistd.h>
 
 #include <cerrno>
+#include <chrono>
 #include <cstdlib>
 #include <string>
 #include <string_view>
 
 #include "mocktail/platform/application_id.h"
 #include "runtime/failure_reason.h"
+#include "runtime/running_instance.h"
 #include "runtime/software_rendering.h"
 
 namespace {
@@ -21,6 +23,7 @@ constexpr char kSuccessPacket = 'S';
 constexpr char kProgressPacket = 'P';
 constexpr char kLogFolderPacket = 'L';
 constexpr char kSessionLogPacket = 'G';
+constexpr char kInstanceLockPacket = 'I';
 constexpr std::size_t kMaximumPacketBytes = 4096;
 constexpr std::string_view kDefaultMessage = "Nightcap closed unexpectedly.";
 constexpr std::string_view kDefaultProgressMessage = "Installing Roblox...";
@@ -459,6 +462,8 @@ int MonitorParent() {
   std::string message(kDefaultMessage);
   std::string log_folder;
   std::string session_log;
+  std::string instance_lock;
+  const pid_t game = getppid();
   char packet[kMaximumPacketBytes];
   while (true) {
     const ssize_t received = recv(STDIN_FILENO, packet, sizeof(packet), 0);
@@ -466,6 +471,11 @@ int MonitorParent() {
       continue;
     }
     if (received <= 0) {
+      if (!instance_lock.empty() &&
+          mocktail::runtime::WaitForReplacement(instance_lock, game,
+                                                std::chrono::seconds(3))) {
+        return EXIT_SUCCESS;
+      }
       return ShowFailure(message, log_folder, session_log);
     }
     const std::string_view payload(packet + 1,
@@ -479,6 +489,9 @@ int MonitorParent() {
         break;
       case kSessionLogPacket:
         session_log.assign(payload);
+        break;
+      case kInstanceLockPacket:
+        instance_lock.assign(payload);
         break;
       case kFailurePacket:
         return ShowFailure(message, log_folder, session_log);

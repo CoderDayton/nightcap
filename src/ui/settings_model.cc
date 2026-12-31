@@ -1287,7 +1287,7 @@ const std::vector<SettingsPage>& SettingsPages() {
                  {},
                  "false",
                  {}},
-                {kProxyKey, "Fixed proxy (host:port)", "", SettingKind::kText,
+                {kProxyKey, "Fixed proxy (e.g. 127.0.0.1:58443)", "", SettingKind::kText,
                  {}, "", {}},
                 {kProxySchemeKey,
                  "Proxy type",
