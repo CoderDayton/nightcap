@@ -121,12 +121,9 @@ TEST_F(SettingsModelTest, PagesListEverySettingOnce) {
     }
   }
   EXPECT_EQ(titles, (std::vector<std::string_view>{
-                        "Game", "Overlays", "Graphics", "Input", "VR", "Appearance",
-                        "Sounds",
-                        "Files",
-                        "Performance", "Audio",
-                        "Network", "Discord", "Plugins", "Advanced",
-                        "About"}));
+                        "Game", "Overlays", "Graphics", "Mods", "FFlags", "VR",
+                        "Plugins", "Network", "Discord", "Appearance",
+                        "Launcher", "System"}));
 }
 
 TEST_F(SettingsModelTest, OnlyTextureCompressionAsksBeforeItIsTurnedOff) {
@@ -243,21 +240,28 @@ TEST_F(SettingsModelTest, PagesOfOneSectionAreNextToEachOther) {
   }
 }
 
-TEST_F(SettingsModelTest, TheAdvancedPageOpensTheConfigFolder) {
-  const SettingsPage& advanced = SettingsPages()[SettingsPages().size() - 2];
-  ASSERT_EQ(advanced.name, "advanced");
-  const Setting& folder = Find("config_folder");
-  EXPECT_EQ(folder.kind, SettingKind::kFolder);
-  EXPECT_EQ(&advanced.groups.back().settings.back(), &folder);
+TEST_F(SettingsModelTest, PagesAreSortedByWhatTheyChange) {
+  std::vector<std::pair<std::string_view, std::string_view>> sidebar;
+  for (const SettingsPage& page : SettingsPages()) {
+    sidebar.emplace_back(page.section, page.name);
+  }
+  EXPECT_EQ(sidebar,
+            (std::vector<std::pair<std::string_view, std::string_view>>{
+                {"Roblox", "game"},
+                {"Roblox", "overlays"},
+                {"Roblox", "graphics"},
+                {"Roblox", "mods"},
+                {"Roblox", "fflags"},
+                {"Roblox", "vr"},
+                {"Roblox", "plugins"},
+                {"Online", "network"},
+                {"Online", "discord"},
+                {"Nightcap", "appearance"},
+                {"Nightcap", "launcher"},
+                {"Nightcap", "system"}}));
 }
 
-TEST_F(SettingsModelTest, TheCustomizeSectionHoldsAppearanceAndFiles) {
-  std::vector<std::string_view> customize;
-  for (const SettingsPage& page : SettingsPages()) {
-    if (page.section == "Customize") customize.push_back(page.name);
-  }
-  EXPECT_EQ(customize,
-            (std::vector<std::string_view>{"appearance", "sounds", "files"}));
+TEST_F(SettingsModelTest, ModsReplaceRobloxsOwnFiles) {
   for (const SoundSlot slot : kSoundSlots) {
     EXPECT_EQ(Find(SoundSlotKey(slot)).kind, SettingKind::kSound);
   }
@@ -313,35 +317,31 @@ const SettingsPage& PageNamed(std::string_view name) {
   return SettingsPages().front();
 }
 
-TEST_F(SettingsModelTest, TheLastPageIsAboutWithNightcapsOwnUpdates) {
-  const SettingsPage& about = SettingsPages().back();
-  EXPECT_EQ(about.name, "about");
-  EXPECT_EQ(about.section, "Other");
-  ASSERT_FALSE(about.groups.empty());
-  const auto& settings = about.groups.front().settings;
-  ASSERT_EQ(settings.size(), 2u);
-  EXPECT_EQ(&settings[0], &Find("nightcap_release"));
-  EXPECT_EQ(settings[0].kind, SettingKind::kNightcapRelease);
-  EXPECT_EQ(&settings[1], &Find("updates.nightcap"));
-  for (const SettingsGroup& group : PageNamed("advanced").groups) {
-    for (const Setting& setting : group.settings) {
-      EXPECT_NE(setting.key, "updates.nightcap");
-      EXPECT_NE(setting.key, "nightcap_release");
-    }
-  }
+TEST_F(SettingsModelTest, TheLastPageIsSystemWithNightcapsOwnUpdates) {
+  const SettingsPage& system = SettingsPages().back();
+  EXPECT_EQ(system.name, "system");
+  ASSERT_FALSE(system.groups.empty());
+  const auto& settings = system.groups.front().settings;
+  ASSERT_EQ(settings.size(), 4u);
+  EXPECT_EQ(&settings[2], &Find("nightcap_release"));
+  EXPECT_EQ(settings[2].kind, SettingKind::kNightcapRelease);
+  EXPECT_EQ(&settings[3], &Find("updates.nightcap"));
 }
 
-TEST_F(SettingsModelTest, TheAdvancedPageClearsTheRobloxCache) {
-  const SettingsPage& advanced = PageNamed("advanced");
+TEST_F(SettingsModelTest, TheSystemPageHoldsStorage) {
   const Setting& cache = Find("roblox_cache");
+  const Setting& folder = Find("config_folder");
   EXPECT_EQ(cache.kind, SettingKind::kCache);
-  bool on_advanced = false;
-  for (const SettingsGroup& group : advanced.groups) {
-    for (const Setting& setting : group.settings) {
-      on_advanced = on_advanced || &setting == &cache;
-    }
+  EXPECT_EQ(folder.kind, SettingKind::kFolder);
+  bool found = false;
+  for (const SettingsGroup& group : PageNamed("system").groups) {
+    if (group.title != "Storage") continue;
+    found = true;
+    ASSERT_EQ(group.settings.size(), 2u);
+    EXPECT_EQ(&group.settings[0], &cache);
+    EXPECT_EQ(&group.settings[1], &folder);
   }
-  EXPECT_TRUE(on_advanced);
+  EXPECT_TRUE(found);
 }
 
 TEST_F(SettingsModelTest, AutomaticUpdatesIsASwitchThatIsOnUntilTurnedOff) {
@@ -1239,20 +1239,16 @@ TEST_F(SettingsModelTest, TheFixedProxyIsOneHostAndPortRow) {
 }
 
 TEST_F(SettingsModelTest, DesktopDrawnGameCursorIsUnderMore) {
-  const SettingsPage* input = nullptr;
-  for (const SettingsPage& page : SettingsPages()) {
-    if (page.name == "input") input = &page;
-  }
-  ASSERT_NE(input, nullptr);
-  ASSERT_FALSE(input->groups.empty());
-  const SettingsGroup& mouse = input->groups[0];
-  EXPECT_EQ(mouse.title, "Mouse and touch");
-  ASSERT_EQ(mouse.settings.size(), 4U);
-  EXPECT_EQ(mouse.settings[1].key, "input.system_cursor");
-  EXPECT_EQ(mouse.settings[1].title, "System cursor");
-  EXPECT_EQ(mouse.more_from, 3U);
-  EXPECT_EQ(mouse.settings[3].key, "input.hardware_cursor");
-  EXPECT_EQ(mouse.settings[3].title, "Desktop-drawn game cursor");
+  const SettingsPage& game = PageNamed("game");
+  ASSERT_GT(game.groups.size(), 2U);
+  const SettingsGroup& input = game.groups[2];
+  EXPECT_EQ(input.title, "Input");
+  ASSERT_EQ(input.settings.size(), 6U);
+  EXPECT_EQ(input.settings[1].key, "input.system_cursor");
+  EXPECT_EQ(input.settings[1].title, "System cursor");
+  EXPECT_EQ(input.more_from, 5U);
+  EXPECT_EQ(input.settings[5].key, "input.hardware_cursor");
+  EXPECT_EQ(input.settings[5].title, "Desktop-drawn game cursor");
 }
 
 TEST_F(SettingsModelTest, ControllerDeadzoneIsAPercentThatCanBeOff) {
@@ -1580,7 +1576,7 @@ TEST_F(SettingsModelTest, TheLauncherGroupSetsWhoOpensRobloxLinks) {
       }
     }
   }
-  EXPECT_EQ(group_title, "Launcher");
+  EXPECT_EQ(group_title, "Roblox links");
 }
 
 TEST_F(SettingsModelTest, ANewFileHasNoChangedRows) {

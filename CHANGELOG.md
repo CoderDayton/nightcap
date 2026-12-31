@@ -22,7 +22,7 @@ Release notes on GitHub are taken from the matching section here.
 
 ### Input
 
-- New Anti-AFK switch under Settings → Input, so Roblox doesn't kick you after 20 idle minutes.
+- New Anti-AFK switch under Settings → Game, so Roblox doesn't kick you after 20 idle minutes.
 
 ### Startup
 
@@ -37,6 +37,8 @@ Release notes on GitHub are taken from the matching section here.
 
 ### Launcher
 
+- A redesigned sidebar; its header shows the version and opens updates when clicked.
+- Settings pages are grouped under Roblox, Online and Nightcap, with fewer pages to look through.
 - The tray menu can show the server location, and its items are regrouped and renamed.
 - Each server on the Servers page has a menu: add the game to your desktop or app menu, copy the server link,
   or remove it from the list.
