@@ -603,8 +603,8 @@ input:
   EXPECT_FALSE(defaulted.config.input_capabilities().anti_afk);
 
   TemporaryDirectory enabled_directory;
-  const RuntimeConfigLoadResult enabled =
-      LoadRuntimeConfig(MapEnvironment(), enabled_directory.Write(R"yaml(
+  const RuntimeConfigLoadResult enabled = LoadRuntimeConfig(
+      MapEnvironment(), enabled_directory.Write(R"yaml(
 version: 1
 input:
   raw_mouse: true
