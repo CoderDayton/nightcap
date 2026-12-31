@@ -26,6 +26,7 @@ Release notes on GitHub are taken from the matching section here.
 ### Launcher
 
 - A redesigned sidebar; its header shows the version and opens updates when clicked.
+- The FFlags page shows your flags and presets right away, with no window to open first.
 - Settings pages are grouped under Roblox, Online and Nightcap, with fewer pages to look through.
 - Each server on the Servers page has a menu: add the game to your desktop or app menu, copy the server link,
   or remove it from the list.

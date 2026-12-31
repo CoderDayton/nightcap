@@ -35,18 +35,22 @@ struct RowData {
   GtkWidget* value = nullptr;
 };
 
+struct Page;
+
 struct Editor {
+  Page* page = nullptr;
   FFlagEditorHost host;
   FFlagPresets presets;
-  // The presets file as read or last saved.
+  // The files as read or last saved.
   std::string presets_disk;
+  std::string fflags_seen;
   bool dirty = false;
   // Set while widgets are built, so their first values are not changes.
   bool filling = false;
-  // A screen reader can press Cancel again behind an open question.
+  // A screen reader can press Discard again behind an open question.
   bool asking_discard = false;
 
-  AdwDialog* dialog = nullptr;
+  GtkWidget* root = nullptr;
   AdwNavigationSplitView* split = nullptr;
   GtkListBox* preset_list = nullptr;
   GtkListBox* group_list = nullptr;
@@ -55,6 +59,7 @@ struct Editor {
   AdwWindowTitle* title = nullptr;
   AdwBanner* problem = nullptr;
   GtkWidget* save = nullptr;
+  GtkWidget* discard = nullptr;
   GtkWidget* use = nullptr;
   GtkWidget* menu = nullptr;
   GSimpleActionGroup* actions = nullptr;
@@ -66,6 +71,15 @@ struct Editor {
   // Expires with the editor, for callbacks that may outlive it.
   std::shared_ptr<bool> alive = std::make_shared<bool>(true);
 };
+
+// What the settings window holds. Its editor is rebuilt when a file changes.
+struct Page {
+  FFlagEditorHost host;
+  AdwBin* holder = nullptr;
+  Editor* editor = nullptr;
+};
+
+void LoadPage(Page* page, bool force);
 
 std::string Escaped(std::string_view text) {
   char* escaped = g_markup_escape_text(text.data(),
@@ -96,7 +110,7 @@ void ShowProblem(Editor* editor, const std::string& error) {
 void SetDirty(Editor* editor, bool dirty) {
   editor->dirty = dirty;
   gtk_widget_set_sensitive(editor->save, dirty);
-  adw_dialog_set_can_close(editor->dialog, !dirty);
+  gtk_widget_set_visible(editor->discard, dirty);
 }
 
 void Changed(Editor* editor) {
@@ -155,6 +169,7 @@ bool SaveAll(Editor* editor) {
     }
     return false;
   }
+  editor->fflags_seen = editor->host.fflags->Text();
   SetDirty(editor, false);
   if (fflags_saved && editor->host.saved) {
     editor->host.saved();
@@ -163,33 +178,25 @@ bool SaveAll(Editor* editor) {
 }
 
 void OnSave(GtkButton*, gpointer data) {
-  auto* editor = static_cast<Editor*>(data);
-  if (SaveAll(editor)) {
-    adw_dialog_force_close(editor->dialog);
-  }
+  SaveAll(static_cast<Editor*>(data));
 }
 
 gboolean OnSaveShortcut(GtkWidget*, GVariant*, gpointer data) {
-  auto* editor = static_cast<Editor*>(data);
-  if (editor->dirty) {
+  if (static_cast<Editor*>(data)->dirty) {
     OnSave(nullptr, data);
   }
   return TRUE;
-}
-
-void OnCancel(GtkButton*, gpointer data) {
-  adw_dialog_close(static_cast<Editor*>(data)->dialog);
 }
 
 void OnDiscardResponse(AdwAlertDialog*, const char* response, gpointer data) {
   auto* editor = static_cast<Editor*>(data);
   editor->asking_discard = false;
   if (g_strcmp0(response, "discard") == 0) {
-    adw_dialog_force_close(editor->dialog);
+    LoadPage(editor->page, true);
   }
 }
 
-void OnCloseAttempt(AdwDialog* dialog, gpointer data) {
+void OnDiscard(GtkButton*, gpointer data) {
   auto* editor = static_cast<Editor*>(data);
   if (editor->asking_discard) return;
   editor->asking_discard = true;
@@ -197,7 +204,7 @@ void OnCloseAttempt(AdwDialog* dialog, gpointer data) {
       "Discard changes?", "Your changes to your flags are not saved.", "keep",
       "Keep Editing", "discard", "Discard", ADW_RESPONSE_DESTRUCTIVE, "keep");
   g_signal_connect(question, "response", G_CALLBACK(OnDiscardResponse), data);
-  adw_dialog_present(question, GTK_WIDGET(dialog));
+  adw_dialog_present(question, editor->root);
 }
 
 void Refresh(Editor* editor);
@@ -715,8 +722,10 @@ void FillContent(Editor* editor) {
 
 GtkWidget* SidebarRow(const char* icon_name, const std::string& text,
                       const std::string& note, bool dim_icon) {
-  GtkWidget* box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
+  GtkWidget* box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 12);
   GtkWidget* icon = gtk_image_new_from_icon_name(icon_name);
+  // Centred, so its tile stays square.
+  gtk_widget_set_valign(icon, GTK_ALIGN_CENTER);
   if (icon_name == nullptr) {
     gtk_widget_set_size_request(icon, 16, 16);
   } else if (dim_icon) {
@@ -735,6 +744,7 @@ GtkWidget* SidebarRow(const char* icon_name, const std::string& text,
   }
   GtkWidget* row = gtk_list_box_row_new();
   gtk_list_box_row_set_child(GTK_LIST_BOX_ROW(row), box);
+  gtk_widget_set_cursor_from_name(row, "pointer");
   std::string spoken = text;
   if (note == "In use") {
     spoken += ", in use";
@@ -861,7 +871,7 @@ void AskName(Editor* editor, const char* heading, const std::string& initial,
                          });
   g_signal_connect(question, "response", G_CALLBACK(OnNameResponse), prompt);
   g_signal_connect(entry, "changed", G_CALLBACK(OnNameTyped), prompt);
-  adw_dialog_present(question, GTK_WIDGET(editor->dialog));
+  adw_dialog_present(question, editor->root);
   gtk_widget_grab_focus(entry);
 }
 
@@ -986,7 +996,7 @@ void OnDelete(GSimpleAction*, GVariant*, gpointer data) {
       "delete", "Delete", ADW_RESPONSE_DESTRUCTIVE);
   g_signal_connect(question, "response", G_CALLBACK(OnDeleteResponse),
                    editor);
-  adw_dialog_present(question, GTK_WIDGET(editor->dialog));
+  adw_dialog_present(question, editor->root);
 }
 
 // fflags.json was saved as text: take it in, and keep the presets with it.
@@ -1008,10 +1018,11 @@ void OnTextSaved(Editor* editor) {
   } else {
     ShowProblem(editor, "Your presets are not saved: " + error);
   }
+  editor->fflags_seen = editor->host.fflags->Text();
   Refresh(editor);
 }
 
-void OnEditAsText(GtkButton*, gpointer data) {
+void OnEditAsText(GtkListBox*, GtkListBoxRow*, gpointer data) {
   auto* editor = static_cast<Editor*>(data);
   const Preset* active = editor->presets.Find(editor->presets.active);
   // The file itself while it holds these flags, so its comments and layout
@@ -1026,7 +1037,7 @@ void OnEditAsText(GtkButton*, gpointer data) {
   std::weak_ptr<bool> alive = editor->alive;
   editor->host.edit_as_text(
       text,
-      GTK_WIDGET(editor->dialog), [editor, alive] {
+      editor->root, [editor, alive] {
         if (!alive.expired()) {
           OnTextSaved(editor);
         }
@@ -1053,6 +1064,7 @@ GtkListBox* SidebarList(Editor* editor, const char* label,
   GtkWidget* list = gtk_list_box_new();
   SetAccessibleLabel(list, label);
   gtk_widget_add_css_class(list, "navigation-sidebar");
+  gtk_widget_add_css_class(list, "main-sidebar");
   gtk_list_box_set_selection_mode(GTK_LIST_BOX(list), GTK_SELECTION_SINGLE);
   g_signal_connect(list, "row-selected", selected, editor);
   g_signal_connect(list, "row-activated", activated, editor);
@@ -1060,19 +1072,12 @@ GtkListBox* SidebarList(Editor* editor, const char* label,
 }
 
 GtkWidget* BuildSidebar(Editor* editor) {
-  GtkWidget* cancel = gtk_button_new_with_label("Cancel");
-  g_signal_connect(cancel, "clicked", G_CALLBACK(OnCancel), editor);
-  GtkWidget* header = adw_header_bar_new();
-  adw_header_bar_set_show_end_title_buttons(ADW_HEADER_BAR(header), FALSE);
-  adw_header_bar_set_show_start_title_buttons(ADW_HEADER_BAR(header), FALSE);
-  adw_header_bar_pack_start(ADW_HEADER_BAR(header), cancel);
-  adw_header_bar_set_show_title(ADW_HEADER_BAR(header), FALSE);
-
   GtkWidget* search = gtk_search_entry_new();
   editor->search = GTK_SEARCH_ENTRY(search);
   gtk_search_entry_set_placeholder_text(editor->search,
                                         "Search flags");
   SetAccessibleLabel(search, "Search flags");
+  gtk_widget_set_margin_top(search, 12);
   gtk_widget_set_margin_start(search, 12);
   gtk_widget_set_margin_end(search, 12);
   gtk_widget_set_margin_bottom(search, 6);
@@ -1110,17 +1115,19 @@ GtkWidget* BuildSidebar(Editor* editor) {
   gtk_box_append(GTK_BOX(body), search);
   gtk_box_append(GTK_BOX(body), scrolled);
 
-  GtkWidget* text = gtk_button_new_with_label("Edit as Text");
-  gtk_widget_add_css_class(text, "flat");
-  gtk_widget_set_tooltip_text(text, "Edit fflags.json by hand");
-  gtk_widget_set_margin_start(text, 12);
-  gtk_widget_set_margin_end(text, 12);
+  GtkWidget* text = gtk_list_box_new();
+  gtk_widget_add_css_class(text, "navigation-sidebar");
+  gtk_widget_add_css_class(text, "main-sidebar");
+  gtk_list_box_set_selection_mode(GTK_LIST_BOX(text), GTK_SELECTION_NONE);
+  GtkWidget* text_row = SidebarRow("nightcap-edit-symbolic", "Edit as Text",
+                                   "", false);
+  gtk_widget_set_tooltip_text(text_row, "Edit fflags.json by hand");
+  gtk_list_box_append(GTK_LIST_BOX(text), text_row);
   gtk_widget_set_margin_top(text, 6);
   gtk_widget_set_margin_bottom(text, 6);
-  g_signal_connect(text, "clicked", G_CALLBACK(OnEditAsText), editor);
+  g_signal_connect(text, "row-activated", G_CALLBACK(OnEditAsText), editor);
 
   GtkWidget* toolbar = adw_toolbar_view_new();
-  adw_toolbar_view_add_top_bar(ADW_TOOLBAR_VIEW(toolbar), header);
   adw_toolbar_view_set_content(ADW_TOOLBAR_VIEW(toolbar), body);
   adw_toolbar_view_add_bottom_bar(ADW_TOOLBAR_VIEW(toolbar), text);
   return toolbar;
@@ -1133,6 +1140,10 @@ GtkWidget* BuildContent(Editor* editor) {
   gtk_widget_set_tooltip_text(editor->save, "Save (Ctrl+S)");
   gtk_widget_set_sensitive(editor->save, FALSE);
   g_signal_connect(editor->save, "clicked", G_CALLBACK(OnSave), editor);
+
+  editor->discard = gtk_button_new_with_label("Discard");
+  gtk_widget_set_visible(editor->discard, FALSE);
+  g_signal_connect(editor->discard, "clicked", G_CALLBACK(OnDiscard), editor);
 
   editor->use = gtk_button_new_with_label("Use This Preset");
   g_signal_connect(editor->use, "clicked", G_CALLBACK(OnUse), editor);
@@ -1155,6 +1166,7 @@ GtkWidget* BuildContent(Editor* editor) {
   adw_header_bar_set_show_start_title_buttons(ADW_HEADER_BAR(header), FALSE);
   adw_header_bar_set_title_widget(ADW_HEADER_BAR(header),
                                   GTK_WIDGET(editor->title));
+  adw_header_bar_pack_start(ADW_HEADER_BAR(header), editor->discard);
   adw_header_bar_pack_end(ADW_HEADER_BAR(header), editor->save);
   adw_header_bar_pack_end(ADW_HEADER_BAR(header), editor->menu);
   adw_header_bar_pack_end(ADW_HEADER_BAR(header), editor->use);
@@ -1170,44 +1182,37 @@ GtkWidget* BuildContent(Editor* editor) {
   return toolbar;
 }
 
-}  // namespace
-
-void PresentFFlagEditor(const FFlagEditorHost& host) {
+// Null with `error` set when the presets or the flags cannot be read.
+GtkWidget* BuildEditor(Page* page, std::string* error) {
+  const FFlagEditorHost& host = page->host;
   const runtime::RuntimeConfigText presets_text =
       runtime::ReadOptionalTextFile(host.presets_file);
   if (!presets_text) {
-    host.show_error(presets_text.error);
-    return;
+    *error = presets_text.error;
+    return nullptr;
   }
   std::vector<PresetFlag> flags;
-  std::string error;
-  if (!ParseFFlags(host.fflags->Text(), &flags, &error)) {
-    // Only the text editor can fix a file that is not flags.
-    host.show_error(error + ". Fix it as text.");
-    host.edit_as_text(host.fflags->Text(), host.parent, nullptr);
-    return;
+  if (!ParseFFlags(host.fflags->Text(), &flags, error)) {
+    return nullptr;
   }
   auto* editor = new Editor;
-  if (!LoadPresets(presets_text.text, flags, &editor->presets, &error)) {
+  if (!LoadPresets(presets_text.text, flags, &editor->presets, error)) {
     delete editor;
-    host.show_error(error + ". Fix or remove " + host.presets_file.string());
-    return;
+    *error += ". Fix or remove " + host.presets_file.string();
+    return nullptr;
   }
+  editor->page = page;
   editor->host = host;
   editor->presets_disk = presets_text.text;
+  editor->fflags_seen = host.fflags->Text();
   editor->shown = editor->presets.active;
 
-  editor->dialog = adw_dialog_new();
-  adw_dialog_set_title(editor->dialog, "FFlags");
-  adw_dialog_set_content_width(editor->dialog, 960);
-  adw_dialog_set_content_height(editor->dialog, 680);
-  gtk_widget_set_size_request(GTK_WIDGET(editor->dialog), 360, 360);
-  g_object_set_data_full(G_OBJECT(editor->dialog), "editor", editor,
+  editor->root = adw_breakpoint_bin_new();
+  gtk_widget_set_size_request(editor->root, 360, 360);
+  g_object_set_data_full(G_OBJECT(editor->root), "editor", editor,
                          [](gpointer data) {
                            delete static_cast<Editor*>(data);
                          });
-  g_signal_connect(editor->dialog, "close-attempt",
-                   G_CALLBACK(OnCloseAttempt), editor);
 
   const GActionEntry entries[] = {
       {"rename", OnRename, nullptr, nullptr, nullptr, {}},
@@ -1217,7 +1222,7 @@ void PresentFFlagEditor(const FFlagEditorHost& host) {
   editor->actions = g_simple_action_group_new();
   g_action_map_add_action_entries(G_ACTION_MAP(editor->actions), entries,
                                   G_N_ELEMENTS(entries), editor);
-  gtk_widget_insert_action_group(GTK_WIDGET(editor->dialog), "editor",
+  gtk_widget_insert_action_group(editor->root, "editor",
                                  G_ACTION_GROUP(editor->actions));
   g_object_unref(editor->actions);
 
@@ -1227,10 +1232,10 @@ void PresentFFlagEditor(const FFlagEditorHost& host) {
       gtk_shortcut_new(
           gtk_keyval_trigger_new(GDK_KEY_s, GDK_CONTROL_MASK),
           gtk_callback_action_new(OnSaveShortcut, editor, nullptr)));
-  gtk_widget_add_controller(GTK_WIDGET(editor->dialog), shortcuts);
+  gtk_widget_add_controller(editor->root, shortcuts);
 
   AdwNavigationPage* sidebar =
-      adw_navigation_page_new(BuildSidebar(editor), "FFlags");
+      adw_navigation_page_new(BuildSidebar(editor), "Presets");
   AdwNavigationPage* content =
       adw_navigation_page_new(BuildContent(editor), "Flags");
   GtkWidget* split = adw_navigation_split_view_new();
@@ -1238,20 +1243,86 @@ void PresentFFlagEditor(const FFlagEditorHost& host) {
   adw_navigation_split_view_set_sidebar(editor->split, sidebar);
   adw_navigation_split_view_set_content(editor->split, content);
   adw_navigation_split_view_set_min_sidebar_width(editor->split, 220);
-  adw_navigation_split_view_set_max_sidebar_width(editor->split, 260);
-  adw_dialog_set_child(editor->dialog, split);
+  adw_navigation_split_view_set_max_sidebar_width(editor->split, 240);
+  adw_breakpoint_bin_set_child(ADW_BREAKPOINT_BIN(editor->root), split);
 
   AdwBreakpoint* narrow =
-      adw_breakpoint_new(adw_breakpoint_condition_parse("max-width: 640sp"));
+      adw_breakpoint_new(adw_breakpoint_condition_parse("max-width: 560sp"));
   GValue collapsed = G_VALUE_INIT;
   g_value_init(&collapsed, G_TYPE_BOOLEAN);
   g_value_set_boolean(&collapsed, TRUE);
   adw_breakpoint_add_setter(narrow, G_OBJECT(split), "collapsed", &collapsed);
   g_value_unset(&collapsed);
-  adw_dialog_add_breakpoint(editor->dialog, narrow);
+  adw_breakpoint_bin_add_breakpoint(ADW_BREAKPOINT_BIN(editor->root), narrow);
 
   Refresh(editor);
-  adw_dialog_present(editor->dialog, host.parent);
+  return editor->root;
+}
+
+void OnRepairAsText(GtkButton*, gpointer data) {
+  auto* page = static_cast<Page*>(data);
+  page->host.edit_as_text(page->host.fflags->Text(),
+                          GTK_WIDGET(page->holder),
+                          [page] { LoadPage(page, true); });
+}
+
+// Unsaved changes are kept unless `force`; a save then says if a file changed.
+void LoadPage(Page* page, bool force) {
+  Editor* editor = page->editor;
+  if (!force && editor != nullptr && editor->dirty) return;
+  std::string error;
+  const bool loaded = page->host.fflags->Load(&error);
+  if (loaded && !force && editor != nullptr &&
+      page->host.fflags->Text() == editor->fflags_seen &&
+      runtime::ReadOptionalTextFile(page->host.presets_file).text ==
+          editor->presets_disk) {
+    return;
+  }
+  page->editor = nullptr;
+  GtkWidget* built = loaded ? BuildEditor(page, &error) : nullptr;
+  if (built != nullptr) {
+    page->editor =
+        static_cast<Editor*>(g_object_get_data(G_OBJECT(built), "editor"));
+  } else {
+    built = adw_status_page_new();
+    adw_status_page_set_title(ADW_STATUS_PAGE(built), "Can't read your flags");
+    adw_status_page_set_description(ADW_STATUS_PAGE(built),
+                                    Escaped(error).c_str());
+    if (loaded) {
+      GtkWidget* repair = gtk_button_new_with_label("Edit as Text");
+      gtk_widget_set_halign(repair, GTK_ALIGN_CENTER);
+      g_signal_connect(repair, "clicked", G_CALLBACK(OnRepairAsText), page);
+      adw_status_page_set_child(ADW_STATUS_PAGE(built), repair);
+    }
+  }
+  adw_bin_set_child(page->holder, built);
+}
+
+void OnPageShown(GtkWidget*, gpointer data) {
+  LoadPage(static_cast<Page*>(data), false);
+}
+
+}  // namespace
+
+GtkWidget* BuildFFlagsPage(const FFlagEditorHost& host) {
+  GtkWidget* holder = adw_bin_new();
+  auto* page = new Page{host, ADW_BIN(holder), nullptr};
+  g_object_set_data_full(G_OBJECT(holder), "page", page, [](gpointer data) {
+    delete static_cast<Page*>(data);
+  });
+  // Read when it is shown, so it follows edits made elsewhere.
+  g_signal_connect(holder, "map", G_CALLBACK(OnPageShown), page);
+  return holder;
+}
+
+bool FFlagsPageDirty(GtkWidget* page) {
+  const auto* state =
+      static_cast<Page*>(g_object_get_data(G_OBJECT(page), "page"));
+  return state->editor != nullptr && state->editor->dirty;
+}
+
+void DiscardFFlagsChanges(GtkWidget* page) {
+  LoadPage(static_cast<Page*>(g_object_get_data(G_OBJECT(page), "page")), true);
 }
 
 }  // namespace ui
