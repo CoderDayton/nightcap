@@ -13,11 +13,8 @@ namespace mocktail {
 namespace ui {
 
 struct FFlagEditorHost {
-  GtkWidget* parent = nullptr;
-  // Already loaded.
   FFlagsDocument* fflags = nullptr;
   std::filesystem::path presets_file;
-  std::function<void(const std::string&)> show_error;
   // Runs after the editor saves fflags.json.
   std::function<void()> saved;
   // Opens the text editor on `text`. `done` runs after it saves fflags.json.
@@ -26,7 +23,10 @@ struct FFlagEditorHost {
       edit_as_text;
 };
 
-void PresentFFlagEditor(const FFlagEditorHost& host);
+// The FFlags page of the settings window.
+GtkWidget* BuildFFlagsPage(const FFlagEditorHost& host);
+bool FFlagsPageDirty(GtkWidget* page);
+void DiscardFFlagsChanges(GtkWidget* page);
 
 }  // namespace ui
 }  // namespace mocktail

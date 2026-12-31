@@ -21,7 +21,7 @@ an FPS counter or no grass.
    | AppImage, AUR, DEB, RPM, pacman, source | `~/.config/mocktail/fflags.json` |
    | Flatpak | `~/.var/app/io.github.CoderDayton.nightcap/config/mocktail/fflags.json` |
 
-   Or use **Advanced → FFlag overrides** in the settings window
+   Or use the **FFlags** page in the settings window
    (`mocktail --settings`, or
    `flatpak run io.github.CoderDayton.nightcap --settings`).
 

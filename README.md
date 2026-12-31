@@ -204,7 +204,7 @@ Put a JSON object in `$XDG_CONFIG_HOME/mocktail/fflags.json` (usually
 `~/.config/mocktail/fflags.json`). Nightcap applies it on the next launch.
 [docs/FFLAGS.md](docs/FFLAGS.md) lists recommended flags, ones to avoid, and
 which flags Nightcap sets itself.
-**Advanced → FFlag overrides** in the [settings window](#settings) edits
+The **FFlags** page in the [settings window](#settings) edits
 this file: each known flag says what it does, like more FPS or less video
 memory, and what it costs. Flags can be
 turned off without deleting them, and sets of flags are kept as presets in

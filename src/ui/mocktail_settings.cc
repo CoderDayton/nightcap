@@ -321,6 +321,10 @@ struct SettingsWindow {
   AdwNavigationSplitView* split = nullptr;
   AdwNavigationPage* content_page = nullptr;
   GtkStack* stack = nullptr;
+  GtkWidget* fflags_page = nullptr;
+  GtkListBoxRow* fflags_row = nullptr;
+  // The page asked for while the FFlags page had unsaved changes.
+  GtkListBoxRow* leaving_to = nullptr;
   AdwToastOverlay* toasts = nullptr;
   AdwToast* last_toast = nullptr;
   std::vector<std::string> output_devices;
@@ -1496,21 +1500,11 @@ void OpenFFlagsTextEditor(SettingsWindow* window, GtkWidget* parent,
   gtk_widget_grab_focus(view);
 }
 
-void OnFFlagsActivated(AdwActionRow*, gpointer user_data) {
-  auto* window = static_cast<SettingsWindow*>(user_data);
-  std::string error;
-  if (!window->fflags.Load(&error)) {
-    ShowError(window, error);
-    return;
-  }
+mocktail::ui::FFlagEditorHost FFlagsHost(SettingsWindow* window) {
   mocktail::ui::FFlagEditorHost host;
-  host.parent = window->widget;
   host.fflags = &window->fflags;
   host.presets_file =
       window->fflags.file().parent_path() / "fflags-presets.json";
-  host.show_error = [window](const std::string& message) {
-    ShowError(window, message);
-  };
   host.saved = [window] {
     // Undo cannot take back a save of fflags.json.
     window->document.ForgetUndo();
@@ -1521,7 +1515,7 @@ void OnFFlagsActivated(AdwActionRow*, gpointer user_data) {
                                std::function<void()> done) {
     OpenFFlagsTextEditor(window, parent, text, std::move(done));
   };
-  mocktail::ui::PresentFFlagEditor(host);
+  return host;
 }
 
 void OnFolderOpened(GObject* source, GAsyncResult* result,
@@ -2391,14 +2385,8 @@ void AddRow(SettingsWindow* window, GtkWidget* container,
           [&row](const std::string& key) { Apply(&row, key); });
       adw_action_row_add_suffix(ADW_ACTION_ROW(row.widget), row.recorder);
       break;
-    case SettingKind::kEditor:
+    case SettingKind::kEditor:  // the FFlags page builds itself
       row.widget = adw_action_row_new();
-      adw_action_row_add_suffix(
-          ADW_ACTION_ROW(row.widget),
-          gtk_image_new_from_icon_name("nightcap-go-next-symbolic"));
-      gtk_list_box_row_set_activatable(GTK_LIST_BOX_ROW(row.widget), TRUE);
-      g_signal_connect(row.widget, "activated",
-                       G_CALLBACK(OnFFlagsActivated), window);
       break;
     case SettingKind::kFolder:
       row.widget = adw_action_row_new();
@@ -2639,12 +2627,40 @@ void SetSidebarHeader(GtkListBoxRow* row, GtkListBoxRow* before,
   gtk_list_box_row_set_header(row, label);
 }
 
-void OnPageSelected(GtkListBox*, GtkListBoxRow* row, gpointer user_data) {
+void OnLeaveFFlagsResponse(AdwAlertDialog*, const char* response,
+                           gpointer user_data) {
+  auto* window = static_cast<SettingsWindow*>(user_data);
+  GtkListBoxRow* target = std::exchange(window->leaving_to, nullptr);
+  if (g_strcmp0(response, "discard") != 0 || target == nullptr) return;
+  mocktail::ui::DiscardFFlagsChanges(window->fflags_page);
+  gtk_list_box_select_row(GTK_LIST_BOX(gtk_widget_get_parent(GTK_WIDGET(target))),
+                          target);
+}
+
+void OnPageSelected(GtkListBox* list, GtkListBoxRow* row, gpointer user_data) {
   auto* window = static_cast<SettingsWindow*>(user_data);
   if (row == nullptr) {
     return;
   }
   const SidebarEntry& page = PageOf(*window, row);
+  if (Text(page.name) == "fflags") {
+    window->fflags_row = row;
+  } else if (window->fflags_page != nullptr &&
+             gtk_stack_get_visible_child(window->stack) ==
+                 window->fflags_page &&
+             mocktail::ui::FFlagsPageDirty(window->fflags_page)) {
+    // Stay on FFlags until the answer.
+    window->leaving_to = row;
+    gtk_list_box_select_row(list, window->fflags_row);
+    AdwDialog* question = nightcap::ui::NewAlertDialog(
+        "Discard changes?", "Your changes to your flags are not saved.",
+        "keep", "Keep Editing", "discard", "Discard", ADW_RESPONSE_DESTRUCTIVE,
+        "keep");
+    g_signal_connect(question, "response", G_CALLBACK(OnLeaveFFlagsResponse),
+                     window);
+    adw_dialog_present(question, window->widget);
+    return;
+  }
   gtk_stack_set_visible_child_name(window->stack, Text(page.name).c_str());
   adw_navigation_page_set_title(window->content_page,
                                 Text(page.title).c_str());
@@ -3369,6 +3385,11 @@ GtkWidget* BuildPages(SettingsWindow* window) {
                           "plugins");
       continue;
     }
+    if (page.name == "fflags") {
+      window->fflags_page = mocktail::ui::BuildFFlagsPage(FFlagsHost(window));
+      gtk_stack_add_named(GTK_STACK(stack), window->fflags_page, "fflags");
+      continue;
+    }
     // A clamp of our own instead of AdwPreferencesPage, whose fixed 600 px
     // clamp leaves wide empty gutters.
     GtkWidget* groups = gtk_box_new(GTK_ORIENTATION_VERTICAL, 24);
@@ -3551,7 +3572,8 @@ void OnDiscardTextResponse(AdwAlertDialog*, const char* response,
   }
 }
 
-// Closing asks first while a text row holds text that is not applied.
+// Closing asks first while a text row or the FFlags page holds changes that
+// are not applied.
 gboolean OnCloseRequest(GtkWindow*, gpointer user_data) {
   auto* window = static_cast<SettingsWindow*>(user_data);
   SaveStepped(window);
@@ -3562,12 +3584,16 @@ gboolean OnCloseRequest(GtkWindow*, gpointer user_data) {
       break;
     }
   }
-  if (edited == nullptr) {
+  const bool flags = window->fflags_page != nullptr &&
+                     mocktail::ui::FFlagsPageDirty(window->fflags_page);
+  if (edited == nullptr && !flags) {
     return FALSE;
   }
-  const std::string body = "The text typed into \"" +
-                           Text(edited->setting->title) +
-                           "\" is not applied.";
+  const std::string body =
+      edited != nullptr ? "The text typed into \"" +
+                              Text(edited->setting->title) +
+                              "\" is not applied."
+                        : "Your changes to your flags are not saved.";
   AdwDialog* question = nightcap::ui::NewAlertDialog(
       "Discard changes?", body.c_str(), "keep", "Keep Editing", "discard",
       "Discard", ADW_RESPONSE_DESTRUCTIVE, "keep");
