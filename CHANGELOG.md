@@ -5,6 +5,10 @@ Release notes on GitHub are taken from the matching section here.
 
 ## [Unreleased]
 
+### Roblox
+
+- Runs Roblox 2.751.1608 on x86_64 and ARM64, and new installs start on it.
+
 ### Overlays
 
 - Press F8 in game to edit the overlays: drag them, resize them by scrolling or pulling a corner, set their
