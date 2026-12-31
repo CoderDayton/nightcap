@@ -588,6 +588,9 @@ bool ShouldShowWindowImmediately() {
   return IsEnabledEnv("MOCKTAIL_DEBUG_SHOW_WINDOW_BEFORE_FRAME");
 }
 
+// The updater's test launches draw to a window that is never shown.
+bool KeepWindowHidden() { return IsEnabledEnv("NIGHTCAP_HIDDEN_WINDOW"); }
+
 struct GraphicsLibraries {
   std::string egl_path;
   std::string gles_path;
@@ -1255,12 +1258,15 @@ bool Init(int width, int height, const char* title) {
       g_state.initialised = false;
       return false;
     };
-    if (!SDL_ShowWindow(g_state.sdl_window)) {
+    if (KeepWindowHidden()) {
+      fprintf(stderr, "  [window] kept hidden\n");
+    } else if (!SDL_ShowWindow(g_state.sdl_window)) {
       fprintf(stderr, "  [window] SDL_ShowWindow failed: %s\n", SDL_GetError());
       return destroy_window();
     }
     const char* active_video_driver = SDL_GetCurrentVideoDriver();
-    if (DirectVulkanWindowRequiresInitialSync(
+    if (!KeepWindowHidden() &&
+        DirectVulkanWindowRequiresInitialSync(
             active_video_driver != nullptr ? active_video_driver : "")) {
       // A busy compositor or a workspace rule (Sway, Hyprland) can delay the
       // first configure past one sync; a late configure still reaches the
@@ -1286,9 +1292,10 @@ bool Init(int width, int height, const char* title) {
     SDL_GetWindowSizeInPixels(g_state.sdl_window, &pixel_width, &pixel_height);
     MarkWindowVisible();
     fprintf(stderr,
-            "  [window] direct Vulkan window mapped for WSI configure "
+            "  [window] direct Vulkan window %s for WSI configure "
             "(%dx%d pixels)\n",
-            pixel_width, pixel_height);
+            KeepWindowHidden() ? "left unmapped" : "mapped", pixel_width,
+            pixel_height);
     fprintf(stderr, "  [window] SDL3 direct Vulkan window created (%dx%d)\n",
             width, height);
     if (!g_present_lifecycle.Activate()) {
@@ -1990,6 +1997,11 @@ void ApplyShowWindowRequest() {
   }
   HostSurfaceCommitGate::MainThreadScope commit_scope(
       ProcessHostSurfaceCommitGate());
+  if (KeepWindowHidden()) {
+    MarkWindowVisible();
+    fprintf(stderr, "  [window] kept hidden\n");
+    return;
+  }
   SDL_ShowWindow(g_state.sdl_window);
   SDL_RaiseWindow(g_state.sdl_window);
   MarkWindowVisible();

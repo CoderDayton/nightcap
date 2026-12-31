@@ -1240,7 +1240,8 @@ TEST_F(UpdateCoordinatorDownloadTest,
   ASSERT_TRUE(second) << second.error;
   EXPECT_FALSE(second.changed);
   EXPECT_EQ(provider.checks, checks);
-  EXPECT_EQ(ReadFile(attempts), "x");
+  // Without a window, then with one; not tested again after that.
+  EXPECT_EQ(ReadFile(attempts), "xx");
   EXPECT_EQ(RetryKeys(paths.data_root, "rejected:").size(), 0U);
   const auto state = ReadStateFile(paths.data_root / "update.json");
   EXPECT_EQ(state["active"]["version_code"], 200);
@@ -2954,10 +2955,11 @@ class UpdateCoordinatorTest : public PayloadStorePromotionTest {
     WriteScript();
   }
 
-  void WriteScript(bool accepted = true) {
+  void WriteScript(bool accepted = true, const std::string& first = "") {
     Write(
         script,
-        "#!/bin/sh\ncat <<'READY'\n"
+        "#!/bin/sh\n" + first +
+            "cat <<'READY'\n"
         "[compat] legacy binary patches: disabled\n"
         "[compat] signal-recovery handler disabled\n"
         "[compat] native allocator retained; host allocator bridges disabled\n"
@@ -3007,7 +3009,8 @@ class UpdateCoordinatorTest : public PayloadStorePromotionTest {
     EXPECT_TRUE(result.changed);
     EXPECT_EQ(result.payload_id, newer_id);
     EXPECT_EQ(CurrentId(), newer_id);
-    EXPECT_EQ(spawns, 1);
+    // Without a window first, then with one.
+    EXPECT_EQ(spawns, spawn_error != 0 ? 1 : 2);
     EXPECT_EQ(RejectedVersion(), 2908U);
     EXPECT_EQ(RetryKeys(root, "rejected:").size(), 0U);
     WriteScript();
@@ -3037,7 +3040,23 @@ TEST_P(UpdateCoordinatorTest, AFailedTestLaunchStillInstallsTheBuild) {
   ASSERT_TRUE(second) << second.error;
   EXPECT_FALSE(second.changed);
   EXPECT_EQ(CurrentId(), newer_id);
-  EXPECT_EQ(spawns, 1) << "an installed build is not tested again";
+  EXPECT_EQ(spawns, 2) << "an installed build is not tested again";
+}
+
+TEST_P(UpdateCoordinatorTest, TestLaunchesShowNoWindow) {
+  WriteScript(true, "[ \"$NIGHTCAP_HIDDEN_WINDOW\" = 1 ] || exit 1\n");
+  request.canary_spawn = Spawn();
+  const auto result = RunUpdate(paths, request);
+  ASSERT_TRUE(result) << result.error;
+  EXPECT_EQ(RejectedVersion(), 0U);
+}
+
+TEST_P(UpdateCoordinatorTest, AFailedHiddenLaunchRunsAgainWithAWindow) {
+  WriteScript(true, "[ -z \"$NIGHTCAP_HIDDEN_WINDOW\" ] || exit 1\n");
+  request.canary_spawn = Spawn();
+  const auto result = RunUpdate(paths, request);
+  ASSERT_TRUE(result) << result.error;
+  EXPECT_EQ(RejectedVersion(), 0U);
 }
 
 TEST_P(UpdateCoordinatorTest, AnUntestableBuildIsStillInstalled) {
