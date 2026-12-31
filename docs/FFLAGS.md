@@ -236,7 +236,7 @@ file is `$XDG_CONFIG_HOME/mocktail/fflags.json`.
 - **A game looks or runs wrong:** remove flags one at a time.
 - **Start over:** delete `fflags.json` or set it to `{}`.
 
-Logs: **Settings → About → Copy Log**, or the newest file in
+Logs: **Settings → System → Copy Log**, or the newest file in
 `~/.local/state/mocktail/logs/sessions/` (Flatpak:
 `~/.var/app/io.github.CoderDayton.nightcap/.local/state/mocktail/logs/sessions/`).
 They show how many flags loaded:

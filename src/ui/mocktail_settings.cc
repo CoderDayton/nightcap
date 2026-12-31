@@ -98,6 +98,34 @@ image { -gtk-icon-weight: 700; }
 .navigation-sidebar > row:selected {
   background-color: var(--accent-bg-color); color: #ffffff;
 }
+/* The main sidebar: only the hovered and the open page are dressed up. The
+   icon's tile is padding cancelled by margin, so idle rows don't move. */
+.main-sidebar > row {
+  min-height: 40px; margin: 1px 8px; padding: 0 12px; border-radius: 12px;
+  transition: background-color 140ms, box-shadow 140ms;
+}
+.main-sidebar > row image {
+  padding: 6px; margin: -6px; border-radius: 9px;
+  transition: background-color 140ms, box-shadow 200ms;
+}
+.main-sidebar > row label { transition: transform 140ms; }
+.main-sidebar > row:hover {
+  background-color: alpha(@window_fg_color, 0.05);
+}
+.main-sidebar > row:hover image {
+  background-color: color-mix(in srgb, var(--accent-bg-color) 35%, transparent);
+}
+.main-sidebar > row:hover label { transform: translateX(3px); }
+.main-sidebar > row:selected {
+  background-color: color-mix(in srgb, var(--accent-bg-color) 22%, transparent);
+  box-shadow: inset 0 0 0 1px
+      color-mix(in srgb, var(--accent-bg-color) 60%, transparent);
+  color: #ffffff; font-weight: 700;
+}
+.main-sidebar > row:selected image {
+  background-color: var(--accent-bg-color);
+  box-shadow: 0 0 12px var(--accent-bg-color);
+}
 /* Every card: one fill, one edge, one radius. */
 list.boxed-list, .card, .shelf-empty {
   box-shadow: inset 0 0 0 1px alpha(@window_fg_color, 0.07);
@@ -121,9 +149,17 @@ list.boxed-list, .card, .shelf-empty {
   border-radius: 99px; padding: 2px 12px; font-size: smaller;
   background-color: rgba(255, 255, 255, 0.07);
 }
-.sidebar-title {
-  font-size: 1.15em; text-shadow: 0 1px 2px alpha(black, 0.35); padding-left: 0;
+/* The brand fills the sidebar's header, edge to edge, on the sidebar's own fill. */
+headerbar.brand-bar > windowhandle > box { padding: 0; }
+headerbar button.brand {
+  margin: 0; padding: 8px 12px 8px 9px; min-height: 0; border-radius: 0;
+  background: none; box-shadow: none;
 }
+headerbar button.brand:hover {
+  background-color: alpha(@window_fg_color, 0.09);
+}
+.brand-name { font-size: 1.2em; font-weight: 800; }
+.brand-edition { font-size: 0.8em; color: alpha(@window_fg_color, 0.6); }
 .sidebar-logo { -gtk-icon-shadow: 0 1px 2px alpha(black, 0.35); }
 .notice-bar {
   min-height: 54px; padding-right: 6px; background-color: var(--window-bg-color);
@@ -1200,7 +1236,7 @@ void AskAboutLinks(SettingsWindow* window) {
   AdwDialog* question = nightcap::ui::NewAlertDialog(
       "Open Roblox links in Nightcap?",
       "Play buttons and server links on the Roblox website will open "
-      "Nightcap. You can change this later in Settings > Advanced.",
+      "Nightcap. You can change this later in Settings > Launcher.",
       "later", "Not Now", "use", "Use Nightcap", ADW_RESPONSE_SUGGESTED, "use");
   g_signal_connect(question, "response", G_CALLBACK(OnLinksQuestionResponse),
                    window);
@@ -2130,7 +2166,7 @@ void OnUpdateStripClicked(AdwBanner*, gpointer user_data) {
       StartNightcapJob(window, NightcapJob::kInstall);
       break;
     case nightcap::ui::UpdateStripAction::kNightcapHowTo:
-      OpenPage(window, "about");
+      OpenPage(window, "system");
       break;
     case nightcap::ui::UpdateStripAction::kNone:
       break;
@@ -2598,7 +2634,7 @@ void SetSidebarHeader(GtkListBoxRow* row, GtkListBoxRow* before,
   gtk_widget_add_css_class(label, "caption-heading");
   gtk_widget_add_css_class(label, "dim-label");
   gtk_widget_set_margin_start(label, 14);
-  gtk_widget_set_margin_top(label, before == nullptr ? 6 : 18);
+  gtk_widget_set_margin_top(label, before == nullptr ? 6 : 14);
   gtk_widget_set_margin_bottom(label, 6);
   gtk_list_box_row_set_header(row, label);
 }
@@ -2653,30 +2689,39 @@ GtkWidget* NewLogo(int size, const char* css_class) {
 }
 
 GtkWidget* BuildSidebarTitle() {
-  // The artwork has clear space around it, so the gap to the name is small.
-  GtkWidget* box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 4);
-  if (GtkWidget* image = NewLogo(28, "sidebar-logo")) {
-    // Puts the artwork's left corner on the sidebar icons' left edge.
-    gtk_widget_set_margin_start(image, 10);
+  GtkWidget* box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
+  if (GtkWidget* image = NewLogo(40, "sidebar-logo")) {
     gtk_box_append(GTK_BOX(box), image);
   }
   GtkWidget* label = gtk_label_new("Nightcap");
-  gtk_widget_add_css_class(label, "title");
-  gtk_widget_add_css_class(label, "sidebar-title");
+  gtk_widget_add_css_class(label, "brand-name");
   gtk_label_set_xalign(GTK_LABEL(label), 0);
   // Tells this app apart from the Mac edition.
-  GtkWidget* edition = gtk_label_new("Android edition");
-  gtk_widget_add_css_class(edition, "caption");
-  gtk_widget_add_css_class(edition, "dim-label");
+  GtkWidget* edition = gtk_label_new(
+      ("Android edition · " +
+       mocktail::runtime::CurrentSessionBuildInformation().version)
+          .c_str());
+  gtk_widget_add_css_class(edition, "brand-edition");
   gtk_label_set_xalign(GTK_LABEL(edition), 0);
+  gtk_label_set_ellipsize(GTK_LABEL(edition), PANGO_ELLIPSIZE_END);
   GtkWidget* text = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
   gtk_widget_set_valign(text, GTK_ALIGN_CENTER);
-  // Replaces the header-bar title padding, which the caption doesn't get.
-  gtk_widget_set_margin_start(text, 12);
+  gtk_widget_set_hexpand(text, TRUE);
   gtk_box_append(GTK_BOX(text), label);
   gtk_box_append(GTK_BOX(text), edition);
   gtk_box_append(GTK_BOX(box), text);
-  return box;
+  GtkWidget* chevron =
+      gtk_image_new_from_icon_name("nightcap-go-next-symbolic");
+  gtk_widget_add_css_class(chevron, "dim-label");
+  gtk_box_append(GTK_BOX(box), chevron);
+  GtkWidget* card = gtk_button_new();
+  gtk_button_set_child(GTK_BUTTON(card), box);
+  gtk_widget_add_css_class(card, "brand");
+  gtk_widget_set_hexpand(card, TRUE);
+  gtk_widget_set_tooltip_text(card, "About Nightcap and its updates");
+  SetAccessibleLabel(card, "About Nightcap");
+  gtk_widget_set_focus_on_click(card, FALSE);
+  return card;
 }
 
 void OnVersionPillClicked(GtkButton*, gpointer user_data) {
@@ -2714,13 +2759,17 @@ GtkWidget* BuildSidebar(SettingsWindow* window) {
   GtkWidget* list = gtk_list_box_new();
   window->sidebar = GTK_LIST_BOX(list);
   gtk_widget_add_css_class(list, "navigation-sidebar");
+  gtk_widget_add_css_class(list, "main-sidebar");
   gtk_list_box_set_selection_mode(GTK_LIST_BOX(list), GTK_SELECTION_BROWSE);
   gtk_list_box_set_header_func(GTK_LIST_BOX(list), SetSidebarHeader, window,
                                nullptr);
   for (const SidebarEntry& page : SidebarEntries()) {
     GtkWidget* box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 12);
-    gtk_box_append(GTK_BOX(box),
-                   gtk_image_new_from_icon_name(Text(page.icon_name).c_str()));
+    GtkWidget* icon =
+        gtk_image_new_from_icon_name(Text(page.icon_name).c_str());
+    // Centred, so its tile stays square.
+    gtk_widget_set_valign(icon, GTK_ALIGN_CENTER);
+    gtk_box_append(GTK_BOX(box), icon);
     GtkWidget* label = gtk_label_new(Text(page.title).c_str());
     gtk_label_set_xalign(GTK_LABEL(label), 0);
     gtk_widget_set_hexpand(label, TRUE);
@@ -2738,16 +2787,17 @@ GtkWidget* BuildSidebar(SettingsWindow* window) {
                                  GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
   gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(scrolled), list);
 
-  // The artwork and name sit at the left, in line with the rows below.
+  // The header is the brand itself, the sidebar's full width.
   GtkWidget* header = adw_header_bar_new();
-  adw_header_bar_set_show_title(ADW_HEADER_BAR(header), FALSE);
   const std::string layout = DecorationLayoutWithoutIcon();
   if (!layout.empty()) {
     adw_header_bar_set_decoration_layout(ADW_HEADER_BAR(header), layout.c_str());
   }
   GtkWidget* title = BuildSidebarTitle();
-  gtk_widget_set_margin_start(title, 4);
-  adw_header_bar_pack_start(ADW_HEADER_BAR(header), title);
+  g_signal_connect(title, "clicked", G_CALLBACK(OnVersionPillClicked), window);
+  // As the title widget it stretches to the sidebar's width.
+  adw_header_bar_set_title_widget(ADW_HEADER_BAR(header), title);
+  gtk_widget_add_css_class(header, "brand-bar");
   GtkWidget* toolbar = adw_toolbar_view_new();
   adw_toolbar_view_add_top_bar(ADW_TOOLBAR_VIEW(toolbar), header);
   adw_toolbar_view_set_content(ADW_TOOLBAR_VIEW(toolbar), scrolled);
@@ -3333,9 +3383,6 @@ GtkWidget* BuildPages(SettingsWindow* window) {
     gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(page_widget),
                                    GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
     gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(page_widget), clamp);
-    if (page.name == "about") {
-      gtk_box_append(GTK_BOX(groups), BuildAboutHero(*window));
-    }
     for (const SettingsGroup& group : page.groups) {
       GtkWidget* group_widget = adw_preferences_group_new();
       adw_preferences_group_set_title(ADW_PREFERENCES_GROUP(group_widget),
@@ -3380,7 +3427,8 @@ GtkWidget* BuildPages(SettingsWindow* window) {
       }
       gtk_box_append(GTK_BOX(groups), group_widget);
     }
-    if (page.name == "about") {
+    if (page.name == "system") {
+      gtk_box_append(GTK_BOX(groups), BuildAboutHero(*window));
       gtk_box_append(GTK_BOX(groups), BuildLinksGroup(window));
       gtk_box_append(GTK_BOX(groups), BuildAboutGroup(window));
     }
