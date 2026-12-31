@@ -95,6 +95,7 @@ void RobloxWindowInputRuntime::GamepadEventCallback(
     void* context, const platform::PlatformEvent& event) {
   auto* self = static_cast<RobloxWindowInputRuntime*>(context);
   (void)self->runtime_.HandleEvent(event);
+  self->pad_shown_.Handle(event, self->pad_deadzone_);
 }
 
 void RobloxWindowInputRuntime::PlatformEventCallback(
@@ -213,6 +214,7 @@ void RobloxWindowInputRuntime::SetRawMouseEnabled(bool enabled) {
 }
 
 void RobloxWindowInputRuntime::SetGamepadStickDeadzone(float fraction) {
+  pad_deadzone_ = fraction;
   runtime_.SetGamepadStickDeadzone(fraction);
 }
 

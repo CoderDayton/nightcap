@@ -232,6 +232,11 @@ overlay:
   # String (default: movement): what the mouse shows beside them: off, clicks,
   # or movement for clicks and movement.
   keys_mouse: movement
+  # String (default: auto): which device it shows: keys (keyboard and mouse),
+  # controller, or auto for whichever was used last.
+  keys_device: auto
+  # String (default: auto): the controller drawn: xbox, playstation, or auto.
+  keys_controller: auto
 
 integrations:
   discord_rpc:

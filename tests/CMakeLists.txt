@@ -278,6 +278,7 @@ add_executable(nightcap_overlay_test
   overlay/stack_test.cc
   overlay/input/feed_test.cc
   overlay/input/keys_overlay_test.cc
+  overlay/input/pad_test.cc
 )
 target_link_libraries(nightcap_overlay_test PRIVATE
   Nightcap::Overlay

@@ -358,6 +358,10 @@ RuntimeConfig RuntimeConfig::FromEnvironment(const Environment& environment) {
                &config.overlay_.keys_preset);
   read_overlay("NIGHTCAP_OVERLAY_KEYS_MOUSE", named(kOverlayKeyMouse),
                &config.overlay_.keys_mouse);
+  read_overlay("NIGHTCAP_OVERLAY_KEYS_DEVICE", named(kOverlayKeyDevices),
+               &config.overlay_.keys_device);
+  read_overlay("NIGHTCAP_OVERLAY_KEYS_CONTROLLER",
+               named(kOverlayKeyControllers), &config.overlay_.keys_controller);
   read_overlay("NIGHTCAP_OVERLAY_EDIT_KEY", &ParseOverlayEditKey,
                &config.overlay_.edit_key);
   if (const auto servers = environment.Get("NIGHTCAP_SERVER_HISTORY");

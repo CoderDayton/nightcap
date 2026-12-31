@@ -6,6 +6,7 @@
 #include <memory>
 
 #include "overlay/input/feed.h"
+#include "overlay/input/pad.h"
 #include "overlay/input/picture.h"
 #include "overlay/stack.h"
 
@@ -18,6 +19,7 @@ struct KeysPose {
   // The rest is only touched while the stack steps.
   float shown = 0.0F;
   std::array<float, kKeyCount> lit{};
+  std::array<float, kPadKeyCount> pad{};
   Point pull;  // what the mouse did lately, dying down
   Point dot;   // from its rest, 0 to 1 of its reach
 };
@@ -36,6 +38,22 @@ class LiveKeys final : public Live {
   bool MoveDot(float seconds, float x, float y);
 
   KeysPicture picture_;
+  std::shared_ptr<KeysPose> pose_;
+  std::shared_ptr<Feed> feed_;
+};
+
+class LivePad final : public Live {
+ public:
+  LivePad(PadPicture picture, std::shared_ptr<KeysPose> pose,
+          std::shared_ptr<Feed> feed)
+      : picture_(std::move(picture)),
+        pose_(std::move(pose)),
+        feed_(std::move(feed)) {}
+
+  bool Step(float seconds, graphics::OverlayPieces& pieces) override;
+
+ private:
+  PadPicture picture_;
   std::shared_ptr<KeysPose> pose_;
   std::shared_ptr<Feed> feed_;
 };

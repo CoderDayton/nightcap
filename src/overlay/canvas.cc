@@ -150,6 +150,86 @@ void Canvas::Line(Point from, Point to, float thickness, Color color) {
        [&](Point p) { return Segment(p, from, to) - half; });
 }
 
+void Canvas::Paint(const Path& path, Color color, const Path* only_inside) {
+  const Coverage cover = overlay::Cover(path, bitmap_->width, bitmap_->height);
+  const Coverage inside =
+      only_inside != nullptr
+          ? overlay::Cover(*only_inside, bitmap_->width, bitmap_->height)
+          : Coverage{};
+  for (std::uint32_t y = cover.top; y < cover.top + cover.height; ++y) {
+    for (std::uint32_t x = cover.left; x < cover.left + cover.width; ++x) {
+      const float amount = std::min(cover.At(x, y), 1.0F);
+      Blend(x, y, color,
+            only_inside != nullptr ? amount * std::min(inside.At(x, y), 1.0F)
+                                   : amount);
+    }
+  }
+}
+
+void Canvas::Stack(const Canvas& layer, float blur, float opacity) {
+  const std::uint32_t width = std::min(bitmap_->width, layer.bitmap_->width);
+  const std::uint32_t height = std::min(bitmap_->height, layer.bitmap_->height);
+  const std::vector<std::uint8_t>& top = layer.bitmap_->rgba;
+  const auto index = [&](std::uint32_t x, std::uint32_t y) {
+    return (std::size_t{y} * layer.bitmap_->width + x) * 4;
+  };
+  const int reach = static_cast<int>(std::ceil(3.0F * blur));
+  std::vector<float> weights;
+  float sum = 0.0F;
+  for (int i = -reach; i <= reach; ++i) {
+    const float away = static_cast<float>(i) / blur;
+    sum += weights.emplace_back(std::exp(-0.5F * away * away));
+  }
+  // Across, then down.
+  std::vector<float> across(std::size_t{width} * height);
+  const auto blurred = [&](std::uint32_t at, std::uint32_t size, auto value) {
+    float total = 0.0F;
+    for (int i = -reach; i <= reach; ++i) {
+      const int from = static_cast<int>(at) + i;
+      if (from < 0 || from >= static_cast<int>(size)) continue;
+      total += weights[static_cast<std::size_t>(i + reach)] *
+               value(static_cast<std::uint32_t>(from));
+    }
+    return total / sum;
+  };
+  for (std::uint32_t y = 0; y < height; ++y) {
+    for (std::uint32_t x = 0; x < width; ++x) {
+      across[std::size_t{y} * width + x] =
+          blurred(x, width, [&](std::uint32_t from) {
+            return static_cast<float>(top[index(from, y) + 3]) / 255.0F;
+          });
+    }
+  }
+  for (std::uint32_t y = 0; y < height; ++y) {
+    for (std::uint32_t x = 0; x < width; ++x) {
+      const float shadow = blurred(y, height, [&](std::uint32_t from) {
+        return across[std::size_t{from} * width + x];
+      });
+      Blend(x, y, Color{0, 0, 0, opacity}, shadow);
+    }
+  }
+  Stack(layer);
+}
+
+void Canvas::Stack(const Canvas& layer) {
+  for (std::uint32_t y = 0; y < std::min(height(), layer.height()); ++y) {
+    for (std::uint32_t x = 0; x < std::min(width(), layer.width()); ++x) {
+      const std::uint8_t* pixel =
+          &layer.bitmap_->rgba[(std::size_t{y} * layer.width() + x) * 4];
+      Blend(x, y, Color{pixel[0], pixel[1], pixel[2], 1.0F},
+            static_cast<float>(pixel[3]) / 255.0F);
+    }
+  }
+}
+
+void Canvas::Copy(const Canvas& from, std::uint32_t left, std::uint32_t top) {
+  for (std::uint32_t y = 0; y < from.height(); ++y) {
+    std::copy_n(&from.bitmap_->rgba[std::size_t{y} * from.width() * 4],
+                std::size_t{from.width()} * 4,
+                &bitmap_->rgba[(std::size_t{top + y} * width() + left) * 4]);
+  }
+}
+
 void Canvas::Text(const TextMask& text, float left, float middle, Color color) {
   const std::int64_t x0 = std::lround(left);
   const std::int64_t y0 =
