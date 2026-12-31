@@ -447,6 +447,7 @@ Status RobloxInputRouter::Activate(RobloxInputViewport viewport,
   mouse_x_ = 0.0f;
   mouse_y_ = 0.0f;
   pointer_anchored_ = false;
+  last_input_ = std::chrono::steady_clock::now();
   return Status::Ok();
 }
 
@@ -533,6 +534,9 @@ RobloxInputDispatchResult RobloxInputRouter::HandleEvent(
     const platform::PlatformEvent& event) {
   std::lock_guard<std::mutex> lock(mutex_);
   RobloxInputDispatchResult result = HandleEventLocked(event);
+  if (result.dispatched()) {
+    last_input_ = std::chrono::steady_clock::now();
+  }
   if (trace_) {
     std::fprintf(stderr, "  %s\n",
                  FormatRobloxInputTrace(event, result).c_str());
@@ -694,6 +698,31 @@ RobloxInputSnapshot RobloxInputRouter::Snapshot() const {
   const RobloxTextEditorSnapshot text = text_editor_.Snapshot();
   snapshot.text_focus_generation = text.focused ? text.generation : 0;
   return snapshot;
+}
+
+void RobloxInputRouter::SetAntiAfk(bool enabled) {
+  const std::lock_guard<std::mutex> lock(mutex_);
+  anti_afk_ = enabled;
+}
+
+bool RobloxInputRouter::NudgeIfIdle(std::chrono::steady_clock::time_point now) {
+  const std::lock_guard<std::mutex> lock(mutex_);
+  if (!anti_afk_ || !snapshot_.active || sink_.key == nullptr ||
+      now - last_input_ < std::chrono::minutes(10)) {
+    return false;
+  }
+  last_input_ = now;
+  const AndroidKeyMapping key = MapSdlKeyToAndroid(SDL_SCANCODE_SCROLLLOCK);
+  Status status =
+      sink_.key(sink_.context, true, key.scan_code, key.key_code, false);
+  if (status.ok()) {
+    status =
+        sink_.key(sink_.context, false, key.scan_code, key.key_code, false);
+  }
+  if (!status.ok()) {
+    ++snapshot_.native_errors;
+  }
+  return status.ok();
 }
 
 void RobloxInputRouter::SetRawMouseEnabled(bool enabled) {

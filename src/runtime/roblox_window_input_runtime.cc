@@ -216,6 +216,18 @@ void RobloxWindowInputRuntime::SetGamepadStickDeadzone(float fraction) {
   runtime_.SetGamepadStickDeadzone(fraction);
 }
 
+void RobloxWindowInputRuntime::SetAntiAfk(bool enabled) {
+  runtime_.SetAntiAfk(enabled);
+}
+
+void RobloxWindowInputRuntime::KeepActive() {
+  if (runtime_.NudgeIfIdle(std::chrono::steady_clock::now())) {
+    std::fprintf(stderr,
+                 "  [input] anti-AFK: tapped Scroll Lock after 10 minutes "
+                 "without input\n");
+  }
+}
+
 RobloxInputSnapshot RobloxWindowInputRuntime::Snapshot() const {
   return runtime_.Snapshot();
 }

@@ -68,6 +68,15 @@ TEST_F(LiveConfigTest, ReportsASavedLiveSetting) {
   EXPECT_FALSE(reloader.Poll().has_value());
 }
 
+TEST_F(LiveConfigTest, ReportsAntiAfk) {
+  LiveConfigReloader reloader = Reloader();
+  Save("version: 1\ninput:\n  anti_afk: true\n");
+  const auto change = reloader.Poll();
+
+  ASSERT_TRUE(change.has_value());
+  EXPECT_TRUE(change->after.input_capabilities().anti_afk);
+}
+
 TEST_F(LiveConfigTest, AnEnvironmentOverrideOutlastsASave) {
   LiveConfigReloader reloader =
       Reloader({{"MOCKTAIL_CONTROLLER_DEADZONE", "7"}});

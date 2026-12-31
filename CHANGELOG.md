@@ -16,6 +16,10 @@ Release notes on GitHub are taken from the matching section here.
 - Settings has an Overlays page, where you can also pick another edit key by pressing it.
 - An open Settings window shows what you change in game right away.
 
+### Input
+
+- New Anti-AFK switch under Settings → Input, so Roblox doesn't kick you after 20 idle minutes.
+
 ### Startup
 
 - A stuck download of Roblox's settings is dropped after 25 seconds, and the game starts with the last saved

@@ -600,6 +600,7 @@ input:
 )yaml"));
   ASSERT_TRUE(defaulted) << defaulted.error;
   EXPECT_FALSE(defaulted.config.input_capabilities().raw_mouse);
+  EXPECT_FALSE(defaulted.config.input_capabilities().anti_afk);
 
   TemporaryDirectory enabled_directory;
   const RuntimeConfigLoadResult enabled = LoadRuntimeConfig(
@@ -607,9 +608,11 @@ input:
 version: 1
 input:
   raw_mouse: true
+  anti_afk: true
 )yaml"));
   ASSERT_TRUE(enabled) << enabled.error;
   EXPECT_TRUE(enabled.config.input_capabilities().raw_mouse);
+  EXPECT_TRUE(enabled.config.input_capabilities().anti_afk);
 }
 
 TEST(RuntimeConfigFileTest, ControllerDeadzoneDefaultsToFiveAndLoadsFromYaml) {

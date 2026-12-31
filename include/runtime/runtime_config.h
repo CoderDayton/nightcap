@@ -54,6 +54,7 @@ struct InputCapabilityConfig {
   // surface units. The two differ only when the desktop display scale and the
   // window's pixel density disagree, as under fractional scaling.
   bool raw_mouse = false;
+  bool anti_afk = false;
   // Show the desktop theme's arrow, hand and text cursors in place of the
   // stock ones Roblox draws.
   bool system_cursor = false;

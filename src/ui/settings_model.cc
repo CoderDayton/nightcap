@@ -38,6 +38,7 @@ std::vector<SettingsPage> MarkLive(std::vector<SettingsPage> pages) {
         const bool presence = key.substr(0, kDiscord.size()) == kDiscord &&
                               key != "integrations.discord_rpc.enabled";
         if (presence || key == "window.title" || key == "input.raw_mouse" ||
+            key == "input.anti_afk" ||
             key == "input.controller_deadzone" ||
             key == "performance.memory_limit_mb" ||
             key == "audio.output_device") {
@@ -859,6 +860,17 @@ const std::vector<SettingsPage>& SettingsPages() {
                  runtime::kMaximumControllerDeadzone,
                  1,
                  "Off"},
+            }},
+           {"Staying connected",
+            {
+                {"input.anti_afk",
+                 "Anti-AFK",
+                 "Taps Scroll Lock after 10 minutes without input, so Roblox "
+                 "doesn't kick you for being idle.",
+                 SettingKind::kToggle,
+                 {},
+                 "false",
+                 {}},
             }},
            {"Device",
             {

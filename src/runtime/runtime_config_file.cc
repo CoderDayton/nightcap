@@ -241,6 +241,7 @@ bool ValidateAndMap(const ValueMap& yaml, ValueMap* environment,
        "window.close_on_leave",
        "input.touch_enabled",
        "input.raw_mouse",
+       "input.anti_afk",
        "input.system_cursor",
        "input.hardware_cursor",
        "input.controller_deadzone",
@@ -764,6 +765,14 @@ bool ValidateAndMap(const ValueMap& yaml, ValueMap* environment,
       return false;
     }
     (*environment)["MOCKTAIL_RAW_MOUSE"] = parsed ? "on" : "off";
+  }
+  if (const auto anti_afk = value("input.anti_afk"); anti_afk.has_value()) {
+    bool parsed = false;
+    if (!ParseBoolean(*anti_afk, &parsed)) {
+      *error = "input.anti_afk must be true or false";
+      return false;
+    }
+    (*environment)["NIGHTCAP_ANTI_AFK"] = parsed ? "on" : "off";
   }
   if (const auto system_cursor = value("input.system_cursor");
       system_cursor.has_value()) {
@@ -1455,6 +1464,9 @@ bool ExportRuntimeConfigEnvironment(const RuntimeConfig& config,
       SetEnvironmentValue("MOCKTAIL_RAW_MOUSE",
                           config.input_capabilities().raw_mouse ? "on" : "off",
                           error) &&
+      SetEnvironmentValue(
+          "NIGHTCAP_ANTI_AFK",
+          config.input_capabilities().anti_afk ? "on" : "off", error) &&
       SetEnvironmentValue(
           "MOCKTAIL_SYSTEM_CURSOR",
           config.input_capabilities().system_cursor ? "on" : "off", error) &&

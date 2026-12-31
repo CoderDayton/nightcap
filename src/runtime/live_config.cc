@@ -38,6 +38,7 @@ bool SameLive(const RuntimeConfig& a, const RuntimeConfig& b) {
              b.input_capabilities().controller_deadzone &&
          a.input_capabilities().raw_mouse ==
              b.input_capabilities().raw_mouse &&
+         a.input_capabilities().anti_afk == b.input_capabilities().anti_afk &&
          a.window().title == b.window().title &&
          a.performance().memory_limit_mb == b.performance().memory_limit_mb &&
          a.audio_output_device() == b.audio_output_device() &&
