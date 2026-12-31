@@ -655,6 +655,15 @@ void RobloxInputRuntime::SetGamepadStickDeadzone(float fraction) {
   router_.SetGamepadStickDeadzone(fraction);
 }
 
+void RobloxInputRuntime::SetAntiAfk(bool enabled) {
+  router_.SetAntiAfk(enabled);
+}
+
+bool RobloxInputRuntime::NudgeIfIdle(
+    std::chrono::steady_clock::time_point now) {
+  return router_.NudgeIfIdle(now);
+}
+
 RobloxInputSnapshot RobloxInputRuntime::Snapshot() const {
   return router_.Snapshot();
 }

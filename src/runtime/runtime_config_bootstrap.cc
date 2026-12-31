@@ -184,6 +184,9 @@ input:
   # the two disagree. Turn this on when first-person aiming feels too slow or
   # too fast under fractional scaling. The pointer position is unaffected.
   raw_mouse: false
+  # Boolean (default: false): tap Scroll Lock after 10 minutes without
+  # input, so Roblox doesn't kick you for being idle.
+  anti_afk: false
   # Boolean (default: false): use the desktop's cursor theme for the arrow,
   # hand and text cursors instead of Roblox's pictures.
   system_cursor: false

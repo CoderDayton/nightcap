@@ -47,6 +47,9 @@ class RobloxWindowInputRuntime final {
   RobloxInputSnapshot Snapshot() const;
   void SetRawMouseEnabled(bool enabled);
   void SetGamepadStickDeadzone(float fraction);
+  void SetAntiAfk(bool enabled);
+  // Once per main-loop iteration, on the input thread.
+  void KeepActive();
 
   // Drains one batch of XR tracked-controller input into the same router.
   // Called once per main-loop iteration on the input thread; inert in non-VR

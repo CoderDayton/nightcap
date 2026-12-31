@@ -413,6 +413,11 @@ RuntimeConfig RuntimeConfig::FromEnvironment(const Environment& environment) {
       raw_mouse.has_value()) {
     config.input_capabilities_.raw_mouse = *raw_mouse;
   }
+  if (const std::optional<bool> anti_afk =
+          InputEnabled(environment, "NIGHTCAP_ANTI_AFK");
+      anti_afk.has_value()) {
+    config.input_capabilities_.anti_afk = *anti_afk;
+  }
   if (const std::optional<bool> system_cursor =
           InputEnabled(environment, "MOCKTAIL_SYSTEM_CURSOR");
       system_cursor.has_value()) {

@@ -234,16 +234,17 @@ bool ValidateAndMap(const ValueMap& yaml, ValueMap* environment,
       "performance.mangohud",
       "audio.output_device",
       "audio.input_device",
-       "window.width",
-       "window.height",
-       "window.title",
-       "window.high_dpi",
-       "window.close_on_leave",
-       "input.touch_enabled",
-       "input.raw_mouse",
-       "input.system_cursor",
-       "input.hardware_cursor",
-       "input.controller_deadzone",
+      "window.width",
+      "window.height",
+      "window.title",
+      "window.high_dpi",
+      "window.close_on_leave",
+      "input.touch_enabled",
+      "input.raw_mouse",
+      "input.anti_afk",
+      "input.system_cursor",
+      "input.hardware_cursor",
+      "input.controller_deadzone",
       "overlay.server_info",
       "overlay.location",
       "overlay.location_flag",
@@ -764,6 +765,14 @@ bool ValidateAndMap(const ValueMap& yaml, ValueMap* environment,
       return false;
     }
     (*environment)["MOCKTAIL_RAW_MOUSE"] = parsed ? "on" : "off";
+  }
+  if (const auto anti_afk = value("input.anti_afk"); anti_afk.has_value()) {
+    bool parsed = false;
+    if (!ParseBoolean(*anti_afk, &parsed)) {
+      *error = "input.anti_afk must be true or false";
+      return false;
+    }
+    (*environment)["NIGHTCAP_ANTI_AFK"] = parsed ? "on" : "off";
   }
   if (const auto system_cursor = value("input.system_cursor");
       system_cursor.has_value()) {
@@ -1370,8 +1379,8 @@ bool ExportRuntimeConfigEnvironment(const RuntimeConfig& config,
   const bool base_exported =
       SetEnvironmentValue("MOCKTAIL_HEADLESS", config.headless() ? "1" : "0",
                           error) &&
-      SetEnvironmentValue("MOCKTAIL_VR_ENABLED", config.vr_enabled() ? "1" : "0",
-                          error) &&
+      SetEnvironmentValue("MOCKTAIL_VR_ENABLED",
+                          config.vr_enabled() ? "1" : "0", error) &&
       SetEnvironmentValue("MOCKTAIL_DEVICE_PROFILE", std::string(device.name),
                           error) &&
       SetEnvironmentValue("MOCKTAIL_DEVICE_CLASS",
@@ -1403,20 +1412,19 @@ bool ExportRuntimeConfigEnvironment(const RuntimeConfig& config,
       SetEnvironmentValue("NIGHTCAP_OVERLAY_LOCATION_FLAG",
                           config.overlay().location_flag ? "on" : "off",
                           error) &&
-      SetEnvironmentValue(
-          "MOCKTAIL_OVERLAY_LOCATION_OFFSET",
-          std::to_string(config.overlay().location_offset), error) &&
+      SetEnvironmentValue("MOCKTAIL_OVERLAY_LOCATION_OFFSET",
+                          std::to_string(config.overlay().location_offset),
+                          error) &&
       SetEnvironmentValue("MOCKTAIL_OVERLAY_FPS",
                           config.overlay().fps ? "on" : "off", error) &&
       SetEnvironmentValue("MOCKTAIL_OVERLAY_PING",
                           config.overlay().ping ? "on" : "off", error) &&
-      SetEnvironmentValue("MOCKTAIL_OVERLAY_POSITION",
-                          std::string(OverlayPositionName(
-                              config.overlay().position)),
-                          error) &&
       SetEnvironmentValue(
-          "NIGHTCAP_OVERLAY_UPDATE_INTERVAL_MS",
-          std::to_string(config.overlay().update_interval_ms), error) &&
+          "MOCKTAIL_OVERLAY_POSITION",
+          std::string(OverlayPositionName(config.overlay().position)), error) &&
+      SetEnvironmentValue("NIGHTCAP_OVERLAY_UPDATE_INTERVAL_MS",
+                          std::to_string(config.overlay().update_interval_ms),
+                          error) &&
       SetEnvironmentValue(
           "NIGHTCAP_OVERLAY_EDIT_KEY",
           std::string(OverlayEditKeyName(config.overlay().edit_key)), error) &&
@@ -1455,6 +1463,9 @@ bool ExportRuntimeConfigEnvironment(const RuntimeConfig& config,
       SetEnvironmentValue("MOCKTAIL_RAW_MOUSE",
                           config.input_capabilities().raw_mouse ? "on" : "off",
                           error) &&
+      SetEnvironmentValue("NIGHTCAP_ANTI_AFK",
+                          config.input_capabilities().anti_afk ? "on" : "off",
+                          error) &&
       SetEnvironmentValue(
           "MOCKTAIL_SYSTEM_CURSOR",
           config.input_capabilities().system_cursor ? "on" : "off", error) &&
@@ -1483,13 +1494,13 @@ bool ExportRuntimeConfigEnvironment(const RuntimeConfig& config,
       SetEnvironmentValue("MOCKTAIL_ETC2_BC_TRANSCODE",
                           config.texture_compression() ? "1" : "0", error) &&
       SetEnvironmentValue("MOCKTAIL_ETC2_ENCODE_BUDGET",
-                          config.smooth_texture_loading() ? "1" : "0",
-                          error) &&
+                          config.smooth_texture_loading() ? "1" : "0", error) &&
       SetEnvironmentValue("MOCKTAIL_ASSET_OVERLAY",
                           config.asset_overlay() ? "1" : "0", error) &&
       SetEnvironmentValue("MOCKTAIL_TEXTURE_OVERRIDES",
                           config.texture_overrides() ? "1" : "0", error) &&
-      SetEnvironmentValue("MOCKTAIL_PRESENT_MODE", config.present_mode(), error) &&
+      SetEnvironmentValue("MOCKTAIL_PRESENT_MODE", config.present_mode(),
+                          error) &&
       SetEnvironmentValue(
           "MOCKTAIL_MULTITHREADED_RENDERING",
           config.performance().multithreaded_rendering ? "1" : "0", error) &&
@@ -1511,18 +1522,18 @@ bool ExportRuntimeConfigEnvironment(const RuntimeConfig& config,
                           config.use_system_proxy() ? "1" : "0", error) &&
       SetEnvironmentValue("MOCKTAIL_DISCORD_RPC_ENABLED",
                           config.discord_rpc().enabled ? "1" : "0", error) &&
-      SetEnvironmentValue(
-          "MOCKTAIL_DISCORD_RPC_SHOW_PLACE_NAME",
-          config.discord_rpc().show_place_name ? "1" : "0", error) &&
-      SetEnvironmentValue(
-          "MOCKTAIL_DISCORD_RPC_SHOW_ELAPSED_TIME",
-          config.discord_rpc().show_elapsed_time ? "1" : "0", error) &&
+      SetEnvironmentValue("MOCKTAIL_DISCORD_RPC_SHOW_PLACE_NAME",
+                          config.discord_rpc().show_place_name ? "1" : "0",
+                          error) &&
+      SetEnvironmentValue("MOCKTAIL_DISCORD_RPC_SHOW_ELAPSED_TIME",
+                          config.discord_rpc().show_elapsed_time ? "1" : "0",
+                          error) &&
       SetEnvironmentValue("MOCKTAIL_DISCORD_RPC_JOIN_ENABLED",
                           config.discord_rpc().join_enabled ? "1" : "0",
                           error) &&
-      SetEnvironmentValue(
-          "MOCKTAIL_DISCORD_RPC_PUBLIC_SERVERS_ONLY",
-          config.discord_rpc().public_servers_only ? "1" : "0", error) &&
+      SetEnvironmentValue("MOCKTAIL_DISCORD_RPC_PUBLIC_SERVERS_ONLY",
+                          config.discord_rpc().public_servers_only ? "1" : "0",
+                          error) &&
       SetEnvironmentValue("MOCKTAIL_DISCORD_RPC_JOIN_BUTTON_LABEL",
                           config.discord_rpc().join_button_label, error) &&
       SetEnvironmentValue("MOCKTAIL_DISCORD_APPLICATION_ID",

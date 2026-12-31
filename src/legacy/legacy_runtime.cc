@@ -1909,10 +1909,12 @@ void ApplyLiveConfig(
   const auto& capabilities = after.input_capabilities();
   if (input != nullptr) {
     input->SetRawMouseEnabled(capabilities.raw_mouse);
+    input->SetAntiAfk(capabilities.anti_afk);
     input->SetGamepadStickDeadzone(
         static_cast<float>(capabilities.controller_deadzone) / 100.0F);
-    std::fprintf(stderr, "  [live] raw_mouse=%d stick_deadzone=%d%%\n",
-                 capabilities.raw_mouse ? 1 : 0,
+    std::fprintf(stderr,
+                 "  [live] raw_mouse=%d anti_afk=%d stick_deadzone=%d%%\n",
+                 capabilities.raw_mouse ? 1 : 0, capabilities.anti_afk ? 1 : 0,
                  capabilities.controller_deadzone);
   }
   if (after.window().title != before.window().title) {
@@ -6641,6 +6643,7 @@ int mocktail::legacy::Run(const runtime::CommandLineOptions& options,
           std::make_shared<mocktail::runtime::RobloxWindowInputRuntime>(
               input_environment, input_symbols);
       window_input_runtime->SetRawMouseEnabled(input_capabilities.raw_mouse);
+      window_input_runtime->SetAntiAfk(input_capabilities.anti_afk);
       window_input_runtime->SetGamepadStickDeadzone(
           static_cast<float>(input_capabilities.controller_deadzone) / 100.0F);
       std::fprintf(stderr, "[gamepad] stick deadzone %d%%\n",
@@ -6787,6 +6790,7 @@ int mocktail::legacy::Run(const runtime::CommandLineOptions& options,
       // Inert in non-VR builds or while no OpenXR controller layer is active.
       if (window_input_runtime != nullptr) {
         window_input_runtime->DrainXrControllers();
+        window_input_runtime->KeepActive();
       }
       game_surface_events_completed = drain_game_surface_events();
       const uint64_t fps_after_sdl_ns = fps_trace ? MonotonicNanos() : 0;

@@ -432,6 +432,28 @@ TEST_F(RobloxInputRouterTest,
 constexpr platform::WindowResizedEvent kFractionalScalingViewport{
     1624, 811, 1624, 811, 1.145833F};
 
+TEST_F(RobloxInputRouterTest, AntiAfkTapsScrollLockOnlyAfterTenIdleMinutes) {
+  using std::chrono::minutes;
+  const auto start = std::chrono::steady_clock::now();
+  EXPECT_FALSE(router_.NudgeIfIdle(start + minutes(30)));
+
+  router_.SetAntiAfk(true);
+  EXPECT_FALSE(router_.NudgeIfIdle(start + minutes(9)));
+  EXPECT_TRUE(probe_.keys.empty());
+
+  (void)router_.HandleEvent(Event(platform::WindowFocusEvent{false}));
+  ASSERT_TRUE(router_.NudgeIfIdle(start + minutes(11)));
+  ASSERT_EQ(probe_.keys.size(), 2U);
+  EXPECT_TRUE(probe_.keys[0].pressed);
+  EXPECT_FALSE(probe_.keys[1].pressed);
+  EXPECT_EQ(probe_.keys[0].key_code,
+            MapSdlKeyToAndroid(SDL_SCANCODE_SCROLLLOCK).key_code);
+  EXPECT_FALSE(router_.Snapshot().focused);
+
+  EXPECT_FALSE(router_.NudgeIfIdle(start + minutes(20)));
+  EXPECT_TRUE(router_.NudgeIfIdle(start + minutes(22)));
+}
+
 TEST_F(RobloxInputRouterTest, ScalesLookDeltasUnlessRawMouseIsEnabled) {
   ASSERT_EQ(router_.HandleEvent(Event(kFractionalScalingViewport)).state,
             RobloxInputDispatchState::kStateUpdated);
