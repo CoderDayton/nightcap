@@ -1,12 +1,14 @@
 #ifndef NIGHTCAP_OVERLAY_INPUT_KEYS_OVERLAY_H_
 #define NIGHTCAP_OVERLAY_INPUT_KEYS_OVERLAY_H_
 
+#include <array>
 #include <condition_variable>
 #include <cstdint>
 #include <memory>
 #include <mutex>
 #include <optional>
 #include <thread>
+#include <variant>
 
 #include "overlay/input/feed.h"
 #include "overlay/input/motion.h"
@@ -21,19 +23,20 @@ struct KeysSettings {
   KeyStyle style = KeyStyle::kKeycaps;
   KeyPreset preset = KeyPreset::kAction;
   MouseParts mouse = MouseParts::kMovement;
+  Device device = Device::kAuto;
+  std::optional<PadKind> controller;  // the one in use, unless set
   friend bool operator==(const KeysSettings& a, const KeysSettings& b) {
-    return a.on == b.on &&
-           a.style == b.style &&
-           a.preset == b.preset &&
-           a.mouse == b.mouse;
+    return a.on == b.on && a.style == b.style && a.preset == b.preset &&
+           a.mouse == b.mouse && a.device == b.device &&
+           a.controller == b.controller;
   }
   friend bool operator!=(const KeysSettings& a, const KeysSettings& b) {
     return !(a == b);
   }
 };
 
-// The keys and mouse the player presses. A thread of its own draws the picture,
-// and sleeps until that has to change.
+// The keys and mouse the player presses, or their controller. A thread of its
+// own draws the picture, and sleeps until that has to change.
 class KeysOverlay {
  public:
   KeysOverlay(std::shared_ptr<Stack> stack, TextDrawer text);
@@ -47,7 +50,15 @@ class KeysOverlay {
 
  private:
   void Run();
+  // One per device, so switching between them redraws nothing.
+  struct Drawn {
+    std::optional<std::variant<KeysLook, PadLook>> look;
+    ItemLayer layer{Item::kKeys, {}};
+  };
+
   void Refresh(const KeysSettings& settings, bool in_game);
+  void Draw(Drawn& drawn, const KeysLook& look);
+  void Draw(Drawn& drawn, const PadLook& look);
   void Wake();
   void Stop();
 
@@ -68,9 +79,7 @@ class KeysOverlay {
   std::thread worker_;
 
   // Only the worker's.
-  std::optional<KeysLook> drawn_;
-  std::shared_ptr<LiveKeys> live_;
-  ItemLayer layer_{Item::kKeys, {}};
+  std::array<Drawn, 2> drawn_;  // the keys, then the controller
   Slot slot_;
   std::uint64_t last_id_ = 0;
 };

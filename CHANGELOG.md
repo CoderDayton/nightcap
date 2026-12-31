@@ -5,6 +5,16 @@ Release notes on GitHub are taken from the matching section here.
 
 ## [Unreleased]
 
+### Added
+
+- **Controller overlay:** the keys and mouse overlay turns into an Xbox or PlayStation controller when you use
+  one, and back when you use the keyboard or mouse. Device and Controller picture in Settings let you pick
+  instead.
+
+### Fixed
+
+- Controllers plugged in while the game is open now work when it runs in a network namespace of its own.
+
 ### Performance
 
 - Textures load about 45% faster on NVIDIA and other graphics cards without ETC2, and solid textures look

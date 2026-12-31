@@ -1,6 +1,7 @@
 #include "mocktail/platform/sdl_gamepad_manager.h"
 
 #include <SDL3/SDL_init.h>
+#include <SDL3/SDL_hints.h>
 #include <SDL3/SDL_timer.h>
 
 #include <cstdio>
@@ -45,6 +46,9 @@ Status SdlGamepadManager::Initialize(void* context, EventFn emit) {
     return Status::Error(StatusCode::kFailedPrecondition,
                          "gamepad owner is already initialized or has no sink");
   }
+  // udev's announcements don't reach other network namespaces; watching
+  // /dev/input works in all of them.
+  SDL_SetHint("SDL_JOYSTICK_DISABLE_UDEV", "1");
   if (!SDL_InitSubSystem(SDL_INIT_GAMEPAD)) {
     return Status::Error(
         StatusCode::kPlatformError,

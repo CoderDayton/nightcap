@@ -203,7 +203,8 @@ bool SameOverlay(const OverlayConfig& a, const OverlayConfig& b) {
          a.update_interval_ms == b.update_interval_ms &&
          a.edit_key == b.edit_key && a.keys == b.keys &&
          a.keys_style == b.keys_style && a.keys_preset == b.keys_preset &&
-         a.keys_mouse == b.keys_mouse;
+         a.keys_mouse == b.keys_mouse && a.keys_device == b.keys_device &&
+         a.keys_controller == b.keys_controller;
 }
 
 }
@@ -289,6 +290,8 @@ std::optional<OverlayConfig> OverlayConfigReloader::Reload(
   take_changed(&OverlayConfig::keys_style);
   take_changed(&OverlayConfig::keys_preset);
   take_changed(&OverlayConfig::keys_mouse);
+  take_changed(&OverlayConfig::keys_device);
+  take_changed(&OverlayConfig::keys_controller);
   seen_ = *read;
   if (SameOverlay(next, current)) {
     return std::nullopt;

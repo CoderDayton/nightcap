@@ -20,6 +20,8 @@ constexpr std::array<std::string_view, 3> kPresets = {"Movement", "Action",
                                                       "Full"};
 constexpr std::array<std::string_view, 3> kMouse = {"Off", "Clicks",
                                                     "Movement"};
+constexpr std::array<std::string_view, 3> kDevices = {"Auto", "Keys",
+                                                      "Controller"};
 
 template <typename Value>
 Choice ChoiceOf(std::string_view label,
@@ -131,7 +133,8 @@ std::vector<Choice> Switches::Choices(Item item) const {
     case Item::kKeys:
       return {ChoiceOf("Style", kStyles, wanted_.keys_style),
               ChoiceOf("Keys", kPresets, wanted_.keys_preset),
-              ChoiceOf("Mouse", kMouse, wanted_.keys_mouse)};
+              ChoiceOf("Mouse", kMouse, wanted_.keys_mouse),
+              ChoiceOf("Device", kDevices, wanted_.keys_device)};
   }
   return {};
 }
@@ -158,6 +161,7 @@ void Switches::Choose(Item item, std::size_t choice, std::size_t option) {
     if (choice == 0) config.keys_style = static_cast<KeyStyle>(option);
     if (choice == 1) config.keys_preset = static_cast<KeyPreset>(option);
     if (choice == 2) config.keys_mouse = static_cast<MouseParts>(option);
+    if (choice == 3) config.keys_device = static_cast<Device>(option);
   });
 }
 
@@ -167,6 +171,12 @@ KeysSettings KeysFrom(const Config& config) {
   keys.style = config.keys_style;
   keys.preset = config.keys_preset;
   keys.mouse = config.keys_mouse;
+  keys.device = config.keys_device;
+  if (config.keys_controller == Controller::kXbox) {
+    keys.controller = PadKind::kXbox;
+  } else if (config.keys_controller == Controller::kPlayStation) {
+    keys.controller = PadKind::kPlayStation;
+  }
   return keys;
 }
 
@@ -190,6 +200,8 @@ ConfigEdits EditsBetween(const Config& before, const Config& after) {
        before.keys_preset, after.keys_preset);
   name("overlay.keys_mouse", mocktail::runtime::kOverlayKeyMouse,
        before.keys_mouse, after.keys_mouse);
+  name("overlay.keys_device", mocktail::runtime::kOverlayKeyDevices,
+       before.keys_device, after.keys_device);
   return edits;
 }
 

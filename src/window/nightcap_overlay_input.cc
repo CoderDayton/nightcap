@@ -37,7 +37,7 @@ bool IsText(const SDL_Event& event) {
 // it looks in use.
 void Show(const SDL_Event& event, bool typing, bool editing) {
   const auto feed = CurrentFeed();
-  if (feed == nullptr || !feed->watching()) return;
+  if (feed == nullptr) return;
   if (IsKey(event)) {
     if (!event.key.repeat) {
       feed->Press(static_cast<std::uint32_t>(event.key.scancode),
@@ -194,7 +194,7 @@ std::vector<platform::PlatformEvent> NightcapOverlayInput::ReleaseHeld() {
 
 void NightcapOverlayInput::ShowMotion(float x, float y) {
   const auto feed = CurrentFeed();
-  if (feed != nullptr && feed->watching()) feed->Move(x, y);
+  if (feed != nullptr) feed->Move(x, y);
 }
 
 void NightcapOverlayInput::LetGo() {

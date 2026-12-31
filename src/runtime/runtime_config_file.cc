@@ -258,6 +258,8 @@ bool ValidateAndMap(const ValueMap& yaml, ValueMap* environment,
       "overlay.keys_style",
       "overlay.keys_preset",
       "overlay.keys_mouse",
+      "overlay.keys_device",
+      "overlay.keys_controller",
       "compatibility.desktop_playability",
       "network.use_system_proxy",
       "network.proxy_host",
@@ -592,6 +594,13 @@ bool ValidateAndMap(const ValueMap& yaml, ValueMap* environment,
       !overlay_choice("overlay.keys_mouse", "NIGHTCAP_OVERLAY_KEYS_MOUSE",
                       named(kOverlayKeyMouse),
                       "off, clicks, or movement") ||
+      !overlay_choice("overlay.keys_device", "NIGHTCAP_OVERLAY_KEYS_DEVICE",
+                      named(kOverlayKeyDevices),
+                      "auto, keys, or controller") ||
+      !overlay_choice("overlay.keys_controller",
+                      "NIGHTCAP_OVERLAY_KEYS_CONTROLLER",
+                      named(kOverlayKeyControllers),
+                      "auto, xbox, or playstation") ||
       !overlay_choice("overlay.edit_key", "NIGHTCAP_OVERLAY_EDIT_KEY",
                       &ParseOverlayEditKey,
                       "off, or a key or mouse button such as f8, left_alt, or "
@@ -1443,6 +1452,14 @@ bool ExportRuntimeConfigEnvironment(const RuntimeConfig& config,
           "NIGHTCAP_OVERLAY_KEYS_MOUSE",
           std::string(NameFor(kOverlayKeyMouse, config.overlay().keys_mouse)),
           error) &&
+      SetEnvironmentValue("NIGHTCAP_OVERLAY_KEYS_DEVICE",
+                          std::string(NameFor(kOverlayKeyDevices,
+                                              config.overlay().keys_device)),
+                          error) &&
+      SetEnvironmentValue("NIGHTCAP_OVERLAY_KEYS_CONTROLLER",
+                          std::string(NameFor(kOverlayKeyControllers,
+                                              config.overlay().keys_controller)),
+                          error) &&
       SetEnvironmentValue("MOCKTAIL_WIN_WIDTH",
                           std::to_string(config.window().width), error) &&
       SetEnvironmentValue("MOCKTAIL_WIN_HEIGHT",

@@ -9,6 +9,7 @@
 #include <string_view>
 #include <vector>
 
+#include "overlay/input/feed.h"
 #include "overlay/input/style.h"
 #include "runtime/device_profile.h"
 #include "runtime/environment.h"
@@ -108,6 +109,9 @@ struct OverlayConfig {
       nightcap::overlay::KeyPreset::kAction;
   nightcap::overlay::MouseParts keys_mouse =
       nightcap::overlay::MouseParts::kMovement;
+  nightcap::overlay::Device keys_device = nightcap::overlay::Device::kAuto;
+  nightcap::overlay::Controller keys_controller =
+      nightcap::overlay::Controller::kAuto;
   int edit_key = 65;  // F8, as runtime/bindable_keys.h numbers it; 0 is none
   bool valid = true;
 };
@@ -133,6 +137,16 @@ inline constexpr ConfigName<nightcap::overlay::MouseParts> kOverlayKeyMouse[] =
     {{nightcap::overlay::MouseParts::kOff, "off"},
      {nightcap::overlay::MouseParts::kClicks, "clicks"},
      {nightcap::overlay::MouseParts::kMovement, "movement"}};
+
+inline constexpr ConfigName<nightcap::overlay::Device> kOverlayKeyDevices[] = {
+    {nightcap::overlay::Device::kAuto, "auto"},
+    {nightcap::overlay::Device::kKeys, "keys"},
+    {nightcap::overlay::Device::kController, "controller"}};
+inline constexpr ConfigName<nightcap::overlay::Controller>
+    kOverlayKeyControllers[] = {
+        {nightcap::overlay::Controller::kAuto, "auto"},
+        {nightcap::overlay::Controller::kXbox, "xbox"},
+        {nightcap::overlay::Controller::kPlayStation, "playstation"}};
 
 template <typename Value, std::size_t kCount>
 std::optional<Value> ValueNamed(const ConfigName<Value> (&names)[kCount],
