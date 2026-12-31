@@ -183,6 +183,12 @@ bool ShouldShowLauncher(const LauncherGate& gate) {
          !gate.skip_requested && !gate.open_game_directly;
 }
 
+bool ShouldStartInTray(const LauncherGate& gate) {
+  return gate.run_mode && !gate.headless && !gate.force_run_latest &&
+         !gate.isolated_canary && !gate.from_launcher &&
+         gate.minimizes_after_play && !ShouldShowLauncher(gate);
+}
+
 void AddSkipLauncher(std::vector<std::string>* environment,
                      char* const* inherited) {
   const std::string prefix = std::string(kSkipLauncherVariable) + "=";

@@ -145,6 +145,24 @@ TEST(LauncherTest, ShowsOnlyForAPlainStart) {
   EXPECT_FALSE(ShouldShowLauncher(settings));
 }
 
+TEST(LauncherTest, GameStartedAroundTheLauncherGetsATrayIcon) {
+  LauncherGate link;
+  link.has_link = true;
+  EXPECT_FALSE(ShouldStartInTray(link));
+  link.minimizes_after_play = true;
+  EXPECT_TRUE(ShouldStartInTray(link));
+  link.from_launcher = true;
+  EXPECT_FALSE(ShouldStartInTray(link));
+
+  LauncherGate plain;
+  plain.minimizes_after_play = true;
+  EXPECT_FALSE(ShouldStartInTray(plain));
+  plain.play = true;
+  EXPECT_TRUE(ShouldStartInTray(plain));
+  plain.headless = true;
+  EXPECT_FALSE(ShouldStartInTray(plain));
+}
+
 TEST(LauncherTest, RestartSkipsTheLauncherAndKeepsTheEnvironment) {
   std::vector<std::string> environment = {"HOME=/home/a",
                                           "NIGHTCAP_SKIP_LAUNCHER=0"};
