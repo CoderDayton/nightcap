@@ -3090,8 +3090,9 @@ gboolean OnTrayCopySettled(gpointer user_data) {
   return G_SOURCE_REMOVE;
 }
 
-void HideLauncher(SettingsWindow* window) {
-  if (window->tray != nullptr) return;
+// False, with the window left as it is, when there is no tray.
+bool MoveToTray(SettingsWindow* window) {
+  if (window->tray != nullptr) return true;
   nightcap::ui::TrayOptions options;
   options.title = "Nightcap";
   options.bus_name = TrayBusName(window->instance_lock);
@@ -3144,11 +3145,13 @@ void HideLauncher(SettingsWindow* window) {
   };
   window->tray = nightcap::ui::TrayIcon::Show(std::move(options));
   g_clear_object(&picture);
-  if (window->tray != nullptr) {
-    gtk_widget_set_visible(window->widget, FALSE);
-  } else {
-    gtk_window_minimize(GTK_WINDOW(window->widget));
-  }
+  if (window->tray == nullptr) return false;
+  gtk_widget_set_visible(window->widget, FALSE);
+  return true;
+}
+
+void HideLauncher(SettingsWindow* window) {
+  if (!MoveToTray(window)) gtk_window_minimize(GTK_WINDOW(window->widget));
 }
 
 nightcap::ui::AfterPlay AfterPlayChoice(const SettingsWindow& window) {
@@ -3579,6 +3582,12 @@ void OnDiscardTextResponse(AdwAlertDialog*, const char* response,
 gboolean OnCloseRequest(GtkWindow*, gpointer user_data) {
   auto* window = static_cast<SettingsWindow*>(user_data);
   SaveStepped(window);
+  // Opened from the tray mid-game, closing puts it back. Wayland never reports
+  // a minimize, and the tray's own Close Launcher arrives with the tray up.
+  if (window->tray == nullptr && (window->game.starting() || window->game.running()) &&
+      AfterPlayChoice(*window) == nightcap::ui::AfterPlay::kMinimize && MoveToTray(window)) {
+    return TRUE;
+  }
   const Row* edited = nullptr;
   for (const Row& row : window->rows) {
     if (TextEdited(row)) {

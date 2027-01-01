@@ -5,6 +5,7 @@ Release notes on GitHub are taken from the matching section here.
 
 ## [Unreleased]
 
+- With Minimize to tray on, closing the launcher while you play puts it back in the tray.
 - With a proxy on your own PC, a tool behind it that needs to read the game now can, however you opened
   the game.
 - A proxy tool that closes the game and opens it again no longer leaves a "Roblox closed unexpectedly"
