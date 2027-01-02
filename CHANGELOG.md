@@ -5,7 +5,11 @@ Release notes on GitHub are taken from the matching section here.
 
 ## [Unreleased]
 
+- The tray icon now shows for as long as the launcher is running, open or hidden, and comes back after the
+  tray restarts. Opening Nightcap again, while you play too, brings up that launcher instead of starting
+  another one with its own icon or saying Nightcap is already running.
 - With Minimize to tray on, closing the launcher while you play puts it back in the tray.
+- The tray's Close Launcher now closes a launcher that started in the tray, instead of opening it.
 - With a proxy on your own PC, a tool behind it that needs to read the game now can, however you opened
   the game.
 - A proxy tool that closes the game and opens it again no longer leaves a "Roblox closed unexpectedly"

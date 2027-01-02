@@ -29,6 +29,8 @@ struct TrayOptions {
   GdkTexture* picture = nullptr;
   std::vector<TrayItem> menu;
   std::function<void(const std::string& activation_token)> open;
+  std::function<void(const std::string& activation_token)> open_settings;
+  // The tray stopped. The icon returns when it does.
   std::function<void()> tray_gone;
 };
 
@@ -53,7 +55,11 @@ class TrayIcon {
   static GVariant* OnProperty(GDBusConnection*, const char* sender, const char* path,
                               const char* interface, const char* property, GError** error,
                               gpointer user_data);
+  static void OnTrayBack(GDBusConnection*, const char* name, const char* owner,
+                         gpointer user_data);
   static void OnTrayGone(GDBusConnection*, const char* name, gpointer user_data);
+
+  bool Register(GError** error);
 
   GVariant* MenuItemProperties(int id) const;
   GVariant* MenuLayout() const;
@@ -64,11 +70,13 @@ class TrayIcon {
   GDBusNodeInfo* interfaces_ = nullptr;
   std::vector<guint> objects_;
   guint watch_ = 0;
+  bool registered_ = false;
   std::uint32_t menu_revision_ = 1;
   std::string activation_token_;
 };
 
-bool RaiseFromTray(const std::string& bus_name, const std::string& activation_token);
+bool RaiseFromTray(const std::string& bus_name, const std::string& activation_token,
+                   bool settings);
 
 }  // namespace nightcap::ui
 

@@ -33,6 +33,8 @@ constexpr char kInterfaces[] = R"xml(<node>
   <method name="Activate"><arg type="i" direction="in"/><arg type="i" direction="in"/></method>
   <method name="SecondaryActivate"><arg type="i" direction="in"/><arg type="i" direction="in"/></method>
   <method name="Scroll"><arg type="i" direction="in"/><arg type="s" direction="in"/></method>
+  <!-- Nightcap's own, for a second start with settings asked for. -->
+  <method name="ShowSettings"/>
 </interface>
 <interface name="com.canonical.dbusmenu">
   <property name="Version" type="u" access="read"/>
@@ -147,22 +149,28 @@ std::unique_ptr<TrayIcon> TrayIcon::Show(TrayOptions options) {
     if (object == 0) return failed("its object was refused");
     tray->objects_.push_back(object);
   }
+  if (!tray->Register(&error)) return failed("the tray refused it");
   GVariant* reply = g_dbus_connection_call_sync(
-      tray->bus_, kWatcher, kWatcherPath, kWatcher, "RegisterStatusNotifierItem",
-      g_variant_new("(s)", g_dbus_connection_get_unique_name(tray->bus_)), nullptr,
-      G_DBUS_CALL_FLAGS_NONE, kCallTimeoutMs, nullptr, &error);
-  if (reply == nullptr) return failed("the tray refused it");
-  g_variant_unref(reply);
-  reply = g_dbus_connection_call_sync(
       tray->bus_, "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus",
       "RequestName",
       g_variant_new("(su)", tray->options_.bus_name.c_str(), G_BUS_NAME_OWNER_FLAGS_DO_NOT_QUEUE),
       nullptr, G_DBUS_CALL_FLAGS_NONE, kCallTimeoutMs, nullptr, nullptr);
   if (reply != nullptr) g_variant_unref(reply);
   tray->watch_ =
-      g_bus_watch_name_on_connection(tray->bus_, kWatcher, G_BUS_NAME_WATCHER_FLAGS_NONE, nullptr,
-                                     OnTrayGone, tray.get(), nullptr);
+      g_bus_watch_name_on_connection(tray->bus_, kWatcher, G_BUS_NAME_WATCHER_FLAGS_NONE,
+                                     OnTrayBack, OnTrayGone, tray.get(), nullptr);
   return tray;
+}
+
+bool TrayIcon::Register(GError** error) {
+  GVariant* reply = g_dbus_connection_call_sync(
+      bus_, kWatcher, kWatcherPath, kWatcher, "RegisterStatusNotifierItem",
+      g_variant_new("(s)", g_dbus_connection_get_unique_name(bus_)), nullptr,
+      G_DBUS_CALL_FLAGS_NONE, kCallTimeoutMs, nullptr, error);
+  if (reply == nullptr) return false;
+  g_variant_unref(reply);
+  registered_ = true;
+  return true;
 }
 
 TrayIcon::~TrayIcon() {
@@ -275,10 +283,9 @@ void TrayIcon::OnMethod(GDBusConnection*, const char*, const char*, const char*,
 
   // Copied out: the callback may destroy `tray`.
   std::function<void()> run;
-  if (method == "Activate") {
-    run = [open = tray->options_.open, token = std::exchange(tray->activation_token_, {})] {
-      open(token);
-    };
+  if (method == "Activate" || method == "ShowSettings") {
+    run = [open = method == "Activate" ? tray->options_.open : tray->options_.open_settings,
+           token = std::exchange(tray->activation_token_, {})] { open(token); };
   } else if (method == "Event") {
     int id = 0;
     const char* event = nullptr;
@@ -317,12 +324,21 @@ GVariant* TrayIcon::OnProperty(GDBusConnection*, const char*, const char*, const
   return nullptr;
 }
 
+// A restarted tray has forgotten every icon.
+void TrayIcon::OnTrayBack(GDBusConnection*, const char*, const char*, gpointer user_data) {
+  auto* tray = static_cast<TrayIcon*>(user_data);
+  if (!tray->registered_) tray->Register(nullptr);
+}
+
 void TrayIcon::OnTrayGone(GDBusConnection*, const char*, gpointer user_data) {
-  const std::function<void()> gone = static_cast<TrayIcon*>(user_data)->options_.tray_gone;
+  auto* tray = static_cast<TrayIcon*>(user_data);
+  tray->registered_ = false;
+  const std::function<void()> gone = tray->options_.tray_gone;
   gone();
 }
 
-bool RaiseFromTray(const std::string& bus_name, const std::string& activation_token) {
+bool RaiseFromTray(const std::string& bus_name, const std::string& activation_token,
+                   bool settings) {
   GDBusConnection* bus = g_bus_get_sync(G_BUS_TYPE_SESSION, nullptr, nullptr);
   if (bus == nullptr) return false;
   const auto call = [&](const char* method, GVariant* parameters) {
@@ -335,7 +351,8 @@ bool RaiseFromTray(const std::string& bus_name, const std::string& activation_to
   };
   const bool raised =
       call("ProvideXdgActivationToken", g_variant_new("(s)", activation_token.c_str())) &&
-      call("Activate", g_variant_new("(ii)", 0, 0));
+      (settings ? call("ShowSettings", nullptr)
+                : call("Activate", g_variant_new("(ii)", 0, 0)));
   g_object_unref(bus);
   return raised;
 }

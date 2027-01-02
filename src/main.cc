@@ -819,10 +819,11 @@ void RunLauncher(const mocktail::runtime::CommandLineOptions& options, int argc,
   const bool show = nightcap::launcher::ShouldShowLauncher(gate);
   const bool tray = nightcap::launcher::ShouldStartInTray(gate);
   if (!show && !tray) return;
-  // A second start only reaches the "already running" message below.
-  if (mocktail::runtime::FindRunningInstance(
-          mocktail::runtime::CurrentUserInstanceLockPath())
-          .running) {
+  // Beside a running game only the window may open, which raises a launcher
+  // already there. Anything else reaches the "already running" message below.
+  if (!show && mocktail::runtime::FindRunningInstance(
+                   mocktail::runtime::CurrentUserInstanceLockPath())
+                   .running) {
     return;
   }
   if (tray) {
