@@ -14,6 +14,7 @@ Release notes on GitHub are taken from the matching section here.
   the game.
 - A proxy tool that closes the game and opens it again no longer leaves a "Roblox closed unexpectedly"
   message behind.
+- Crosshairs, cursors and other small images are sharp instead of blurry.
 
 ## [0.7.4] - 2026-12-31
 
