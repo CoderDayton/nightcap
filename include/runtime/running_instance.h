@@ -76,11 +76,20 @@ bool RestartRunningInstance(const std::filesystem::path& lock_file,
 bool ReplaceProcess(const std::filesystem::path& program,
                     const LaunchCommand& command, std::string* error);
 
+// Waits until `timeout` for a process other than `dead` to take the lock, as
+// when a tool kills the game to start it again.
+bool WaitForReplacement(const std::filesystem::path& lock_file, pid_t dead,
+                        std::chrono::milliseconds timeout);
+
 // Marks an HTTPS_PROXY that Nightcap added, so the next start can drop it.
 inline constexpr char kNightcapProxyAddedVariable[] = "NIGHTCAP_PROXY_ADDED";
 
+// The port of a plain HTTP proxy on this computer, without a login.
+std::optional<std::uint16_t> LocalProxyPort(
+    const std::optional<NetworkProxyConfig>& proxy);
+
 // Some local proxies kill and relaunch a game whose starting environment lacks
-// their address. Adds a plain HTTP proxy on this computer to `environment`;
+// their address. Adds a LocalProxyPort() proxy to `environment`;
 // true when Nightcap has to start again with it.
 bool AddLocalProxy(const std::optional<NetworkProxyConfig>& proxy,
                    std::vector<std::string>* environment);

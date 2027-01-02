@@ -110,7 +110,10 @@ target_include_directories(mocktail_gles_text_overlay
   PUBLIC ${MOCKTAIL_PLATFORM_GRAPHICS_ROOT}/include
   PRIVATE ${MOCKTAIL_GLES3_INCLUDE_DIR}
 )
-target_link_libraries(mocktail_gles_text_overlay PUBLIC SDL3::SDL3)
+target_link_libraries(mocktail_gles_text_overlay
+  PUBLIC SDL3::SDL3
+  PRIVATE nightcap_overlay
+)
 target_compile_features(mocktail_gles_text_overlay PUBLIC cxx_std_17)
 mocktail_apply_compile_options(mocktail_gles_text_overlay)
 add_library(Mocktail::GlesTextOverlay ALIAS mocktail_gles_text_overlay)

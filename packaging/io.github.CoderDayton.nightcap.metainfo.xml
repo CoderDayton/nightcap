@@ -53,6 +53,16 @@
     <binary>mocktail</binary>
   </provides>
   <releases>
+    <release version="0.7.4" date="2026-12-31">
+      <description>
+        <ul>
+          <li>A keys, mouse and controller overlay you can move and resize in game.</li>
+          <li>A redesigned sidebar, and the FFlags page shows your flags right away.</li>
+          <li>Textures load faster on graphics cards without ETC2.</li>
+          <li>Anti-AFK, and fixes for a freeze after launch and the tray icon.</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.7.3" date="2026-12-24">
       <description>
         <ul>

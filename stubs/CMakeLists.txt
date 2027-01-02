@@ -105,6 +105,7 @@ add_library(stub_vulkan SHARED
   ${CMAKE_SOURCE_DIR}/src/graphics/etc2_gpu_decoder.cc
   ${CMAKE_SOURCE_DIR}/src/graphics/bc_decoder.cc
   ${CMAKE_SOURCE_DIR}/src/graphics/texture_override.cc
+  ${CMAKE_SOURCE_DIR}/src/overlay/layer_plan.cc
 )
 configure_stub(stub_vulkan "libvulkan.so")
 # Keep proc-address lookups bound to our wrappers even if the host Vulkan

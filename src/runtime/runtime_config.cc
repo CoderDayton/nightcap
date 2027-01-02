@@ -1,6 +1,7 @@
 // Modified by vii from komaruworld/mocktail. See README "About this fork".
 #include "runtime/runtime_config.h"
 
+#include "runtime/bindable_keys.h"
 #include "runtime/server_history.h"
 
 #include <algorithm>
@@ -189,6 +190,17 @@ std::optional<int> ParseOverlayLocationOffset(std::string_view value) {
   return parsed;
 }
 
+std::optional<int> ParseOverlayEditKey(std::string_view name) {
+  if (name == "off") return 0;
+  const auto* key = nightcap::runtime::FindKeyByName(name);
+  return key != nullptr ? std::optional<int>(key->code) : std::nullopt;
+}
+
+std::string_view OverlayEditKeyName(int key) {
+  const auto* found = nightcap::runtime::FindKeyByCode(key);
+  return found != nullptr ? found->name : "off";
+}
+
 std::optional<int> ParseControllerDeadzone(std::string_view value) {
   int parsed = 0;
   const char* end = value.data() + value.size();
@@ -283,6 +295,8 @@ RuntimeConfig RuntimeConfig::FromEnvironment(const Environment& environment) {
   config.use_libsecret_ = environment.GetOr("MOCKTAIL_USE_LIBSECRET", "0") == "1";
   config.open_game_directly_ =
       environment.GetOr("NIGHTCAP_OPEN_GAME_DIRECTLY", "0") == "1";
+  config.minimizes_after_play_ =
+      environment.GetOr("NIGHTCAP_AFTER_PLAY", "") == "minimize";
   config.close_on_leave_ =
       environment.GetOr("NIGHTCAP_CLOSE_ON_LEAVE", "0") == "1";
   config.launch_wrapper_ = environment.GetOr("NIGHTCAP_LAUNCH_WRAPPER", "");
@@ -310,7 +324,8 @@ RuntimeConfig RuntimeConfig::FromEnvironment(const Environment& environment) {
         std::pair{"NIGHTCAP_OVERLAY_LOCATION_FLAG",
                   &config.overlay_.location_flag},
         std::pair{"MOCKTAIL_OVERLAY_FPS", &config.overlay_.fps},
-        std::pair{"MOCKTAIL_OVERLAY_PING", &config.overlay_.ping}}) {
+        std::pair{"MOCKTAIL_OVERLAY_PING", &config.overlay_.ping},
+        std::pair{"NIGHTCAP_OVERLAY_KEYS", &config.overlay_.keys}}) {
     if (const std::optional<bool> shown = InputEnabled(environment, name)) {
       *field = *shown;
     }
@@ -328,6 +343,32 @@ RuntimeConfig RuntimeConfig::FromEnvironment(const Environment& environment) {
     config.overlay_.location_offset =
         parsed.value_or(config.overlay_.location_offset);
   }
+  const auto read_overlay = [&](std::string_view variable, auto parse,
+                                auto* field) {
+    const auto text = environment.Get(variable);
+    if (!text.has_value()) return;
+    const auto parsed = parse(*text);
+    config.overlay_.valid = config.overlay_.valid && parsed.has_value();
+    *field = parsed.value_or(*field);
+  };
+  const auto named = [](const auto& names) {
+    return [&names](std::string_view name) { return ValueNamed(names, name); };
+  };
+  read_overlay("NIGHTCAP_OVERLAY_UPDATE_INTERVAL_MS",
+               named(kOverlayUpdateIntervals),
+               &config.overlay_.update_interval_ms);
+  read_overlay("NIGHTCAP_OVERLAY_KEYS_STYLE", named(kOverlayKeyStyles),
+               &config.overlay_.keys_style);
+  read_overlay("NIGHTCAP_OVERLAY_KEYS_PRESET", named(kOverlayKeyPresets),
+               &config.overlay_.keys_preset);
+  read_overlay("NIGHTCAP_OVERLAY_KEYS_MOUSE", named(kOverlayKeyMouse),
+               &config.overlay_.keys_mouse);
+  read_overlay("NIGHTCAP_OVERLAY_KEYS_DEVICE", named(kOverlayKeyDevices),
+               &config.overlay_.keys_device);
+  read_overlay("NIGHTCAP_OVERLAY_KEYS_CONTROLLER",
+               named(kOverlayKeyControllers), &config.overlay_.keys_controller);
+  read_overlay("NIGHTCAP_OVERLAY_EDIT_KEY", &ParseOverlayEditKey,
+               &config.overlay_.edit_key);
   if (const auto servers = environment.Get("NIGHTCAP_SERVER_HISTORY");
       servers.has_value()) {
     config.server_history_ =
@@ -380,6 +421,11 @@ RuntimeConfig RuntimeConfig::FromEnvironment(const Environment& environment) {
           InputEnabled(environment, "MOCKTAIL_RAW_MOUSE");
       raw_mouse.has_value()) {
     config.input_capabilities_.raw_mouse = *raw_mouse;
+  }
+  if (const std::optional<bool> anti_afk =
+          InputEnabled(environment, "NIGHTCAP_ANTI_AFK");
+      anti_afk.has_value()) {
+    config.input_capabilities_.anti_afk = *anti_afk;
   }
   if (const std::optional<bool> system_cursor =
           InputEnabled(environment, "MOCKTAIL_SYSTEM_CURSOR");

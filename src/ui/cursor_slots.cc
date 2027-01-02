@@ -24,6 +24,8 @@ std::string_view FileName(CursorSlot slot) {
       return "ArrowCursor.png";
     case CursorSlot::kText:
       return "IBeamCursor.png";
+    case CursorSlot::kShiftLock:
+      return "MouseLockedCursor.png";
   }
   return {};
 }
@@ -76,6 +78,8 @@ std::string_view CursorSlotLabel(CursorSlot slot) {
       return "Pointer";
     case CursorSlot::kText:
       return "Text";
+    case CursorSlot::kShiftLock:
+      return "Shift Lock";
   }
   return {};
 }
@@ -83,6 +87,8 @@ std::string_view CursorSlotLabel(CursorSlot slot) {
 std::vector<std::filesystem::path> CursorFiles(
     const std::filesystem::path& overlay_dir, CursorSlot slot) {
   const std::filesystem::path textures = overlay_dir / "content" / "textures";
+  // Roblox has only the one path for the shift lock cursor.
+  if (slot == CursorSlot::kShiftLock) return {textures / FileName(slot)};
   return {textures / "Cursors" / "KeyboardMouse" / FileName(slot),
           textures / FileName(slot)};
 }

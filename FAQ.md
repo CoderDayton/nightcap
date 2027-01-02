@@ -15,9 +15,9 @@ included.
 By default Nightcap changes nothing inside Roblox's code. A few optional
 features change how the client looks, and they do it in memory while it runs:
 
-- A font picked in Settings → Appearance.
+- A font picked in Settings → Mods.
 - Custom assets (cursors and fonts from the asset folder).
-- System cursor and Desktop-drawn game cursor in Settings → Input.
+- System cursor and Desktop-drawn game cursor in Settings → Game.
 
 Each one first checks that the code matches the exact Roblox build it was made
 for, and does nothing if it doesn't. None of them give an advantage in a game.
@@ -183,6 +183,10 @@ that holds it. For mitmproxy on its default port:
 Older builds also need `"DFFlagHttpUseEmbeddedCaCerts": false` in
 **Advanced → FFlag overrides**. Without it Roblox ignores the bundle and shows
 a Connection Error.
+
+Some proxy tools need to read the game's memory. When the fixed or system proxy
+is on `127.0.0.1` without a login, Nightcap lets the program listening on that
+port, and only that program, read it.
 
 ## Can I run multiple Roblox instances?
 

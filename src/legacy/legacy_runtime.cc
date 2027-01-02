@@ -48,6 +48,7 @@
 #include "compat/bionic_abi_exports.h"
 #include "compat/bionic_prctl_runtime.h"
 #include "compat/bionic_pthread_create_runtime.h"
+#include "compat/bionic_local_proxy.h"
 #include "compat/bionic_socket_runtime.h"
 #include "compat/build_profile.h"
 #include "compat/elf_build_id.h"
@@ -84,6 +85,7 @@
 #include "runtime/roblox_cookie_store.h"
 #include "runtime/roblox_cursor_hook.h"
 #include "runtime/roblox_http_failure_body_hook.h"
+#include "runtime/roblox_small_texture_hook.h"
 #include "runtime/roblox_app_lifecycle.h"
 #include "runtime/roblox_capability_resolver.h"
 #include "runtime/roblox_platform_web_symbols.h"
@@ -1909,10 +1911,12 @@ void ApplyLiveConfig(
   const auto& capabilities = after.input_capabilities();
   if (input != nullptr) {
     input->SetRawMouseEnabled(capabilities.raw_mouse);
+    input->SetAntiAfk(capabilities.anti_afk);
     input->SetGamepadStickDeadzone(
         static_cast<float>(capabilities.controller_deadzone) / 100.0F);
-    std::fprintf(stderr, "  [live] raw_mouse=%d stick_deadzone=%d%%\n",
-                 capabilities.raw_mouse ? 1 : 0,
+    std::fprintf(stderr,
+                 "  [live] raw_mouse=%d anti_afk=%d stick_deadzone=%d%%\n",
+                 capabilities.raw_mouse ? 1 : 0, capabilities.anti_afk ? 1 : 0,
                  capabilities.controller_deadzone);
   }
   if (after.window().title != before.window().title) {
@@ -2008,6 +2012,16 @@ void InstallHttpFailureBodyHook(uintptr_t base) {
   }
 }
 
+void InstallSmallTextureHook(uintptr_t base) {
+  std::string error;
+  if (!mocktail::runtime::InstallNightcapSmallTextureHook(base, &error)) {
+    std::cerr << "  [texture] small images may be blurry with this Roblox "
+                 "version: "
+              << error << '\n'
+              << std::flush;
+  }
+}
+
 extern "C" void mocktail_before_soinfo_constructors(const char* realpath,
                                                     uintptr_t base) {
   if (realpath == nullptr || std::strstr(realpath, "libroblox.so") == nullptr ||
@@ -2017,6 +2031,7 @@ extern "C" void mocktail_before_soinfo_constructors(const char* realpath,
 
   g_libroblox_base = base;
   InstallCursorHooks(base);
+  InstallSmallTextureHook(base);
   InstallHttpFailureBodyHook(base);
   DisableOverlaidAssetMappings(base);
   g_mocktail_abort_libroblox_base = base;
@@ -4573,9 +4588,21 @@ int mocktail::legacy::Run(const runtime::CommandLineOptions& options,
   }
   mocktail::runtime::ServerMonitor server_monitor;
   server_monitor.Start();
-  mocktail::runtime::ServerInfoOverlay server_info(
-      server_monitor, runtime_config.overlay(),
-      CurrentRuntimePaths().config_file(), dependencies.overlay_baseline());
+  mocktail::runtime::ServerInfoOverlay::Options overlay_options;
+  overlay_options.config = runtime_config.overlay();
+  overlay_options.config_file = CurrentRuntimePaths().config_file();
+  overlay_options.baseline = dependencies.overlay_baseline();
+  overlay_options.places_file =
+      CurrentRuntimePaths().state_root() / "overlay.json";
+  for (const nightcap::session::PastServer& server :
+       nightcap::session::ReadServerHistory(nightcap::session::ServerHistoryFile(
+           CurrentRuntimePaths().state_root()))) {
+    if (server.region.empty()) continue;
+    overlay_options.last_place = server.region;
+    break;
+  }
+  mocktail::runtime::ServerInfoOverlay server_info(server_monitor,
+                                                   std::move(overlay_options));
   if (!runtime_config.headless()) {
     server_info.Start();
   }
@@ -5169,6 +5196,8 @@ int mocktail::legacy::Run(const runtime::CommandLineOptions& options,
   RegisterBionicPathWrappers();
   linker::RegisterSymbol("prctl",
                          reinterpret_cast<void*>(mocktail_bionic_prctl));
+  linker::RegisterSymbol("connect",
+                         reinterpret_cast<void*>(nightcap_bionic_connect));
   linker::RegisterSymbol(
       "setsockopt", reinterpret_cast<void*>(mocktail_bionic_setsockopt));
   linker::RegisterSymbol("sendmsg",
@@ -6629,6 +6658,7 @@ int mocktail::legacy::Run(const runtime::CommandLineOptions& options,
           std::make_shared<mocktail::runtime::RobloxWindowInputRuntime>(
               input_environment, input_symbols);
       window_input_runtime->SetRawMouseEnabled(input_capabilities.raw_mouse);
+      window_input_runtime->SetAntiAfk(input_capabilities.anti_afk);
       window_input_runtime->SetGamepadStickDeadzone(
           static_cast<float>(input_capabilities.controller_deadzone) / 100.0F);
       std::fprintf(stderr, "[gamepad] stick deadzone %d%%\n",
@@ -6775,6 +6805,7 @@ int mocktail::legacy::Run(const runtime::CommandLineOptions& options,
       // Inert in non-VR builds or while no OpenXR controller layer is active.
       if (window_input_runtime != nullptr) {
         window_input_runtime->DrainXrControllers();
+        window_input_runtime->KeepActive();
       }
       game_surface_events_completed = drain_game_surface_events();
       const uint64_t fps_after_sdl_ns = fps_trace ? MonotonicNanos() : 0;

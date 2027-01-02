@@ -616,6 +616,7 @@ input:
 )yaml"));
   ASSERT_TRUE(defaulted) << defaulted.error;
   EXPECT_FALSE(defaulted.config.input_capabilities().raw_mouse);
+  EXPECT_FALSE(defaulted.config.input_capabilities().anti_afk);
 
   TemporaryDirectory enabled_directory;
   const RuntimeConfigLoadResult enabled = LoadRuntimeConfig(
@@ -623,9 +624,11 @@ input:
 version: 1
 input:
   raw_mouse: true
+  anti_afk: true
 )yaml"));
   ASSERT_TRUE(enabled) << enabled.error;
   EXPECT_TRUE(enabled.config.input_capabilities().raw_mouse);
+  EXPECT_TRUE(enabled.config.input_capabilities().anti_afk);
 }
 
 TEST(RuntimeConfigFileTest, ControllerDeadzoneDefaultsToFiveAndLoadsFromYaml) {
@@ -820,6 +823,43 @@ input:
   EXPECT_NE(Why(invalid).find("input.system_cursor"), std::string::npos);
 }
 
+TEST(RuntimeConfigFileTest, ReadsTheKeysOverlayAndTheEditKey) {
+  TemporaryDirectory directory;
+  const RuntimeConfigLoadResult loaded =
+      LoadRuntimeConfig(MapEnvironment(), directory.Write(R"yaml(
+version: 1
+overlay:
+  update_interval_ms: 250
+  edit_key: 5
+  keys: true
+  keys_style: pill
+  keys_preset: full
+  keys_mouse: off
+)yaml"));
+  ASSERT_TRUE(Clean(loaded)) << loaded.error;
+  const OverlayConfig& overlay = loaded.config.overlay();
+  EXPECT_EQ(overlay.update_interval_ms, 250);
+  EXPECT_EQ(OverlayEditKeyName(overlay.edit_key), "5");
+  EXPECT_TRUE(overlay.keys);
+  EXPECT_EQ(overlay.keys_style, nightcap::overlay::KeyStyle::kPill);
+  EXPECT_EQ(overlay.keys_preset, nightcap::overlay::KeyPreset::kFull);
+  EXPECT_EQ(overlay.keys_mouse, nightcap::overlay::MouseParts::kOff);
+
+  for (const char* bad :
+       {"update_interval_ms: 300", "edit_key: escape", "edit_key: mouse_1",
+        "keys: always", "keys_style: neon", "keys_preset: all",
+        "keys_mouse: wheel"}) {
+    TemporaryDirectory bad_directory;
+    const RuntimeConfigLoadResult refused = LoadRuntimeConfig(
+        MapEnvironment(),
+        bad_directory.Write(std::string("version: 1\noverlay:\n  ") + bad +
+                            "\n"));
+    EXPECT_FALSE(Clean(refused)) << bad;
+    const std::string key(bad, std::string_view(bad).find(':'));
+    EXPECT_NE(Why(refused).find("overlay." + key), std::string::npos) << bad;
+  }
+}
+
 TEST(RuntimeConfigFileTest, OverlayIsOffByDefaultAtTheBottomLeft) {
   TemporaryDirectory defaulted_directory;
   const RuntimeConfigLoadResult defaulted = LoadRuntimeConfig(
@@ -833,6 +873,9 @@ version: 1
   EXPECT_FALSE(defaulted.config.overlay().ping);
   EXPECT_EQ(defaulted.config.overlay().position, OverlayPosition::kBottomLeft);
   EXPECT_EQ(defaulted.config.overlay().location_offset, 12);
+  EXPECT_EQ(defaulted.config.overlay().update_interval_ms, 500);
+  EXPECT_EQ(OverlayEditKeyName(defaulted.config.overlay().edit_key), "f8");
+  EXPECT_FALSE(defaulted.config.overlay().keys);
 
   TemporaryDirectory configured_directory;
   const RuntimeConfigLoadResult configured = LoadRuntimeConfig(

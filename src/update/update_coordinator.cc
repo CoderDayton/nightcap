@@ -629,6 +629,7 @@ void RunCandidateCanaries(const UpdatePaths& paths, const Candidate& candidate,
                           TestLaunch* test) {
   if (!run_canary) return;
   const std::size_t runs = candidate.exact_supported ? 1 : 2;
+  bool hidden = true;
   for (std::size_t index = 0; index < runs; ++index) {
     Progress(progress_fd, candidate.exact_supported
                               ? "Testing Roblox..."
@@ -650,6 +651,20 @@ void RunCandidateCanaries(const UpdatePaths& paths, const Candidate& candidate,
     const CanaryResult canary_result = [&] {
       StageTimer timer("canary[" + std::to_string(index + 1) + "/" +
                        std::to_string(runs) + "]");
+      if (hidden) {
+        CanaryOptions unseen = canary;
+        unseen.hidden = true;
+        unseen.timeout_seconds = 60;
+        CanaryResult result = RunReadinessCanary(unseen);
+        // A desktop or driver that can't draw a window it never shows would
+        // fail a good build.
+        if (result || result.spawn_error != 0) return result;
+        hidden = false;
+        std::fprintf(stderr,
+                     "[native-updater] the hidden test launch failed, trying "
+                     "with a window: %s\n",
+                     result.error.c_str());
+      }
       return RunReadinessCanary(canary);
     }();
     if (!canary_result) {

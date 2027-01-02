@@ -31,6 +31,7 @@ constexpr char kFailurePacket = 'F';
 constexpr char kSuccessPacket = 'S';
 constexpr char kLogFolderPacket = 'L';
 constexpr char kSessionLogPacket = 'G';
+constexpr char kInstanceLockPacket = 'I';
 constexpr std::size_t kMaximumMessageBytes = 2048;
 
 std::atomic<int> g_monitor_socket{-1};
@@ -277,6 +278,11 @@ void FailureDialogMonitor::SetLogFolder(const std::filesystem::path& folder) {
 
 void FailureDialogMonitor::SetSessionLog(const std::filesystem::path& log) {
   if (!log.empty()) Send(kSessionLogPacket, log.string());
+}
+
+void FailureDialogMonitor::SetInstanceLock(
+    const std::filesystem::path& lock_file) {
+  if (!lock_file.empty()) Send(kInstanceLockPacket, lock_file.string());
 }
 
 void FailureDialogMonitor::Send(char kind, std::string_view payload) {

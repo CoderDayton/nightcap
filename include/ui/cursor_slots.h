@@ -10,10 +10,11 @@
 namespace mocktail {
 namespace ui {
 
-enum class CursorSlot { kArrow, kPointer, kText };
+enum class CursorSlot { kArrow, kPointer, kText, kShiftLock };
 
-inline constexpr std::array<CursorSlot, 3> kCursorSlots = {
-    CursorSlot::kArrow, CursorSlot::kPointer, CursorSlot::kText};
+inline constexpr std::array<CursorSlot, 4> kCursorSlots = {
+    CursorSlot::kArrow, CursorSlot::kPointer, CursorSlot::kText,
+    CursorSlot::kShiftLock};
 
 inline constexpr int kMaxCursorSize = 256;
 

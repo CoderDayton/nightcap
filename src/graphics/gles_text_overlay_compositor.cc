@@ -9,6 +9,7 @@
 #include <cstring>
 #include <vector>
 
+#include "overlay/source.h"
 #include "overlay_layer_slots.h"
 
 namespace mocktail::graphics {
@@ -53,7 +54,11 @@ constexpr std::uint64_t kMaximumOverlayBytes = 64ULL * 1024ULL * 1024ULL;
   F(PFNGLSHADERSOURCEPROC, ShaderSource)                                       \
   F(PFNGLTEXIMAGE2DPROC, TexImage2D)                                           \
   F(PFNGLTEXPARAMETERIPROC, TexParameteri)                                     \
+  F(PFNGLTEXSUBIMAGE2DPROC, TexSubImage2D)                                     \
+  F(PFNGLUNIFORM1FPROC, Uniform1f)                                             \
   F(PFNGLUNIFORM1IPROC, Uniform1i)                                             \
+  F(PFNGLUNIFORM3IPROC, Uniform3i)                                             \
+  F(PFNGLUNIFORM2IPROC, Uniform2i)                                             \
   F(PFNGLUNIFORM4FPROC, Uniform4f)                                             \
   F(PFNGLUSEPROGRAMPROC, UseProgram)                                           \
   F(PFNGLVIEWPORTPROC, Viewport)
@@ -179,6 +184,12 @@ struct GlesTextOverlayCompositor::Impl {
         if (layer.texture != 0)
           gl.DeleteTextures(1, &layer.texture);
       }
+      for (OverlayTexture &layer : overlay_layers) {
+        if (layer.texture != 0)
+          gl.DeleteTextures(1, &layer.texture);
+      }
+      if (overlay_program != 0)
+        gl.DeleteProgram(overlay_program);
       if (vertex_array != 0)
         gl.DeleteVertexArrays(1, &vertex_array);
       if (program != 0)
@@ -211,8 +222,7 @@ struct GlesTextOverlayCompositor::Impl {
     return 0;
   }
 
-  bool CreateResources() {
-    constexpr const char *vertex_source = R"(#version 300 es
+  static constexpr const char *kVertexSource = R"(#version 300 es
 precision highp float;
 uniform vec4 bounds;
 out vec2 uv;
@@ -223,23 +233,18 @@ void main() {
   gl_Position = vec4(mix(bounds.xy, bounds.zw, uv), 0, 1);
 }
 )";
-    constexpr const char *fragment_source = R"(#version 300 es
-precision mediump float;
-uniform sampler2D image;
-in vec2 uv;
-out vec4 color;
-void main() { color = texture(image, uv); }
-)";
-    const GLuint vertex = Compile(GL_VERTEX_SHADER, vertex_source);
+
+  GLuint Link(const char *fragment_source) {
+    const GLuint vertex = Compile(GL_VERTEX_SHADER, kVertexSource);
     const GLuint fragment = Compile(GL_FRAGMENT_SHADER, fragment_source);
     if (vertex == 0 || fragment == 0) {
       if (vertex != 0)
         gl.DeleteShader(vertex);
       if (fragment != 0)
         gl.DeleteShader(fragment);
-      return false;
+      return 0;
     }
-    program = gl.CreateProgram();
+    const GLuint program = gl.CreateProgram();
     if (program != 0) {
       gl.AttachShader(program, vertex);
       gl.AttachShader(program, fragment);
@@ -254,8 +259,43 @@ void main() { color = texture(image, uv); }
       char log[1024] = "unable to create the GLES text program";
       if (program != 0)
         gl.GetProgramInfoLog(program, sizeof(log), nullptr, log);
-      return Fail(log);
+      gl.DeleteProgram(program);
+      Fail(log);
+      return 0;
     }
+    return program;
+  }
+
+  bool CreateResources() {
+    program = Link(R"(#version 300 es
+precision mediump float;
+uniform sampler2D image;
+in vec2 uv;
+out vec4 color;
+void main() { color = texture(image, uv); }
+)");
+    // Window pixels count from the bottom, the overlay's from the top.
+    overlay_program = Link(R"(#version 300 es
+precision highp float;
+precision highp int;
+uniform highp sampler2D image;
+uniform ivec3 origin;
+uniform ivec2 last;
+uniform float opacity;
+out vec4 color;
+void main() {
+  ivec2 at = ivec2(int(gl_FragCoord.x), origin.z - 1 - int(gl_FragCoord.y));
+  color = texelFetch(image, min(at - origin.xy, last), 0);
+  color.a *= opacity;
+}
+)");
+    if (program == 0 || overlay_program == 0)
+      return false;
+    overlay_bounds = gl.GetUniformLocation(overlay_program, "bounds");
+    overlay_image = gl.GetUniformLocation(overlay_program, "image");
+    overlay_origin = gl.GetUniformLocation(overlay_program, "origin");
+    overlay_last = gl.GetUniformLocation(overlay_program, "last");
+    overlay_opacity = gl.GetUniformLocation(overlay_program, "opacity");
     bounds_location = gl.GetUniformLocation(program, "bounds");
     image_location = gl.GetUniformLocation(program, "image");
     gl.GenVertexArrays(1, &vertex_array);
@@ -299,6 +339,76 @@ void main() { color = texture(image, uv); }
     return true;
   }
 
+  struct OverlayTexture {
+    GLuint texture = 0;
+    nightcap::graphics::LayerTexture held;
+  };
+
+  bool UploadOverlay(OverlayTexture &layer,
+                     const nightcap::graphics::OverlayBitmap &bitmap) {
+    using nightcap::graphics::LayerAction;
+    const LayerAction action =
+        nightcap::graphics::PlanLayer(layer.held, bitmap, GL_RGBA8);
+    if (action == LayerAction::kKeep)
+      return true;
+    const auto max_side = static_cast<std::uint32_t>(max_texture_size);
+    if (bitmap.width > max_side || bitmap.height > max_side)
+      return Fail("overlay exceeds GL_MAX_TEXTURE_SIZE");
+    if (layer.texture == 0)
+      gl.GenTextures(1, &layer.texture);
+    if (layer.texture == 0)
+      return false;
+    gl.BindTexture(GL_TEXTURE_2D, layer.texture);
+    if (action == LayerAction::kRecreate) {
+      const nightcap::graphics::LayerExtent grown =
+          nightcap::graphics::GrownExtent(bitmap.width, bitmap.height);
+      const std::uint32_t width = std::min(grown.width, max_side);
+      const std::uint32_t height = std::min(grown.height, max_side);
+      gl.TexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, width, height, 0, GL_RGBA,
+                    GL_UNSIGNED_BYTE, nullptr);
+      gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+      gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+      layer.held = {0, width, height, GL_RGBA8};
+    }
+    gl.TexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, bitmap.width, bitmap.height,
+                     GL_RGBA, GL_UNSIGNED_BYTE, bitmap.rgba.data());
+    layer.held.id = bitmap.id;
+    return true;
+  }
+
+  bool DrawOverlay(const nightcap::graphics::OverlayFrame &frame, int width,
+                   int height) {
+    bool ok = true;
+    gl.UseProgram(overlay_program);
+    gl.Uniform1i(overlay_image, 0);
+    for (std::size_t i = 0; i < frame.count; ++i) {
+      const nightcap::graphics::OverlayLayer &layer = frame.layers[i];
+      const auto clip = nightcap::graphics::ClipLayer(layer, width, height);
+      if (!clip)
+        continue;
+      if (!UploadOverlay(overlay_layers[i], *layer.bitmap)) {
+        ok = false;
+        continue;
+      }
+      gl.BindTexture(GL_TEXTURE_2D, overlay_layers[i].texture);
+      for (std::size_t n = 0; n < nightcap::graphics::DrawCount(layer); ++n) {
+        const auto draw = nightcap::graphics::DrawAt(layer, *clip, n);
+        if (!draw)
+          continue;
+        const nightcap::graphics::LayerClip &to = draw->clip;
+        gl.Uniform4f(overlay_bounds, 2.0 * to.left / width - 1.0,
+                     1.0 - 2.0 * to.top / height,
+                     2.0 * (to.left + double(to.width)) / width - 1.0,
+                     1.0 - 2.0 * (to.top + double(to.height)) / height);
+        gl.Uniform3i(overlay_origin, draw->origin_x, draw->origin_y, height);
+        gl.Uniform2i(overlay_last, draw->last_x, draw->last_y);
+        gl.Uniform1f(overlay_opacity, draw->opacity);
+        gl.DrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+      }
+    }
+    return ok;
+  }
+
   GlesTextOverlaySource source;
   Gl gl;
   SDL_GLContext context = nullptr;
@@ -307,6 +417,11 @@ void main() { color = texture(image, uv); }
   bool initialized = false, failed = false, failure_logged = false;
   bool ready_logged = false;
   std::array<Layer, kNightcapTextOverlayMaxLayers> layers{};
+  GLuint overlay_program = 0;
+  GLint overlay_bounds = -1, overlay_image = -1, overlay_origin = -1;
+  GLint overlay_last = -1, overlay_opacity = -1;
+  std::array<OverlayTexture, nightcap::graphics::kMaxOverlayLayers>
+      overlay_layers{};
 };
 
 GlesTextOverlayCompositor::GlesTextOverlayCompositor(
@@ -317,15 +432,26 @@ GlesTextOverlayCompositor::~GlesTextOverlayCompositor() = default;
 bool GlesTextOverlayCompositor::Draw(SDL_Window *window) {
   Impl &state = *impl_;
   const GlesTextOverlaySource &source = state.source;
-  if (source.may_present != nullptr && !source.may_present())
-    return true;
-  if ((source.query == nullptr && source.query_layers == nullptr) ||
-      source.copy == nullptr)
+  int pixel_width = 0, pixel_height = 0;
+  std::shared_ptr<const nightcap::graphics::OverlayFrame> overlay;
+  if (window != nullptr && nightcap::graphics::HasOverlaySource() &&
+      SDL_GetWindowSizeInPixels(window, &pixel_width, &pixel_height) &&
+      pixel_width > 0 && pixel_height > 0)
+    overlay =
+        nightcap::graphics::PresentOverlay(pixel_width, pixel_height);
+  const bool has_overlay = overlay != nullptr && overlay->count > 0;
+  const bool has_text =
+      (source.may_present == nullptr || source.may_present()) &&
+      (source.query != nullptr || source.query_layers != nullptr) &&
+      source.copy != nullptr;
+  if (!has_text && !has_overlay)
     return true;
   std::array<MocktailTextOverlayFrameInfo, kNightcapTextOverlayMaxLayers>
       frames{};
   std::uint32_t count = 0;
-  if (source.query_layers != nullptr)
+  if (!has_text)
+    count = 0;
+  else if (source.query_layers != nullptr)
     count = std::min(source.query_layers(frames.data(), frames.size()),
                      kNightcapTextOverlayMaxLayers);
   else if (source.query(&frames[0]))
@@ -341,9 +467,8 @@ bool GlesTextOverlayCompositor::Draw(SDL_Window *window) {
     }
     frames[shown++] = frames[i];
   }
-  if (shown == 0)
+  if (shown == 0 && !has_overlay)
     return ok;
-  int pixel_width = 0, pixel_height = 0;
   if (window == nullptr ||
       !SDL_GetWindowSizeInPixels(window, &pixel_width, &pixel_height) ||
       pixel_width <= 0 || pixel_height <= 0)
@@ -398,8 +523,10 @@ bool GlesTextOverlayCompositor::Draw(SDL_Window *window) {
   const GLenum back = GL_BACK;
   gl.DrawBuffers(1, &back);
   gl.Viewport(0, 0, pixel_width, pixel_height);
-  gl.UseProgram(state.program);
   gl.BindVertexArray(state.vertex_array);
+  if (has_overlay)
+    ok = state.DrawOverlay(*overlay, pixel_width, pixel_height) && ok;
+  gl.UseProgram(state.program);
   gl.Uniform1i(state.image_location, 0);
   bool drew = false;
   for (std::uint32_t i = 0; i < shown; ++i) {

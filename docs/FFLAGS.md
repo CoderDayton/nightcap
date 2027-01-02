@@ -21,7 +21,7 @@ an FPS counter or no grass.
    | AppImage, AUR, DEB, RPM, pacman, source | `~/.config/mocktail/fflags.json` |
    | Flatpak | `~/.var/app/io.github.CoderDayton.nightcap/config/mocktail/fflags.json` |
 
-   Or use **Advanced → FFlag overrides** in the settings window
+   Or use the **FFlags** page in the settings window
    (`mocktail --settings`, or
    `flatpak run io.github.CoderDayton.nightcap --settings`).
 
@@ -236,7 +236,7 @@ file is `$XDG_CONFIG_HOME/mocktail/fflags.json`.
 - **A game looks or runs wrong:** remove flags one at a time.
 - **Start over:** delete `fflags.json` or set it to `{}`.
 
-Logs: **Settings → About → Copy Log**, or the newest file in
+Logs: **Settings → System → Copy Log**, or the newest file in
 `~/.local/state/mocktail/logs/sessions/` (Flatpak:
 `~/.var/app/io.github.CoderDayton.nightcap/.local/state/mocktail/logs/sessions/`).
 They show how many flags loaded:

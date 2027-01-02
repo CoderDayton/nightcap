@@ -3,6 +3,7 @@
 
 #include <memory>
 
+#include "overlay/input/pad_input.h"
 #include "mocktail/platform/sdl_gamepad_manager.h"
 #include "mocktail/platform/text_clipboard.h"
 #include "mocktail/status.h"
@@ -47,6 +48,9 @@ class RobloxWindowInputRuntime final {
   RobloxInputSnapshot Snapshot() const;
   void SetRawMouseEnabled(bool enabled);
   void SetGamepadStickDeadzone(float fraction);
+  void SetAntiAfk(bool enabled);
+  // Once per main-loop iteration, on the input thread.
+  void KeepActive();
 
   // Drains one batch of XR tracked-controller input into the same router.
   // Called once per main-loop iteration on the input thread; inert in non-VR
@@ -70,6 +74,8 @@ class RobloxWindowInputRuntime final {
   std::unique_ptr<platform::TextClipboard> text_clipboard_;
   RobloxInputRuntime runtime_;
   platform::SdlGamepadManager gamepads_;
+  nightcap::overlay::PadReader pad_shown_;
+  float pad_deadzone_ = 0.05F;
   // XR tracked-controller producer. Feeds the same runtime_ router as SDL so
   // there is exactly one authoritative input route.
   RobloxXrControllerInput xr_controllers_;

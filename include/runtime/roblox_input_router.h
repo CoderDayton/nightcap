@@ -2,6 +2,7 @@
 #define MOCKTAIL_RUNTIME_ROBLOX_INPUT_ROUTER_H_
 
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <mutex>
@@ -188,6 +189,10 @@ class RobloxInputRouter final {
   void SetRawMouseEnabled(bool enabled);
   void SetGamepadStickDeadzone(float fraction);
   void SetTraceEnabled(bool enabled);
+  // Taps Scroll Lock once nothing has reached Roblox for 10 minutes, half its
+  // idle kick. Focus doesn't matter. True when it tapped.
+  void SetAntiAfk(bool enabled);
+  bool NudgeIfIdle(std::chrono::steady_clock::time_point now);
 
  private:
   struct ActiveTouch {
@@ -270,6 +275,8 @@ class RobloxInputRouter final {
   bool raw_mouse_ = false;
   float stick_deadzone_ = 0.05F;
   bool trace_ = false;
+  bool anti_afk_ = false;
+  std::chrono::steady_clock::time_point last_input_{};
 };
 
 }  // namespace runtime

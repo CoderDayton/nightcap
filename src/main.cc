@@ -25,6 +25,7 @@
 #include <vector>
 
 #include "compat/crash_reporter.h"
+#include "compat/bionic_local_proxy.h"
 #include "compat/elf_build_id.h"
 #include "compat/file_digest_record.h"
 #include "compat/host_abi_profile.h"
@@ -750,7 +751,38 @@ std::string OpenLauncher(const mocktail::runtime::ProcessEnvironment& environmen
   return error;
 }
 
-// Opens the launcher instead of the game when nothing asked for the game.
+void StartLauncherInTray(const mocktail::runtime::ProcessEnvironment& environment) {
+  const std::filesystem::path helper =
+      mocktail::runtime::FindSettingsWindow(environment);
+  if (helper.empty()) return;
+  std::vector<std::string> variables = {
+      std::string(mocktail::runtime::kInstanceLockVariable) + "=" +
+          mocktail::runtime::CurrentUserInstanceLockPath().string(),
+      std::string(nightcap::launcher::kPlayProgramVariable) + "=" +
+          mocktail::runtime::CurrentExecutableIdentityPath().string()};
+  if (mocktail::runtime::CanRestartFromSettings(environment)) {
+    variables.push_back(
+        std::string(mocktail::runtime::kRestartProgramVariable) + "=" +
+        mocktail::runtime::CurrentExecutableIdentityPath().string());
+  }
+  for (char** entry = environ; *entry != nullptr; ++entry) {
+    const std::string_view variable(*entry);
+    // The game's window takes these.
+    if (variable.rfind("XDG_ACTIVATION_TOKEN=", 0) != 0 &&
+        variable.rfind("DESKTOP_STARTUP_ID=", 0) != 0) {
+      variables.emplace_back(variable);
+    }
+  }
+  std::string error;
+  if (!mocktail::runtime::StartDetached(
+          helper, &error,
+          {{helper.string(), "--tray"}, std::move(variables), {}})) {
+    std::cerr << "  [launcher] no tray icon: " << error << '\n';
+  }
+}
+
+// Opens the launcher instead of the game when nothing asked for the game, or
+// beside it in the tray.
 void RunLauncher(const mocktail::runtime::CommandLineOptions& options, int argc,
                  char* argv[]) {
   const mocktail::runtime::ProcessEnvironment environment;
@@ -765,7 +797,12 @@ void RunLauncher(const mocktail::runtime::CommandLineOptions& options, int argc,
       environment.GetOr("MOCKTAIL_ISOLATED_CANARY", "0") == "1";
   gate.skip_requested =
       environment.GetOr(nightcap::launcher::kSkipLauncherVariable, "0") == "1";
-  if (!nightcap::launcher::ShouldShowLauncher(gate)) return;
+  gate.from_launcher =
+      std::getenv(nightcap::launcher::kFromLauncherVariable) != nullptr;
+  if (!gate.run_mode || gate.headless || gate.force_run_latest ||
+      gate.isolated_canary) {
+    return;
+  }
   const mocktail::runtime::RuntimeConfigLoadResult saved =
       mocktail::runtime::LoadRuntimeConfig(
           environment,
@@ -779,11 +816,19 @@ void RunLauncher(const mocktail::runtime::CommandLineOptions& options, int argc,
     return;
   }
   gate.open_game_directly = saved.config.open_game_directly();
-  if (!nightcap::launcher::ShouldShowLauncher(gate)) return;
-  // A second start only reaches the "already running" message below.
-  if (mocktail::runtime::FindRunningInstance(
-          mocktail::runtime::CurrentUserInstanceLockPath())
-          .running) {
+  gate.minimizes_after_play = saved.config.minimizes_after_play();
+  const bool show = nightcap::launcher::ShouldShowLauncher(gate);
+  const bool tray = nightcap::launcher::ShouldStartInTray(gate);
+  if (!show && !tray) return;
+  // Beside a running game only the window may open, which raises a launcher
+  // already there. Anything else reaches the "already running" message below.
+  if (!show && mocktail::runtime::FindRunningInstance(
+                   mocktail::runtime::CurrentUserInstanceLockPath())
+                   .running) {
+    return;
+  }
+  if (tray) {
+    StartLauncherInTray(environment);
     return;
   }
   // Without a link these are all options, such as --windowed, that the game
@@ -1320,6 +1365,9 @@ int main(int argc, char* argv[]) {
     std::cerr << "[FATAL] " << command_line_error << '\n';
     return EXIT_FAILURE;
   }
+  mocktail::compat::SetNightcapLocalProxy(
+      mocktail::runtime::LocalProxyPort(runtime_config.config.network_proxy())
+          .value_or(0));
   if (config_bootstrap.created()) {
     std::cout << "  [runtime] created first-run configuration: "
               << paths.config_file() << '\n';
@@ -1384,6 +1432,9 @@ int main(int argc, char* argv[]) {
   failure_dialog = mocktail::runtime::FailureDialogMonitor::Start(
       environment, "Nightcap could not start Roblox.");
   failure_dialog.SetLogFolder(paths.logs_root() / "sessions");
+  if (instance_lock.has_value()) {
+    failure_dialog.SetInstanceLock(instance_lock->path());
+  }
   if (session_log) {
     failure_dialog.SetSessionLog(session_log.path());
   }

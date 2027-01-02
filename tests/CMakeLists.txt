@@ -268,12 +268,41 @@ target_link_libraries(live_config_test PRIVATE
 mocktail_apply_compile_options(live_config_test)
 gtest_discover_tests(live_config_test)
 
+add_executable(nightcap_overlay_test
+  overlay/border_test.cc
+  overlay/editor_test.cc
+  overlay/grid_test.cc
+  overlay/saved_test.cc
+  overlay/snap_test.cc
+  overlay/spot_test.cc
+  overlay/stack_test.cc
+  overlay/input/feed_test.cc
+  overlay/input/keys_overlay_test.cc
+  overlay/input/pad_test.cc
+)
+target_link_libraries(nightcap_overlay_test PRIVATE
+  Nightcap::Overlay
+  GTest::gtest_main
+)
+# The tests use designated initializers.
+set_target_properties(nightcap_overlay_test PROPERTIES CXX_STANDARD 20)
+mocktail_apply_compile_options(nightcap_overlay_test)
+gtest_discover_tests(nightcap_overlay_test)
+
 add_executable(server_info_test server_info_test.cc)
 target_link_libraries(server_info_test PRIVATE
   Mocktail::Runtime
   GTest::gtest_main
 )
 mocktail_apply_compile_options(server_info_test)
+
+add_executable(server_info_overlay_test server_info_overlay_test.cc)
+target_link_libraries(server_info_overlay_test PRIVATE
+  Mocktail::InputRuntime
+  GTest::gtest_main
+)
+mocktail_apply_compile_options(server_info_overlay_test)
+gtest_discover_tests(server_info_overlay_test)
 
 add_executable(server_monitor_test server_monitor_test.cc)
 target_link_libraries(server_monitor_test PRIVATE
@@ -334,6 +363,13 @@ target_link_libraries(bionic_datagram_observer_test PRIVATE
   GTest::gtest_main
 )
 mocktail_apply_compile_options(bionic_datagram_observer_test)
+
+add_executable(bionic_local_proxy_test bionic_local_proxy_test.cc)
+target_link_libraries(bionic_local_proxy_test PRIVATE
+  Mocktail::Compat
+  GTest::gtest_main
+)
+mocktail_apply_compile_options(bionic_local_proxy_test)
 
 add_executable(android_log_observer_test android_log_observer_test.cc)
 target_link_libraries(android_log_observer_test PRIVATE
@@ -722,6 +758,13 @@ add_executable(roblox_cursor_hook_test roblox_cursor_hook_test.cc)
 target_link_libraries(roblox_cursor_hook_test PRIVATE
   Mocktail::Runtime
   PkgConfig::LIBPNG
+  GTest::gtest_main
+)
+
+add_executable(roblox_small_texture_hook_test
+  roblox_small_texture_hook_test.cc)
+target_link_libraries(roblox_small_texture_hook_test PRIVATE
+  Mocktail::Runtime
   GTest::gtest_main
 )
 
@@ -1181,7 +1224,11 @@ add_executable(vulkan_text_overlay_compositor_test
   vulkan_text_overlay_compositor_test.cc
   ${PROJECT_SOURCE_DIR}/src/graphics/vulkan_text_overlay_compositor.cc
 )
+# The compositor finds the overlay through dlsym.
+set_target_properties(vulkan_text_overlay_compositor_test PROPERTIES
+  ENABLE_EXPORTS ON)
 target_link_libraries(vulkan_text_overlay_compositor_test PRIVATE
+  Nightcap::Overlay
   Mocktail::SdlVulkanWsi
   PkgConfig::LIBPLACEBO
   GTest::gtest_main
@@ -1470,6 +1517,15 @@ target_link_libraries(window_text_input_owner_test PRIVATE
   Threads::Threads
 )
 mocktail_apply_compile_options(window_text_input_owner_test)
+
+add_executable(nightcap_overlay_input_test nightcap_overlay_input_test.cc)
+target_link_libraries(nightcap_overlay_input_test PRIVATE
+  mocktail_window
+  Nightcap::Overlay
+  GTest::gtest_main
+)
+mocktail_apply_compile_options(nightcap_overlay_input_test)
+gtest_discover_tests(nightcap_overlay_input_test)
 
 add_executable(window_pointer_capture_owner_test
   window_pointer_capture_owner_test.cc
@@ -1889,6 +1945,7 @@ gtest_discover_tests(asset_overlay_names_test)
 gtest_discover_tests(custom_font_test)
 gtest_discover_tests(roblox_cursor_hook_test)
 gtest_discover_tests(roblox_http_failure_body_hook_test)
+gtest_discover_tests(roblox_small_texture_hook_test)
 gtest_discover_tests(roblox_mouse_behavior_query_test)
 gtest_discover_tests(cursor_picture_source_test)
 gtest_discover_tests(running_instance_test)
@@ -1980,6 +2037,7 @@ gtest_discover_tests(https_json_test)
 gtest_discover_tests(roblox_share_link_test)
 gtest_discover_tests(server_status_test)
 gtest_discover_tests(bionic_datagram_observer_test)
+gtest_discover_tests(bionic_local_proxy_test)
 gtest_discover_tests(android_log_observer_test)
 gtest_discover_tests(roblox_output_device_bridge_test)
 gtest_discover_tests(window_text_input_owner_test)

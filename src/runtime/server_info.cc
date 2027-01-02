@@ -175,25 +175,6 @@ OverlayLayout LayOutOverlay(OverlayPosition hud_position, int view_width,
     layout.hud.x = left + claimed;
     layout.popup.x = layout.hud.x - gap - layout.popup.width;
   }
-  if (layout.popup == empty) {
-    layout.bounds = layout.hud;
-  } else if (layout.hud == empty) {
-    layout.bounds = layout.popup;
-  } else {
-    const int left = std::min(layout.popup.x, layout.hud.x);
-    const int top = std::min(layout.popup.y, layout.hud.y);
-    const int right = std::max(layout.popup.x + layout.popup.width,
-                               layout.hud.x + layout.hud.width);
-    const int bottom = std::max(layout.popup.y + layout.popup.height,
-                                layout.hud.y + layout.hud.height);
-    layout.bounds = {left, top, right - left, bottom - top};
-    constexpr std::int64_t kMaximumPixels = 16LL * 1024 * 1024;
-    if (static_cast<std::int64_t>(layout.bounds.width) * layout.bounds.height >
-        kMaximumPixels) {
-      layout.popup = empty;
-      layout.bounds = layout.hud;
-    }
-  }
   return layout;
 }
 
@@ -218,7 +199,12 @@ class NoEnvironment final : public Environment {
 bool SameOverlay(const OverlayConfig& a, const OverlayConfig& b) {
   return a.location == b.location && a.location_flag == b.location_flag &&
          a.location_offset == b.location_offset && a.fps == b.fps &&
-         a.ping == b.ping && a.position == b.position;
+         a.ping == b.ping && a.position == b.position &&
+         a.update_interval_ms == b.update_interval_ms &&
+         a.edit_key == b.edit_key && a.keys == b.keys &&
+         a.keys_style == b.keys_style && a.keys_preset == b.keys_preset &&
+         a.keys_mouse == b.keys_mouse && a.keys_device == b.keys_device &&
+         a.keys_controller == b.keys_controller;
 }
 
 }
@@ -298,6 +284,14 @@ std::optional<OverlayConfig> OverlayConfigReloader::Reload(
   take_changed(&OverlayConfig::fps);
   take_changed(&OverlayConfig::ping);
   take_changed(&OverlayConfig::position);
+  take_changed(&OverlayConfig::update_interval_ms);
+  take_changed(&OverlayConfig::edit_key);
+  take_changed(&OverlayConfig::keys);
+  take_changed(&OverlayConfig::keys_style);
+  take_changed(&OverlayConfig::keys_preset);
+  take_changed(&OverlayConfig::keys_mouse);
+  take_changed(&OverlayConfig::keys_device);
+  take_changed(&OverlayConfig::keys_controller);
   seen_ = *read;
   if (SameOverlay(next, current)) {
     return std::nullopt;

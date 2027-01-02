@@ -27,10 +27,10 @@ Corporation or VinegarHQ and does not distribute the Roblox client.
 
 ## Two editions
 
-| Edition | Runs | Repo |
-|---|---|---|
-| Nightcap Android | Roblox's Android app | this repo |
-| Nightcap Mac | Roblox's macOS desktop client | [CoderDayton/nightcap-mac](https://github.com/CoderDayton/nightcap-mac) |
+| Edition          | Runs                          | Repo                                                                    |
+| ---------------- | ----------------------------- | ----------------------------------------------------------------------- |
+| Nightcap Android | Roblox's Android app          | this repo                                                               |
+| Nightcap Mac     | Roblox's macOS desktop client | [CoderDayton/nightcap-mac](https://github.com/CoderDayton/nightcap-mac) |
 
 ## About this fork
 
@@ -50,10 +50,10 @@ side by side.
 - **Performance.** Less idle CPU use and faster texture loading.
 - **Custom assets.** Cursors, fonts and sounds go in
   `~/.local/share/mocktail/asset_overlay`, same layout as Sober's. Settings >
-  Appearance swaps Roblox's fonts for one of yours and sets the arrow, pointer
-  and text cursors from any PNG. Settings > Sounds swaps the death, jump and
-  other character sounds.
-- **Overlays.** FPS, ping, and the server's location when you join.
+  Mods swaps Roblox's fonts for one of yours, sets the arrow, pointer and text
+  cursors from any PNG, and swaps the death, jump and other character sounds.
+- **Overlays.** FPS, ping, the keys you press, and the server's location when
+  you join. Press F8 in game to move, resize and switch them.
 - **Discord.** Shows the game you're playing.
 - **Plugins.** Small JavaScript add-ons, such as a Now Playing panel, each in
   its own sandbox with only the permissions you accept at install. Settings >
@@ -204,7 +204,7 @@ Put a JSON object in `$XDG_CONFIG_HOME/mocktail/fflags.json` (usually
 `~/.config/mocktail/fflags.json`). Nightcap applies it on the next launch.
 [docs/FFLAGS.md](docs/FFLAGS.md) lists recommended flags, ones to avoid, and
 which flags Nightcap sets itself.
-**Advanced → FFlag overrides** in the [settings window](#settings) edits
+The **FFlags** page in the [settings window](#settings) edits
 this file: each known flag says what it does, like more FPS or less video
 memory, and what it costs. Flags can be
 turned off without deleting them, and sets of flags are kept as presets in
@@ -394,6 +394,8 @@ A keyboard opens in the headset when a text box takes focus. The rest is in
 adding a Roblox build, and testing without a headset.
 
 ## License
+
+Copyright (C) 2026-2027 CoderDayton
 
 [Apache License 2.0](LICENSE). Third-party components keep their own licenses.
 

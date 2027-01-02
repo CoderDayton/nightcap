@@ -131,6 +131,8 @@ class RobloxInputRuntime final {
   bool SupportsGamepads() const;
   void SetRawMouseEnabled(bool enabled);
   void SetGamepadStickDeadzone(float fraction);
+  void SetAntiAfk(bool enabled);
+  bool NudgeIfIdle(std::chrono::steady_clock::time_point now);
 
   static void PlatformEventCallback(void* context,
                                     const platform::PlatformEvent& event);
