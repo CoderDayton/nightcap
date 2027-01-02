@@ -65,6 +65,9 @@ TEST_F(CursorSlotsTest, EachSlotHasRobloxsFileName) {
   EXPECT_EQ(CursorFiles(overlay_, CursorSlot::kPointer),
             files("ArrowCursor.png"));
   EXPECT_EQ(CursorFiles(overlay_, CursorSlot::kText), files("IBeamCursor.png"));
+  EXPECT_EQ(CursorFiles(overlay_, CursorSlot::kShiftLock),
+            std::vector<std::filesystem::path>{textures /
+                                               "MouseLockedCursor.png"});
 }
 
 TEST_F(CursorSlotsTest, InstallWritesBothFoldersRobloxReads) {

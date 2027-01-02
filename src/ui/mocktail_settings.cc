@@ -740,6 +740,16 @@ void ShowChanged(SettingsWindow* window) {
   for (Row& row : window->rows) {
     gtk_widget_set_sensitive(
         row.widget, window->document.IsActive(row.setting->key));
+    if (row.setting->kind == SettingKind::kCursor) {
+      for (std::size_t index = 0; index < mocktail::ui::kCursorSlots.size();
+           ++index) {
+        gtk_widget_set_sensitive(
+            gtk_widget_get_ancestor(window->cursor_images[index],
+                                    GTK_TYPE_BUTTON),
+            window->document.IsCursorSlotActive(
+                mocktail::ui::kCursorSlots[index]));
+      }
+    }
     if (row.reset != nullptr) {
       gtk_widget_set_visible(row.reset,
                              window->document.IsChanged(*row.setting));

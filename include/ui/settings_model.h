@@ -13,6 +13,7 @@
 
 #include "runtime/runtime_config_editor.h"
 #include "runtime/runtime_config_store.h"
+#include "ui/cursor_slots.h"
 
 namespace mocktail {
 namespace ui {
@@ -196,6 +197,10 @@ class SettingsDocument {
   // integrations.discord_rpc.enabled, is off. The switch itself stays active.
   // An empty fixed proxy is inactive while the system proxy is on.
   bool IsActive(std::string_view key) const;
+
+  // False for a cursor picture that has no effect. The system cursor takes
+  // over all but the shift lock one, which Roblox still draws.
+  bool IsCursorSlotActive(CursorSlot slot) const;
 
   std::string DefaultChoiceLabel(const Setting& setting) const;
 

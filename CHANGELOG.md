@@ -15,6 +15,7 @@ Release notes on GitHub are taken from the matching section here.
 - A proxy tool that closes the game and opens it again no longer leaves a "Roblox closed unexpectedly"
   message behind.
 - Crosshairs, cursors and other small images are sharp instead of blurry.
+- Cursors in Settings has a Shift Lock picture to pick too. It works with System cursor on as well.
 
 ## [0.7.4] - 2026-12-31
 
