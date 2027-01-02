@@ -1865,6 +1865,11 @@ bool SettingsDocument::IsSwitchedOn(std::string_view key) const {
   return true;
 }
 
+bool SettingsDocument::IsCursorSlotActive(CursorSlot slot) const {
+  return IsActive("cursor") && (slot == CursorSlot::kShiftLock ||
+                                !IsSwitchedOn("input.system_cursor"));
+}
+
 bool SettingsDocument::IsActive(std::string_view key) const {
   // The loader refuses a fixed proxy next to the system one.
   if (key == kProxyKey && Value(kProxyKey).empty() &&
@@ -1883,9 +1888,6 @@ bool SettingsDocument::IsActive(std::string_view key) const {
     return false;
   }
   if (key.substr(0, 6) == "sound_" && !IsSwitchedOn("assets.overlay")) {
-    return false;
-  }
-  if (key == "cursor" && IsSwitchedOn("input.system_cursor")) {
     return false;
   }
   if ((key == "overlay.location_flag" || key == "overlay.location_offset") &&

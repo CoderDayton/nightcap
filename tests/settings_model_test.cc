@@ -304,10 +304,19 @@ TEST_F(SettingsModelTest, CursorsAreGreyedOutWhileTheSystemCursorIsOn) {
   SettingsDocument document(file_);
   std::string error;
   ASSERT_TRUE(document.Load(&error)) << error;
-  EXPECT_TRUE(document.IsActive("cursor"));
+  EXPECT_TRUE(document.IsCursorSlotActive(CursorSlot::kArrow));
   ASSERT_TRUE(document.Set("input.system_cursor", "true", &error)) << error;
-  EXPECT_FALSE(document.IsActive("cursor"));
+  for (const CursorSlot slot :
+       {CursorSlot::kArrow, CursorSlot::kPointer, CursorSlot::kText}) {
+    EXPECT_FALSE(document.IsCursorSlotActive(slot));
+  }
+  // Roblox still draws the shift lock cursor itself.
+  EXPECT_TRUE(document.IsCursorSlotActive(CursorSlot::kShiftLock));
+  EXPECT_TRUE(document.IsActive("cursor"));
   EXPECT_TRUE(document.IsActive("font"));
+
+  ASSERT_TRUE(document.Set("assets.overlay", "false", &error)) << error;
+  EXPECT_FALSE(document.IsCursorSlotActive(CursorSlot::kShiftLock));
 }
 
 const SettingsPage& PageNamed(std::string_view name) {
