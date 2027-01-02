@@ -789,6 +789,14 @@ target_link_libraries(launcher_test PRIVATE
 mocktail_apply_compile_options(launcher_test)
 gtest_discover_tests(launcher_test)
 
+add_executable(launch_options_test launch_options_test.cc)
+target_link_libraries(launch_options_test PRIVATE
+  Mocktail::Runtime
+  GTest::gtest_main
+)
+mocktail_apply_compile_options(launch_options_test)
+gtest_discover_tests(launch_options_test)
+
 add_executable(roblox_cache_test roblox_cache_test.cc)
 target_link_libraries(roblox_cache_test PRIVATE
   Mocktail::Runtime

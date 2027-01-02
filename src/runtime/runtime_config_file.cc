@@ -218,6 +218,8 @@ bool ValidateAndMap(const ValueMap& yaml, ValueMap* environment,
       "launcher.home_background",
       "launcher.home_background_image",
       "launcher.window_opacity",
+      "launch.wrapper",
+      "launch.environment",
       "appearance.theme",
       "graphics.backend",
       "graphics.frame_rate_limit",
@@ -831,6 +833,13 @@ bool ValidateAndMap(const ValueMap& yaml, ValueMap* environment,
     }
     (*environment)["NIGHTCAP_QUICK_SETTINGS"] = *quick;
   }
+  if (const auto wrapper = value("launch.wrapper"); wrapper.has_value()) {
+    (*environment)["NIGHTCAP_LAUNCH_WRAPPER"] = *wrapper;
+  }
+  if (const auto variables = value("launch.environment");
+      variables.has_value()) {
+    (*environment)["NIGHTCAP_LAUNCH_ENVIRONMENT"] = *variables;
+  }
   // Only the settings window reads these.
   if (const auto after_play = value("launcher.after_play");
       after_play.has_value()) {
@@ -1163,11 +1172,17 @@ bool ParseYaml(std::string_view contents, const std::string& source,
           *error = "device must be a preset scalar or detailed mapping";
           valid = false;
         }
+      } else if (key == "launch" && value_node != nullptr &&
+                 value_node->type == YAML_SCALAR_NODE &&
+                 (Scalar(value_node).empty() || Scalar(value_node) == "~" ||
+                  Scalar(value_node) == "null")) {
+        // Both its keys are optional, so removing the last one leaves it empty.
       } else if (key == "runtime" || key == "appearance" || key == "auth" ||
                  key == "vr" || key == "graphics" || key == "performance" ||
                  key == "audio" || key == "window" || key == "input" ||
                  key == "compatibility" || key == "network" ||
-                 key == "overlay" || key == "assets" || key == "launcher") {
+                 key == "overlay" || key == "assets" || key == "launcher" ||
+                 key == "launch") {
         valid = ReadMapping(&document, value_node, key, values, error);
       } else if (key == "integrations") {
         valid = ReadNestedMapping(&document, value_node, key, 2, values, error);

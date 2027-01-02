@@ -354,6 +354,7 @@ add_library(mocktail_runtime STATIC
   src/runtime/server_locations.cc
   src/runtime/server_history.cc
   src/runtime/launcher.cc
+  src/runtime/launch_options.cc
   src/runtime/live_config.cc
   src/runtime/session_log.cc
   src/runtime/single_instance_lock.cc
@@ -528,6 +529,7 @@ mocktail_apply_compile_options(mocktail_settings_model)
 add_executable(mocktail_settings
   src/ui/fflag_editor.cc
   src/ui/key_recorder.cc
+  src/ui/launch_options_rows.cc
   src/ui/launcher_pages.cc
   src/ui/mocktail_settings.cc
   src/ui/plugins_page.cc

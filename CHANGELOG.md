@@ -5,6 +5,11 @@ Release notes on GitHub are taken from the matching section here.
 
 ## [Unreleased]
 
+### Launch options
+
+- Settings → Game → Launch options starts the game through gamescope, gamemoderun, prime-run or
+  obs-gamecapture, and passes your own environment variables to it.
+
 ### Cursors
 
 - You can pick your own Shift Lock cursor under Settings → Mods. It works with System cursor on too.

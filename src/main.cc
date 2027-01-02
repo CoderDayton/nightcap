@@ -51,6 +51,7 @@
 #include "runtime/ca_bundle_client_settings.h"
 #include "runtime/game_mode.h"
 #include "runtime/graphics_launch_policy.h"
+#include "runtime/launch_options.h"
 #include "runtime/launcher.h"
 #include "runtime/memory_limit.h"
 #include "runtime/owned_pthread.h"
@@ -313,14 +314,14 @@ void RestartNightcap(bool after_ota_patches) {
   environment.erase(
       std::remove_if(environment.begin(), environment.end(),
                      [&](const std::string& variable) {
-                       return variable.rfind(signed_out_prefix, 0) == 0 ||
-                              (g_account_switch_restart &&
-                               (variable.rfind("MOCKTAIL_ROBLOX_COOKIES=", 0) ==
-                                    0 ||
-                                variable.rfind("MOCKTAIL_COOKIE_FILE=", 0) ==
-                                    0));
+                       return variable.rfind(signed_out_prefix, 0) == 0;
                      }),
       environment.end());
+  if (g_account_switch_restart) {
+    // Also from what a later restart or Play restores.
+    nightcap::launch::ForgetVariable(&environment, "MOCKTAIL_ROBLOX_COOKIES");
+    nightcap::launch::ForgetVariable(&environment, "MOCKTAIL_COOKIE_FILE");
+  }
   if (g_signed_out_restart) {
     environment.push_back(signed_out_prefix + "1");
   }
@@ -841,6 +842,55 @@ void RunLauncher(const mocktail::runtime::CommandLineOptions& options, int argc,
   std::cerr << "  [launcher] " << error << "; starting the game\n";
 }
 
+// Returns only when the launch options ask for nothing or cannot be applied.
+void ApplyLaunchOptions(const mocktail::runtime::CommandLineOptions& options,
+                        int argc, char* argv[]) {
+  const mocktail::runtime::ProcessEnvironment environment;
+  if (options.mode != mocktail::runtime::CommandMode::kRun ||
+      options.force_run_latest ||
+      std::getenv(nightcap::launch::kWrappedVariable) != nullptr ||
+      environment.GetOr("MOCKTAIL_ISOLATED_CANARY", "0") == "1") {
+    return;
+  }
+  const mocktail::runtime::RuntimeConfigLoadResult saved =
+      mocktail::runtime::LoadRuntimeConfig(
+          environment,
+          mocktail::runtime::RuntimePaths::FromEnvironment(environment)
+              .config_file());
+  if (!saved || (saved.config.launch_wrapper().empty() &&
+                 saved.config.launch_environment().empty())) {
+    return;
+  }
+  // A running game takes this start's link, so nothing new starts.
+  if (mocktail::runtime::FindRunningInstance(
+          mocktail::runtime::CurrentUserInstanceLockPath())
+          .running) {
+    return;
+  }
+  nightcap::launch::Request request;
+  request.wrapper = saved.config.launch_wrapper();
+  request.variables = saved.config.launch_environment();
+  request.self = mocktail::runtime::CurrentExecutableIdentityPath().string();
+  request.link = options.raw_launch_argument;
+  for (int index = 1; index < argc; ++index) {
+    if (request.link != argv[index]) request.arguments.emplace_back(argv[index]);
+  }
+  for (char** entry = environ; *entry != nullptr; ++entry) {
+    request.environment.emplace_back(*entry);
+  }
+  request.version = nightcap::launch::ProgramVersion;
+  const nightcap::launch::Start start = nightcap::launch::PlanStart(request);
+  for (const std::string& problem : start.problems) {
+    std::cerr << "  [launch] " << problem << '\n';
+  }
+  if (start.program.empty()) return;
+  std::cout.flush();
+  std::cerr.flush();
+  const std::string error = nightcap::launch::Run(start);
+  std::cerr << "  [launch] " << error
+            << "; starting without the launch options\n";
+}
+
 }  // namespace
 
 int main(int argc, char* argv[]) {
@@ -856,6 +906,33 @@ int main(int argc, char* argv[]) {
     return mocktail::vr::RunHeadsetProbeChild();
   }
   const auto process_started_at = std::chrono::system_clock::now();
+  static std::string wrapped_link;
+  static std::vector<char*> wrapped_argv;
+  if (const char* link = std::getenv(nightcap::launch::kLinkVariable);
+      link != nullptr && *link != '\0' &&
+      std::getenv(nightcap::launch::kWrappedVariable) != nullptr &&
+      std::none_of(argv + 1, argv + argc, [link](const char* argument) {
+        return std::strcmp(argument, link) == 0;
+      })) {
+    wrapped_link = link;
+    wrapped_argv.assign(argv, argv + argc);
+    // Back behind the option it came with, if that is now without a value.
+    auto at = wrapped_argv.end();
+    for (auto word = wrapped_argv.begin() + 1; word != wrapped_argv.end();
+         ++word) {
+      const std::string_view option = *word;
+      if ((option == "--launch-uri" || option == "--launch-request-json") &&
+          (word + 1 == wrapped_argv.end() ||
+           std::string_view(word[1]).rfind("--", 0) == 0)) {
+        at = word + 1;
+        break;
+      }
+    }
+    wrapped_argv.insert(at, wrapped_link.data());
+    wrapped_argv.push_back(nullptr);
+    argv = wrapped_argv.data();
+    ++argc;
+  }
   mocktail::runtime::CommandLineParseResult command_line =
       mocktail::runtime::ParseCommandLine(argc, argv);
   if (!command_line) {
@@ -915,7 +992,11 @@ int main(int argc, char* argv[]) {
     g_launcher_link = command_line.options.raw_launch_argument;
   }
   RunLauncher(command_line.options, argc, argv);
+  ApplyLaunchOptions(command_line.options, argc, argv);
   if (!command_line.options.force_run_latest) RestartWithLocalProxy();
+  // Whatever this game starts gets the options afresh. A restart in place
+  // still reads the marker from /proc and stays inside the wrapper.
+  unsetenv(nightcap::launch::kWrappedVariable);
   // Normalize inherited process state before bootstrap or helpers can create
   // threads. Keep research/canary resource limits under their caller's control.
   const std::string process_launch_diagnostics =
@@ -975,6 +1056,9 @@ int main(int argc, char* argv[]) {
   }
   mocktail::runtime::ScrubCommandLineLaunchArguments(&command_line.options,
                                                      argc, argv);
+  if (char* link = std::getenv(nightcap::launch::kLinkVariable)) {
+    SecureErase(link, std::strlen(link));
+  }
 
   // Reject --vr in a build without OpenXR before touching any data or state
   // directories. A vr.enabled config is checked once the config is loaded.
@@ -1217,6 +1301,10 @@ int main(int argc, char* argv[]) {
                 << session_log.error() << '\n';
     }
     std::cout << process_launch_diagnostics << std::flush;
+    if (const char* note = std::getenv(nightcap::launch::kNoteVariable);
+        note != nullptr && *note != '\0') {
+      std::cout << "  [launch] " << note << '\n';
+    }
     if (!mocktail::compat::InstallCrashReporter()) {
       std::cerr << "  [crash] reporter unavailable\n";
     }
