@@ -5,17 +5,18 @@ Release notes on GitHub are taken from the matching section here.
 
 ## [Unreleased]
 
-- The tray icon now shows for as long as the launcher is running, open or hidden, and comes back after the
-  tray restarts. Opening Nightcap again, while you play too, brings up that launcher instead of starting
-  another one with its own icon or saying Nightcap is already running.
-- With Minimize to tray on, closing the launcher while you play puts it back in the tray.
-- The tray's Close Launcher now closes a launcher that started in the tray, instead of opening it.
+### Cursors
+
+- You can pick your own Shift Lock cursor under Settings → Mods. It works with System cursor on too.
+
+### Fixed
+
+- Crosshairs, cursors and other small images are sharp instead of blurry.
+- The launcher keeps a single tray icon, and closing it while you play puts it back in the tray.
 - With a proxy on your own PC, a tool behind it that needs to read the game now can, however you opened
   the game.
 - A proxy tool that closes the game and opens it again no longer leaves a "Roblox closed unexpectedly"
   message behind.
-- Crosshairs, cursors and other small images are sharp instead of blurry.
-- Cursors in Settings has a Shift Lock picture to pick too. It works with System cursor on as well.
 
 ## [0.7.4] - 2026-12-31
 

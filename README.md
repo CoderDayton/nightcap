@@ -27,10 +27,10 @@ Corporation or VinegarHQ and does not distribute the Roblox client.
 
 ## Two editions
 
-| Edition | Runs | Repo |
-|---|---|---|
-| Nightcap Android | Roblox's Android app | this repo |
-| Nightcap Mac | Roblox's macOS desktop client | [CoderDayton/nightcap-mac](https://github.com/CoderDayton/nightcap-mac) |
+| Edition          | Runs                          | Repo                                                                    |
+| ---------------- | ----------------------------- | ----------------------------------------------------------------------- |
+| Nightcap Android | Roblox's Android app          | this repo                                                               |
+| Nightcap Mac     | Roblox's macOS desktop client | [CoderDayton/nightcap-mac](https://github.com/CoderDayton/nightcap-mac) |
 
 ## About this fork
 
@@ -394,6 +394,8 @@ A keyboard opens in the headset when a text box takes focus. The rest is in
 adding a Roblox build, and testing without a headset.
 
 ## License
+
+Copyright (C) 2026-2027 CoderDayton
 
 [Apache License 2.0](LICENSE). Third-party components keep their own licenses.
 
