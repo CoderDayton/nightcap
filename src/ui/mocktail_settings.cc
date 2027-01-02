@@ -399,6 +399,8 @@ struct SettingsWindow {
   bool closed_after_play = false;
   bool reopened_after_crash = false;
   std::unique_ptr<nightcap::ui::TrayIcon> tray;
+  // Set while the tray's Close Launcher closes the window.
+  bool quitting = false;
   nightcap::SoftwareRendering rendering;
   // Opened by `mocktail --settings`: starts on the first settings page.
   bool start_on_settings = false;
@@ -2576,6 +2578,9 @@ void AddRow(SettingsWindow* window, GtkWidget* container,
   }
 }
 
+// After Home and Servers.
+constexpr int kFirstSettingsPage = 2;
+
 struct SidebarEntry {
   std::string_view name;
   std::string_view title;
@@ -2825,7 +2830,7 @@ GtkWidget* BuildSidebar(SettingsWindow* window) {
   gtk_list_box_select_row(
       GTK_LIST_BOX(list),
       gtk_list_box_get_row_at_index(GTK_LIST_BOX(list),
-                                    window->start_on_settings ? 2 : 0));
+                                    window->start_on_settings ? kFirstSettingsPage : 0));
   return toolbar;
 }
 
@@ -3044,7 +3049,6 @@ void OpenPage(SettingsWindow* window, std::string_view name) {
 }
 
 void RaiseLauncher(SettingsWindow* window, const std::string& activation_token = {}) {
-  window->tray.reset();
   if (!activation_token.empty()) {
     gtk_window_set_startup_id(GTK_WINDOW(window->widget), activation_token.c_str());
   }
@@ -3090,8 +3094,8 @@ gboolean OnTrayCopySettled(gpointer user_data) {
   return G_SOURCE_REMOVE;
 }
 
-// False, with the window left as it is, when there is no tray.
-bool MoveToTray(SettingsWindow* window) {
+// The icon stays as long as the window does. False when there is no tray.
+bool ShowTrayIcon(SettingsWindow* window) {
   if (window->tray != nullptr) return true;
   nightcap::ui::TrayOptions options;
   options.title = "Nightcap";
@@ -3132,20 +3136,37 @@ bool MoveToTray(SettingsWindow* window) {
        }},
       {"Close Launcher", nullptr,
        [window] {
+         // GTK ignores closing a window never shown, as after --tray.
+         if (!gtk_widget_get_realized(window->widget)) {
+           gtk_window_destroy(GTK_WINDOW(window->widget));
+           return;
+         }
+         window->quitting = true;
          gtk_window_close(GTK_WINDOW(window->widget));
+         window->quitting = false;
          // Text not applied yet: the question is in the window.
          if (!window->closed) RaiseLauncher(window);
        }},
   };
   options.open = [window](const std::string& token) { RaiseLauncher(window, token); };
+  options.open_settings = [window](const std::string& token) {
+    OpenPage(window, SidebarEntries()[kFirstSettingsPage].name);
+    RaiseLauncher(window, token);
+  };
   options.tray_gone = [window] {
-    window->tray.reset();
+    // Hidden, it would be out of reach until the tray is back.
+    if (gtk_widget_get_visible(window->widget)) return;
     gtk_window_minimize(GTK_WINDOW(window->widget));
     gtk_widget_set_visible(window->widget, TRUE);
   };
   window->tray = nightcap::ui::TrayIcon::Show(std::move(options));
   g_clear_object(&picture);
-  if (window->tray == nullptr) return false;
+  return window->tray != nullptr;
+}
+
+// False, with the window left as it is, when there is no tray.
+bool MoveToTray(SettingsWindow* window) {
+  if (!ShowTrayIcon(window)) return false;
   gtk_widget_set_visible(window->widget, FALSE);
   return true;
 }
@@ -3313,7 +3334,9 @@ bool TryLaunchGame(SettingsWindow* window, const std::string& link, bool vr) {
 
 void LaunchGame(SettingsWindow* window, const std::string& link, bool vr = false) {
   // From the tray, what went wrong is only in the window.
-  if (!TryLaunchGame(window, link, vr) && window->tray != nullptr) RaiseLauncher(window);
+  if (!TryLaunchGame(window, link, vr) && !gtk_widget_get_visible(window->widget)) {
+    RaiseLauncher(window);
+  }
 }
 
 void AddLauncherPages(SettingsWindow* window, GtkWidget* stack) {
@@ -3582,9 +3605,9 @@ void OnDiscardTextResponse(AdwAlertDialog*, const char* response,
 gboolean OnCloseRequest(GtkWindow*, gpointer user_data) {
   auto* window = static_cast<SettingsWindow*>(user_data);
   SaveStepped(window);
-  // Opened from the tray mid-game, closing puts it back. Wayland never reports
-  // a minimize, and the tray's own Close Launcher arrives with the tray up.
-  if (window->tray == nullptr && (window->game.starting() || window->game.running()) &&
+  // Opened from the tray mid-game, closing puts it back: Wayland never reports
+  // a minimize. The tray's own Close Launcher does close it.
+  if (!window->quitting && (window->game.starting() || window->game.running()) &&
       AfterPlayChoice(*window) == nightcap::ui::AfterPlay::kMinimize && MoveToTray(window)) {
     return TRUE;
   }
@@ -3703,6 +3726,9 @@ void OnActivate(GtkApplication* application, gpointer user_data) {
 
   adw_application_window_set_content(ADW_APPLICATION_WINDOW(window_widget),
                                      content);
+  // Not over a settings file with a problem: opening again once it is fixed
+  // must read it anew, not raise this window.
+  if (loaded) ShowTrayIcon(window);
   if (window->start_in_tray) {
     if (loaded) {
       HideLauncher(window);
@@ -3887,27 +3913,29 @@ int main(int argc, char* argv[]) {
     window.game_options.assign(argv + options + 1, argv + argc);
   }
 
-  if (!window.start_on_settings && !window.start_in_tray &&
-      !window.instance_lock.empty()) {
-    const std::string token = EnvText("XDG_ACTIVATION_TOKEN");
-    if (nightcap::ui::RaiseFromTray(
-            TrayBusName(window.instance_lock),
-            token.empty() ? EnvText("DESKTOP_STARTUP_ID") : token)) {
-      return EXIT_SUCCESS;
-    }
-  }
-
   // Held while this window is open; StartOver drops it.
   std::optional<mocktail::runtime::SingleInstanceLock> open_launcher;
   if (!window.instance_lock.empty()) {
     open_launcher.emplace(mocktail::runtime::SingleInstanceLock::Acquire(
         window.instance_lock.string() + kOpenLauncherSuffix));
   }
+  const bool already_open =
+      open_launcher && open_launcher->status() ==
+                           mocktail::runtime::SingleInstanceLock::Status::kAlreadyRunning;
   // An open launcher already follows the game.
-  if (window.start_in_tray && open_launcher &&
-      open_launcher->status() ==
-          mocktail::runtime::SingleInstanceLock::Status::kAlreadyRunning) {
-    return EXIT_SUCCESS;
+  if (window.start_in_tray && already_open) return EXIT_SUCCESS;
+  // One launcher, and so one tray icon: the running one shows itself instead.
+  if (!window.start_in_tray && !window.instance_lock.empty()) {
+    std::string token = EnvText("XDG_ACTIVATION_TOKEN");
+    if (token.empty()) token = EnvText("DESKTOP_STARTUP_ID");
+    // One just started may not have its icon up yet.
+    for (int tries = already_open ? 10 : 1; tries > 0; --tries) {
+      if (nightcap::ui::RaiseFromTray(TrayBusName(window.instance_lock), token,
+                                      window.start_on_settings)) {
+        return EXIT_SUCCESS;
+      }
+      if (tries > 1) std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    }
   }
 
   // The application ID matches the desktop entry so the window gets
